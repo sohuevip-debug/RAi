@@ -140,11 +140,14 @@ pub fn evaluate_profile(sketch: &SketchDefinition) -> Result<EvaluatedProfile, S
         }
     }
 
-    for i in 0..loops.len() {
+    let nesting_depths: Vec<usize> = (0..loops.len()).map(|i| {
         let probe = loops[i].sampled[0];
-        loops[i].nesting_depth = loops.iter().enumerate()
+        loops.iter().enumerate()
             .filter(|(j, other)| *j != i && point_in_polygon(probe, &other.sampled))
-            .count();
+            .count()
+    }).collect();
+    for (loop_, depth) in loops.iter_mut().zip(nesting_depths) {
+        loop_.nesting_depth = depth;
     }
 
     let outer_count = loops.iter().filter(|loop_| loop_.nesting_depth == 0).count();
