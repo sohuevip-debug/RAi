@@ -1100,7 +1100,8 @@ impl RaiApp {
     }
 
     fn commit_native_extrusion(&mut self) {
-        let result = if self.native_modeling.document.features.is_empty() {
+        let creating_first_feature = self.native_modeling.document.features.is_empty();
+        let result = if creating_first_feature {
             self.native_modeling.create_rectangle_extrusion(self.native_parameters)
         } else {
             self.native_modeling.edit_dimensions(self.native_parameters)
@@ -1108,6 +1109,9 @@ impl RaiApp {
         match result {
             Ok(solid) => {
                 self.apply_native_solid(solid);
+                if creating_first_feature {
+                    self.current_file = None;
+                }
                 self.status = format!(
                     "原生建模已提交：矩形 {:.3} × {:.3} mm，拉伸 {:.3} mm；OCCT 体积 {:.3} mm³",
                     self.native_parameters.width, self.native_parameters.height,
