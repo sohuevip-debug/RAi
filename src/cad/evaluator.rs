@@ -272,11 +272,10 @@ mod tests {
         feature::{AxisReference, BodyId},
         sketch::{SketchEntity, SketchEntityGeometry, SketchPlane},
     };
-    use std::collections::BTreeMap;
 
     #[test]
     fn revolve_feature_rebuilds_through_the_registered_occt_evaluator() {
-        let body_id = FeatureId::new("body-main");
+        let body_id = BodyId::new("body-main");
         let sketch_id = FeatureId::new("sketch-profile");
         let revolve_id = FeatureId::new("revolve-main");
         let sketch = SketchDefinition {
