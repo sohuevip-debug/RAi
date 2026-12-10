@@ -22,7 +22,7 @@ pub struct SketchSolveReport {
 #[derive(Clone)]
 enum SolvedGeometry {
     Point(PointId),
-    Line([PointId; 2]),
+    Line { points: [PointId; 2], entity: EntityId },
     Circle { center: PointId, entity: EntityId },
     Arc {
         center: PointId,
@@ -61,13 +61,9 @@ fn entity_id<'a>(
     id: &str,
 ) -> Result<EntityId, String> {
     match ids.get(id) {
-        Some(SolvedGeometry::Line(_))
-        | Some(SolvedGeometry::Circle { .. })
-        | Some(SolvedGeometry::Arc { .. }) => match ids.get(id).unwrap() {
-            SolvedGeometry::Line(_) => unreachable!(),
-            SolvedGeometry::Circle { entity, .. } | SolvedGeometry::Arc { entity, .. } => Ok(*entity),
-            SolvedGeometry::Point(_) => unreachable!(),
-        },
+        Some(SolvedGeometry::Line { entity, .. })
+        | Some(SolvedGeometry::Circle { entity, .. })
+        | Some(SolvedGeometry::Arc { entity, .. }) => Ok(*entity),
         Some(SolvedGeometry::Point(_)) => Err(format!("Constraint references point '{}' where a curve is required.", id)),
         None => Err(format!("Constraint references missing sketch entity '{}'.", id)),
     }
@@ -75,7 +71,7 @@ fn entity_id<'a>(
 
 fn line_points<'a>(ids: &'a HashMap<String, SolvedGeometry>, id: &str) -> Result<[PointId; 2], String> {
     match ids.get(id) {
-        Some(SolvedGeometry::Line(points)) => Ok(*points),
+        Some(SolvedGeometry::Line { points, .. }) => Ok(*points),
         _ => Err(format!("Constraint '{}' requires a line entity.", id)),
     }
 }
@@ -91,7 +87,6 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
     let mut system = System::new();
     let mut points = HashMap::new();
     let mut geometry = HashMap::new();
-    let mut entity_order = Vec::with_capacity(sketch.entities.len());
 
     for item in &sketch.entities {
         let solved = match &item.geometry {
@@ -102,15 +97,13 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
                 let a = point_id(&mut system, &mut points, *start);
                 let b = point_id(&mut system, &mut points, *end);
                 let entity = system.add_line(a, b).map_err(|e| format!("Line '{}': {e}", item.id))?;
-                entity_order.push((item.id.clone(), entity));
-                SolvedGeometry::Line([a, b])
+                SolvedGeometry::Line { points: [a, b], entity }
             }
             SketchEntityGeometry::Circle { center, radius } => {
                 let center_id = point_id(&mut system, &mut points, *center);
                 let radius = scalar(radius, ParameterUnit::Millimeter, "Circle radius")?;
                 let entity = system.add_circle(center_id, radius)
                     .map_err(|e| format!("Circle '{}': {e}", item.id))?;
-                entity_order.push((item.id.clone(), entity));
                 SolvedGeometry::Circle { center: center_id, entity }
             }
             SketchEntityGeometry::Arc { center, radius, start_angle, end_angle } => {
@@ -127,7 +120,6 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
                 let end_id = point_id(&mut system, &mut points, end);
                 let entity = system.add_arc(center_id, start_id, end_id)
                     .map_err(|e| format!("Arc '{}': {e}", item.id))?;
-                entity_order.push((item.id.clone(), entity));
                 SolvedGeometry::Arc { center: center_id, start: start_id, end: end_id, entity, reversed }
             }
         };
@@ -151,8 +143,11 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
                 Constraint::Tangent(entity_id(&geometry, &ids[0])?, entity_id(&geometry, &ids[1])?),
             SketchConstraintKind::Concentric =>
                 Constraint::Concentric(entity_id(&geometry, &ids[0])?, entity_id(&geometry, &ids[1])?),
-            SketchConstraintKind::Fixed =>
-                Constraint::FixEntity(entity_id(&geometry, &ids[0])?),
+            SketchConstraintKind::Fixed => match geometry.get(&ids[0]) {
+                Some(SolvedGeometry::Point(point)) => Constraint::FixPoint(*point),
+                Some(_) => Constraint::FixEntity(entity_id(&geometry, &ids[0])?),
+                None => return Err(format!("Constraint references missing sketch entity '{}'.", ids[0])),
+            },
             SketchConstraintKind::Radius => Constraint::Radius {
                 entity: entity_id(&geometry, &ids[0])?,
                 value: constraint_value(constraint.value.as_ref(), ParameterUnit::Millimeter, "Radius")?,
@@ -217,7 +212,7 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
         item.geometry = match (&item.geometry, state) {
             (SketchEntityGeometry::Point { .. }, SolvedGeometry::Point(p)) =>
                 SketchEntityGeometry::Point { position: system.point(*p).ok_or("Solved point missing.")? },
-            (SketchEntityGeometry::Line { .. }, SolvedGeometry::Line([a, b])) =>
+            (SketchEntityGeometry::Line { .. }, SolvedGeometry::Line { points: [a, b], .. }) =>
                 SketchEntityGeometry::Line {
                     start: system.point(*a).ok_or("Solved line start missing.")?,
                     end: system.point(*b).ok_or("Solved line end missing.")?,
