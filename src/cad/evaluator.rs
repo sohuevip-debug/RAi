@@ -3,7 +3,7 @@
 //! Feature definitions and persisted documents remain kernel-independent.
 //! Kernel-specific OCCT/cadrum objects exist only in this transient recompute layer.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use cadrum::{DVec3, Solid};
 
