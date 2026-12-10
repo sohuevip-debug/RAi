@@ -47,6 +47,16 @@ A mixed line/arc example can define a semicircular crown by connecting line endp
 - Tests authored for mixed arc loops, one and multiple circular holes, topology rejection, persistence and transactional behavior. Tests have not been executed.
 
 
+
+## Native Revolve vertical slice
+
+- The native modeling session now creates and edits a typed `FeatureDefinition::Revolve` using the existing RAi-owned feature evaluator and cadrum/OCCT kernel boundary.
+- The Revolve document is a single Body with a Sketch input and a Revolve tip. Its axis origin, axis direction, and angle are persisted as native feature parameters; the angle is stored in degrees.
+- The UI provides an independent profile editor, XY-plane axis origin/direction controls, and a 0–360° angle control. The same command creates a new Revolve or transactionally updates the existing Revolve.
+- Successful edits are recomputed before commit and participate in undo/redo, `.rai` save/open, full recompute, and STEP export. Failed validation or kernel recompute restores the prior document and history.
+- Current scope: one closed profile on global XY, one straight 3D axis represented by an origin and direction, and a single Revolve feature. Multiple features downstream of Revolve, support-face sketch placement, sketch-plane transforms, and automatic self-intersection/axis-contact diagnostics remain future work.
+- Regression tests cover a full 360° annular cylinder, JSON rebuild, undo/redo, parameter editing, and invalid axis/angle rollback. They have not been executed.
+
 ## Native Pocket vertical slice
 
 - The native modeling window now exposes a separate Pocket profile editor and cut-depth parameter.
