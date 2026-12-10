@@ -88,3 +88,16 @@ The first RAi-owned parametric domain module is now present under `src/cad/`:
 - `mod.rs`: public native CAD domain boundary. Root `serde` derive support was added for document persistence contracts.
 
 This is a data-model and dependency-planning foundation only. It does not yet execute OCCT features, solve sketch constraints, render a native Feature Tree, or replace the imported cad-IR model tree. No build or tests were run; compile/runtime verification remains pending an explicit request.
+
+
+## First native modeling vertical slice (2026-12-10)
+
+- Added RAi-side NativeModelingSession in src/cad/modeling.rs.
+- Added a working desktop entry under AI建模 → 矩形拉伸 with width/height/depth inputs, create/update, undo/redo, and .rai save/open.
+- The session creates a native Sketch → Extrude feature graph, validates the rectangular profile and document dependencies, and creates an OCCT-backed exact rectangular prism through the existing cadrum Solid::cube API.
+- The exact solid is volume-checked, then tessellated for the existing viewport. The display mesh is not persisted as the source of truth.
+- Parameter edits are transactional. Undo/redo restore document snapshots and regenerate the exact solid. .rai reopen validates the native document and rebuilds geometry from feature parameters.
+- Added unit tests for volume, edit/rebuild, failed-edit rollback, JSON round-trip, undo and redo. Tests were authored but not run.
+- Deliberate limits: global-XY axis-aligned rectangles only; no general arbitrary-profile prism call, constraint solver, general sketch face construction, or full native Feature Tree editor yet.
+- Native modeling currently replaces the active viewport model set; imported cad-IR source documents are not mutated.
+- No build, tests, or GitHub Actions workflows were run or created.
