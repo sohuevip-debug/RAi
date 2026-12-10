@@ -3232,7 +3232,7 @@ impl eframe::App for RaiApp {
                     ui.separator();
                     egui::Grid::new("rai_native_extrude_parameters")
                         .num_columns(2)
-                        .spacing([16.0, 10.0])
+                        .spacing(egui::vec2(16.0, 10.0))
                         .show(ui, |ui| {
                             ui.label("宽度");
                             ui.add(egui::DragValue::new(&mut parameters.width).speed(0.5).range(0.001..=1_000_000.0).suffix(" mm"));
