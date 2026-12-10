@@ -153,10 +153,10 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
     let mut requests = Vec::<ConstraintRequest>::new();
     // EZPZ represents arcs by their three defining points. Preserve equal
     // radii for every arc as an intrinsic geometric condition.
-    for value in geometry.values() {
-        if let SolvedGeometry::Arc { datum, .. } = value {
+    for item in &sketch.entities {
+        if let Some(SolvedGeometry::Arc { datum, .. }) = geometry.get(&item.id) {
             requests.push(ConstraintRequest::highest_priority(Constraint::Arc(*datum)));
-            constraint_ids.push("arc_geometry".into());
+            constraint_ids.push(format!("{}::arc_geometry", item.id));
         }
     }
 
@@ -323,4 +323,57 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
         warnings: outcome.warnings().len(),
         backend: "Zoo EZPZ",
     }))
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cad::sketch::{SketchConstraint, SketchEntity, SketchPlane};
+
+    fn mm(value: f64) -> ParameterValue {
+        ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
+    }
+
+    #[test]
+    fn ezpz_solves_horizontal_line_without_changing_rai_schema() {
+        let sketch = SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![SketchEntity {
+                id: "base".into(),
+                geometry: SketchEntityGeometry::Line { start: [0.0, 0.0], end: [20.0, 2.0] },
+            }],
+            constraints: vec![SketchConstraint {
+                id: "horizontal".into(),
+                kind: SketchConstraintKind::Horizontal,
+                entities: vec!["base".into()],
+                value: None,
+            }],
+        };
+        let (solved, report) = solve_sketch(&sketch).unwrap();
+        let SketchEntityGeometry::Line { start, end } = solved.entities[0].geometry else { panic!("expected line") };
+        assert!((start[1] - end[1]).abs() < 1.0e-6);
+        assert_eq!(report.backend, "Zoo EZPZ");
+        assert!(report.degrees_of_freedom.is_none());
+    }
+
+    #[test]
+    fn ezpz_solves_circle_radius_dimension() {
+        let sketch = SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![SketchEntity {
+                id: "circle".into(),
+                geometry: SketchEntityGeometry::Circle { center: [0.0, 0.0], radius: mm(8.0) },
+            }],
+            constraints: vec![SketchConstraint {
+                id: "radius-12".into(),
+                kind: SketchConstraintKind::Radius,
+                entities: vec!["circle".into()],
+                value: Some(mm(12.0)),
+            }],
+        };
+        let (solved, _) = solve_sketch(&sketch).unwrap();
+        let SketchEntityGeometry::Circle { radius, .. } = &solved.entities[0].geometry else { panic!("expected circle") };
+        assert!((scalar(radius, "radius").unwrap() - 12.0).abs() < 1.0e-6);
+    }
 }
