@@ -1,0 +1,10 @@
+[package]
+name = "mitcad-solver"
+version = "0.86.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.89"
+publish = false
+
+[dependencies]
+mitcad-vec3 = { path = "../mitcad-vec3" }
