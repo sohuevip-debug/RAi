@@ -12,7 +12,7 @@ The first native authoring path is wired into the RAi desktop workspace:
 4. The native modeling session validates the document graph and profile, creates an OCCT-backed cadrum::Solid, checks the resulting exact-solid volume, tessellates it for the existing viewport, and displays the result.
 5. Edit dimensions and submit again. The sketch/feature parameters are updated transactionally and the exact solid is rebuilt.
 6. Undo/redo restore prior native document snapshots and rebuild the exact solid.
-7. Save .rai serializes the versioned native feature document. Open .rai validates the schema/feature graph, recovers the sketch dimensions and extrusion depth, then rebuilds the exact solid rather than relying on a saved viewport mesh.
+7. Save .rai serializes the versioned native feature document. Open .rai validates the schema/feature graph, recovers the sketch dimensions and extrusion depth, then rebuilds the exact solid rather than relying on a saved viewport mesh. Export STEP writes the rebuilt OCCT B-Rep through cadrum's STEP writer.
 
 ## Implemented scope
 
@@ -24,8 +24,9 @@ The first native authoring path is wired into the RAi desktop workspace:
 - Transactional parameter edits: invalid input does not replace the last accepted document.
 - OCCT-backed exact B-Rep creation through `Edge::polygon` + `Solid::extrude` / `BRepPrimAPI_MakePrism`, followed by `BRepCheck_Analyzer` validity and exact-volume validation.
 - Viewport tessellation generated from the exact solid; display mesh is not the modeling source of truth.
-- Snapshot undo/redo and versioned JSON .rai persistence.
-- Unit tests authored for exact volume, parameter edit/rebuild, rollback, JSON round-trip, undo, and redo. They have not been executed.
+- Transactional snapshot undo/redo: candidate snapshots are recomputed before history stacks or the active document are changed.
+- Versioned JSON .rai persistence and native exact-B-Rep STEP export.
+- Unit tests authored for exact B-Rep validity/topology/volume, parameter edit/rebuild, failed-edit rollback, JSON round-trip, undo/redo, and failed history-rebuild rollback. They have not been executed.
 
 ## Deliberate limits
 
