@@ -22,7 +22,7 @@
 RAi continues to use its existing `cadrum` dependency and its own project licensing boundary. OCCT's own license and the exact distribution/linkage obligations must be included in the final application notices for the selected OCCT build.
 
 
-## Zoo / KittyCAD components reviewed but not yet imported
+## Zoo / KittyCAD components and references
 
 - `KittyCAD/ezpz`: MIT; reviewed upstream revision `1b34059c75b4962517638a3eef8fe6dd88b9e1dc`; exact dependency `ezpz = "=0.2.29"` is used by `src/cad/ezpz_solver.rs` as RAi's preferred sketch solver. The adapter preserves RAi's `SketchDefinition` and entity IDs; MitCad remains the fallback for constraint semantics that do not map one-to-one. Required license text: [licenses/ZOO-EZPZ-MIT.txt](licenses/ZOO-EZPZ-MIT.txt).
 - `KittyCAD/modeling-app`: MIT; selected UI/editor/command-pattern reference. No cloud geometry engine or remote session runtime is included.
