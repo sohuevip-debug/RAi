@@ -9,7 +9,7 @@ use cadrum::Solid;
 const BODY_ID: &str = "body-main";
 const SKETCH_ID: &str = "sketch-profile";
 const EXTRUDE_ID: &str = "extrude-main";
-const POCKET_SKETCH_ID: &str = "pocket-sketch";
+const POCKET_SKETCH_ID: &str = "z-pocket-sketch";
 const POCKET_ID: &str = "pocket-main";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
