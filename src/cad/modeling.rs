@@ -264,6 +264,58 @@ impl NativeModelingSession {
         }
     }
 
+    /// Atomically edit the profile and depth of the existing Pocket feature.
+    pub fn edit_pocket(&mut self, sketch: SketchDefinition, depth: f64) -> Result<Solid, String> {
+        validate_depth(depth)?;
+        evaluate_profile(&sketch)?;
+        self.validate_supported_document()?;
+        if self.document.features.len() != 4
+            || !self.document.features.contains_key(&FeatureId::new(POCKET_ID))
+        {
+            return Err("当前文档没有可编辑的 Pocket 特征".into());
+        }
+        let before = self.document.clone();
+        let result = (|| {
+            let sketch_node = self.document.features.get_mut(&FeatureId::new(POCKET_SKETCH_ID))
+                .ok_or("找不到 Pocket 草图")?;
+            let FeatureDefinition::Sketch { sketch: current } = &mut sketch_node.definition else {
+                return Err("Pocket 输入特征不是草图".to_string());
+            };
+            *current = sketch.clone();
+            sketch_node.name = format!("Pocket 草图（{} 个曲线实体）", sketch.entities.len());
+            sketch_node.state = FeatureState::UpToDate;
+            sketch_node.last_error = None;
+
+            let pocket_node = self.document.features.get_mut(&FeatureId::new(POCKET_ID))
+                .ok_or("找不到 Pocket 特征")?;
+            let FeatureDefinition::Pocket { depth: current_depth, .. } = &mut pocket_node.definition else {
+                return Err("Pocket 特征定义类型不匹配".to_string());
+            };
+            *current_depth = ParameterValue::Scalar {
+                value: depth,
+                unit: ParameterUnit::Millimeter,
+            };
+            pocket_node.name = format!("Pocket（切除深度 {depth:.3} mm）");
+            pocket_node.state = FeatureState::UpToDate;
+            pocket_node.last_error = None;
+
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.rebuild_current_solid()
+        })();
+        match result {
+            Ok(solid) => {
+                self.undo.push(before);
+                self.redo.clear();
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                Err(error)
+            }
+        }
+    }
+
     pub fn solve_and_update_sketch(
         &mut self, sketch: SketchDefinition, depth: f64,
     ) -> Result<(Solid, super::solver::SketchSolveReport), String> {
@@ -783,6 +835,32 @@ mod tests {
         assert!((undone.volume() - base.volume()).abs() < 1.0e-5);
         let redone = session.redo().unwrap().unwrap();
         assert!((redone.volume() - cut.volume()).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn pocket_edit_is_transactional_and_undo_redo_restores_parameters() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 80.0, height: 55.0, depth: 35.0,
+        }).unwrap();
+        let profile = |offset: f64| crate::cad::parse_profile_text(&format!(
+            "L,{offset},10,{next},10\nL,{next},10,{next},30\nL,{next},30,{offset},30\nL,{offset},30,{offset},10",
+            next = offset + 20.0
+        )).unwrap();
+        let first = session.create_pocket(profile(5.0), 5.0).unwrap();
+        let second = session.edit_pocket(profile(15.0), 8.0).unwrap();
+        assert!(second.is_valid());
+        assert!(second.volume() < first.volume());
+        assert!((session.current_pocket_depth().unwrap() - 8.0).abs() < 1.0e-9);
+        let accepted = session.document.clone();
+        assert!(session.edit_pocket(profile(15.0), f64::NAN).is_err());
+        assert_eq!(session.document, accepted);
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - first.volume()).abs() < 1.0e-5);
+        assert!((session.current_pocket_depth().unwrap() - 5.0).abs() < 1.0e-9);
+        let redone = session.redo().unwrap().unwrap();
+        assert!((redone.volume() - second.volume()).abs() < 1.0e-5);
+        assert!((session.current_pocket_depth().unwrap() - 8.0).abs() < 1.0e-9);
     }
 
     #[test]
