@@ -69,12 +69,6 @@ fn line(geometry: &HashMap<String, SolvedGeometry>, id: &str) -> Result<DatumLin
     }
 }
 
-fn circle(geometry: &HashMap<String, SolvedGeometry>, id: &str) -> Result<DatumCircle, String> {
-    match entity(geometry, id)? {
-        SolvedGeometry::Circle(value) => Ok(*value),
-        _ => Err(format!("Constraint entity '{id}' must be a circle.")),
-    }
-}
 
 fn curve_center(geometry: &HashMap<String, SolvedGeometry>, id: &str) -> Result<DatumPoint, String> {
     match entity(geometry, id)? {
