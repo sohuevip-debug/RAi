@@ -821,6 +821,7 @@ mod tests {
         );
         assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref().unwrap().0, POCKET_ID);
         assert!(session.current_pocket_profile_text().unwrap().contains("L,10"));
+        assert!((session.current_pocket_depth().unwrap() - 10.0).abs() < 1.0e-9);
         let json = session.document.to_json().unwrap();
         let restored_document = CadDocument::from_json(&json).unwrap();
         let restored = NativeModelingSession {
@@ -828,6 +829,7 @@ mod tests {
         };
         let rebuilt = restored.rebuild_current_solid().unwrap();
         assert!((rebuilt.volume() - cut.volume()).abs() < 1.0e-5);
+        assert!((restored.current_pocket_depth().unwrap() - 10.0).abs() < 1.0e-9);
         let undone = session.undo().unwrap().unwrap();
         assert!((undone.volume() - base.volume()).abs() < 1.0e-5);
         let redone = session.redo().unwrap().unwrap();
