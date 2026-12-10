@@ -77,6 +77,27 @@ impl CadDocument {
         }
     }
 
+    /// Serialize only the versioned native document data; OCCT handles and
+    /// viewport caches are intentionally not part of this format.
+    pub fn to_json(&self) -> Result<String, CadDocumentError> {
+        self.validate()?;
+        serde_json::to_string_pretty(self).map_err(|error| CadDocumentError {
+            code: "DOCUMENT_SERIALIZATION_FAILED",
+            message: error.to_string(),
+        })
+    }
+
+    /// Load a native document and validate its schema and feature graph before
+    /// making it available to the application.
+    pub fn from_json(source: &str) -> Result<Self, CadDocumentError> {
+        let document: Self = serde_json::from_str(source).map_err(|error| CadDocumentError {
+            code: "DOCUMENT_DESERIALIZATION_FAILED",
+            message: error.to_string(),
+        })?;
+        document.validate()?;
+        Ok(document)
+    }
+
     pub fn validate(&self) -> Result<(), CadDocumentError> {
         let fail = |code, message: String| CadDocumentError { code, message };
         if self.schema_version != super::NATIVE_DOCUMENT_SCHEMA_VERSION {
