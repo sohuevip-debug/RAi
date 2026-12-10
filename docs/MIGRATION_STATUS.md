@@ -1,40 +1,38 @@
 # RAi migration status
 
-Snapshot: first source-code import and initial desktop UI extraction.
+Snapshot: Navifuse core CAD application imported; coordination extraction completed at source/workspace level. No build has been run, as requested.
 
-## Imported from Navifuse
+## Imported and retained
 
-- `src/main.rs`: native application and viewport baseline.
-- `cad-ir-consumer/`: the single format-neutral cad-IR consumer.
-- Root Cargo manifest, build script, Rust toolchain file, and support scripts.
-- Application image assets.
-- Existing PolyForm Noncommercial License 1.0.0 text.
+- Native Rust desktop application and egui/wgpu viewport.
+- Single `cad-ir-consumer` workspace crate.
+- OCCT integration through `cadrum`.
+- Model hierarchy/tree, visibility, selection, face/edge picking, camera controls, display modes, viewport grid, STEP import/export, and project persistence.
+- Help/about assets and the original PolyForm Noncommercial License 1.0.0.
 
-The source Navifuse repository has not been modified.
+## Coordination removal completed
 
-## Completed in RAi
+- Removed the right-side properties/task panel.
+- Replaced coordination/review ribbon tabs with 文件、视图、导出、帮助.
+- Removed clash detection, clash matrices/markers, BCF, Navisworks clash XML, viewpoints, TimeLiner, revision-diff workflows, coordination grids/sets, appearance-profiler rules, and advanced coordination measurement workflows from `src/main.rs`.
+- Removed coordination state fields, initializers, persistence fields, helper methods, viewport overlays, and click handling.
+- Removed the `coordination` workspace member and dependency from the root `Cargo.toml`.
+- Deleted the entire `coordination/` directory from RAi.
+- Left no `coordination` crate or folder in the current RAi tree.
 
-- Renamed the Cargo package and binary from `navifuse` to `rai`.
-- Rebranded the native window and application labels as RAi.
-- Replaced the old seven-tab ribbon with four CAD-focused tabs: 文件、视图、导出、帮助.
-- Removed the right-side properties/task panel from the main workspace. The left model tree and central 3D viewport remain.
-- Added the `saicad` PAT runtime-authentication documentation and PowerShell helper.
-- Did not copy any GitHub Actions workflows and did not run a build.
+## Architecture boundaries
 
-## Remaining extraction work
+- `cad-IR` remains independent and unchanged.
+- RAi owns one format-neutral consumer and OCCT/frontend integration.
+- AI functionality will be added as RAi-side modules.
+- STEP remains on the standalone OCCT path.
+- Private Git dependencies use the GitHub secret name `saicad`; token material is injected at runtime only.
+- No GitHub Actions workflows were created or copied.
+- No build or test command was run.
 
-The first import deliberately preserves legacy source modules temporarily so the current source remains available while dependencies are separated. This is an intermediate migration state, not a finished RAi release.
+## Remaining work (not part of this cleanup pass)
 
-1. Remove the coordination crate and its workspace/path dependency after all references are removed from the application.
-2. Remove clash detection, review, BCF, viewpoints, TimeLiner, revision-diff, coordination grids/sets/appearance workflows, and their state/serialization code.
-3. Preserve CAD-core capabilities that are not coordination workflows: model import, hierarchy, selection, visibility, viewport rendering, camera/display controls, geometry operations, project persistence, and STEP exchange.
-4. Audit the left model tree and viewport layout after sidebar removal.
-5. Recheck every Cargo manifest and lockfile source for private Git dependencies; current Navifuse lockfile identifies these private repositories: `cad-IR`, `nwdc-rs`, `rvm-rs`, and `vue-rs`. `cadrum` and `rvt-rs` were public at the time of the visibility check.
-6. Validate `saicad` access and compile/test only after explicit authorization.
-
-## Deliberate non-goals
-
-- Do not modify `sohuevip-debug/cad-IR`.
-- Do not create or copy GitHub Actions workflows.
-- Do not place a PAT in tracked files or persistent Git configuration.
-- Do not silently assume units or claim unverified OCCT B-Rep reconstruction.
+1. Review the model tree/viewport proportions and refine AI CAD workspace layout.
+2. Implement AI assistant capabilities as separate RAi modules after product requirements are defined.
+3. Add build/test validation only when explicitly requested.
+4. Confirm the `saicad` repository secret has been added by an administrator before private dependency fetches in CI.
