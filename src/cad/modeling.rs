@@ -378,6 +378,9 @@ mod tests {
         let mut session = NativeModelingSession::new();
         let parameters = RectExtrudeParameters { width: 80.0, height: 55.0, depth: 35.0 };
         let solid = session.create_rectangle_extrusion(parameters).unwrap();
+        assert!(solid.is_valid());
+        assert_eq!(solid.iter_face().count(), 6);
+        assert_eq!(solid.iter_edge().count(), 12);
         assert!((solid.volume() - 154_000.0).abs() < 1.0e-6);
         assert_eq!(session.document.features.len(), 2);
         assert_eq!(session.document.revision, 1);
