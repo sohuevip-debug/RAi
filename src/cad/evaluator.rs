@@ -262,3 +262,63 @@ fn evaluate_revolve(
         sketch, axis.origin, axis.direction, angle_radians,
     )?))
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::{
+        document::{Body, CadLengthUnit, FeatureState},
+        feature::{AxisReference, BodyId},
+        sketch::{SketchEntity, SketchEntityGeometry, SketchPlane},
+    };
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn revolve_feature_rebuilds_through_the_registered_occt_evaluator() {
+        let body_id = FeatureId::new("body-main");
+        let sketch_id = FeatureId::new("sketch-profile");
+        let revolve_id = FeatureId::new("revolve-main");
+        let sketch = SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![
+                SketchEntity { id: "bottom".into(), geometry: SketchEntityGeometry::Line { start: [3.0, 0.0], end: [5.0, 0.0] } },
+                SketchEntity { id: "right".into(), geometry: SketchEntityGeometry::Line { start: [5.0, 0.0], end: [5.0, 4.0] } },
+                SketchEntity { id: "top".into(), geometry: SketchEntityGeometry::Line { start: [5.0, 4.0], end: [3.0, 4.0] } },
+                SketchEntity { id: "left".into(), geometry: SketchEntityGeometry::Line { start: [3.0, 4.0], end: [3.0, 0.0] } },
+            ],
+            constraints: Vec::new(),
+        };
+        let mut document = CadDocument::new("revolve-test", "Revolve test", CadLengthUnit::Millimeter);
+        document.bodies.insert(body_id.clone(), Body {
+            id: body_id.clone(),
+            name: "Body".into(),
+            tip: Some(revolve_id.clone()),
+        });
+        document.features.insert(sketch_id.clone(), FeatureNode {
+            id: sketch_id.clone(),
+            body: body_id.clone(),
+            name: "Sketch".into(),
+            definition: FeatureDefinition::Sketch { sketch },
+            suppressed: false,
+            state: FeatureState::UpToDate,
+            last_error: None,
+        });
+        document.features.insert(revolve_id, FeatureNode {
+            id: FeatureId::new("revolve-main"),
+            body: body_id,
+            name: "Revolve".into(),
+            definition: FeatureDefinition::Revolve {
+                profile: sketch_id,
+                axis: AxisReference { origin: [0.0, 0.0, 0.0], direction: [0.0, 1.0, 0.0] },
+                angle: ParameterValue::Scalar { value: 360.0, unit: ParameterUnit::Degree },
+            },
+            suppressed: false,
+            state: FeatureState::UpToDate,
+            last_error: None,
+        });
+        let solid = recompute_document(&document).unwrap();
+        assert!(solid.is_valid());
+        assert!(solid.volume().is_finite() && solid.volume() > 0.0);
+    }
+}
