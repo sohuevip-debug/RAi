@@ -1175,7 +1175,7 @@ impl RaiApp {
                     self.native_parameters.depth = depth;
                 }
                 if let Ok(points) = self.native_modeling.current_profile_points() {
-                    self.native_profile_text = points.iter().map(|p| format!(\"{},{}\", p[0], p[1])).collect::<Vec<_>>().join(\"\\n\");
+                    self.native_profile_text = points.iter().map(|p| format!("{},{}", p[0], p[1])).collect::<Vec<_>>().join("\n");
                 }
                 self.apply_native_solid(solid);
                 self.status = "已撤销上一步原生建模操作".into();
@@ -1202,7 +1202,7 @@ impl RaiApp {
                     self.native_parameters.depth = depth;
                 }
                 if let Ok(points) = self.native_modeling.current_profile_points() {
-                    self.native_profile_text = points.iter().map(|p| format!("{} , {}", p[0], p[1])).collect::<Vec<_>>().join("\n");
+                    self.native_profile_text = points.iter().map(|p| format!("{},{}", p[0], p[1])).collect::<Vec<_>>().join("\n");
                 }
                 self.apply_native_solid(solid);
                 self.status = "已重做原生建模操作".into();
@@ -1266,7 +1266,7 @@ impl RaiApp {
             Ok((session, solid)) => {
                 self.native_parameters.depth = session.current_extrusion_depth().unwrap_or(self.native_parameters.depth);
                 if let Ok(points) = session.current_profile_points() {
-                    self.native_profile_text = points.iter().map(|p| format!(\"{},{}\", p[0], p[1])).collect::<Vec<_>>().join(\"\\n\");
+                    self.native_profile_text = points.iter().map(|p| format!("{},{}", p[0], p[1])).collect::<Vec<_>>().join("\n");
                 }
                 self.native_modeling = session;
                 self.apply_native_solid(solid);
