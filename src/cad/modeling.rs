@@ -628,12 +628,13 @@ fn rectangle_dimensions(sketch: &SketchDefinition) -> Result<(f64, f64), String>
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn revolve_creates_persistent_native_body_and_roundtrips_history() {
         let mut session = NativeModelingSession::new();
-        let sketch = crate::cad::parse_profile_text("L,10,0,30,0\nL,30,0,30,20\nL,30,20,10,20\nL,10,20,10,0").unwrap();
-        let axis = AxisReference { origin: [0.0,0.0,0.0], direction: [0.0,1.0,0.0] };
+        let sketch = crate::cad::parse_profile_text(
+            "L,10,0,30,0\nL,30,0,30,20\nL,30,20,10,20\nL,10,20,10,0"
+        ).unwrap();
+        let axis = AxisReference { origin: [0.0, 0.0, 0.0], direction: [0.0, 1.0, 0.0] };
         let solid = session.create_revolve(sketch, axis.clone(), 360.0).unwrap();
         assert!(solid.is_valid());
         let expected = std::f64::consts::PI * (30.0_f64.powi(2) - 10.0_f64.powi(2)) * 20.0;
@@ -642,7 +643,11 @@ mod tests {
         assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref().unwrap().0, REVOLVE_ID);
         assert_eq!(session.current_revolve_parameters().unwrap(), (axis, 360.0));
         let json = session.document.to_json().unwrap();
-        let restored = NativeModelingSession { document: CadDocument::from_json(&json).unwrap(), undo: Vec::new(), redo: Vec::new() };
+        let restored = NativeModelingSession {
+            document: CadDocument::from_json(&json).unwrap(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+        };
         let rebuilt = restored.rebuild_current_solid().unwrap();
         assert!((rebuilt.volume() - solid.volume()).abs() < 1.0e-5);
         assert!(session.undo().unwrap().is_none());
@@ -654,52 +659,301 @@ mod tests {
     #[test]
     fn invalid_revolve_axis_or_angle_is_rejected_without_mutation() {
         let mut session = NativeModelingSession::new();
-        let sketch = crate::cad::parse_profile_text("L,10,0,30,0\nL,30,0,30,20\nL,30,20,10,20\nL,10,20,10,0").unwrap();
+        let sketch = crate::cad::parse_profile_text(
+            "L,10,0,30,0\nL,30,0,30,20\nL,30,20,10,20\nL,10,20,10,0"
+        ).unwrap();
         let before = session.document.clone();
-        let invalid_axis = AxisReference { origin: [0.0;3], direction: [0.0;3] };
+        let invalid_axis = AxisReference { origin: [0.0; 3], direction: [0.0; 3] };
         assert!(session.create_revolve(sketch.clone(), invalid_axis, 360.0).is_err());
-        let axis = AxisReference { origin: [0.0;3], direction: [0.0,1.0,0.0] };
+        let axis = AxisReference { origin: [0.0; 3], direction: [0.0, 1.0, 0.0] };
         assert!(session.create_revolve(sketch, axis, 361.0).is_err());
         assert_eq!(session.document, before);
         assert!(!session.can_undo());
     }
 
+
     #[test]
     fn pocket_removes_material_from_top_face_and_survives_history_and_json() {
         let mut session = NativeModelingSession::new();
-        let base = session.create_rectangle_extrusion(RectExtrudeParameters { width:80.0,height:55.0,depth:35.0 }).unwrap();
-        let pocket_sketch = crate::cad::parse_profile_text("L,10,10,30,10\nL,30,10,30,30\nL,30,30,10,30\nL,10,30,10,10").unwrap();
-        let cut = session.create_pocket(pocket_sketch,10.0).unwrap();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 80.0, height: 55.0, depth: 35.0,
+        }).unwrap();
+        let pocket_sketch = crate::cad::parse_profile_text(
+            "L,10,10,30,10\nL,30,10,30,30\nL,30,30,10,30\nL,10,30,10,10"
+        ).unwrap();
+        let cut = session.create_pocket(pocket_sketch, 10.0).unwrap();
         assert!(cut.is_valid());
-        assert!((base.volume()-cut.volume()-4000.0).abs()<1.0e-5);
-        assert_eq!(session.document.features.len(),4);
-        assert_eq!(session.document.recompute_plan().unwrap().ordered_features.iter().map(|id|id.0.as_str()).collect::<Vec<_>>(),vec![SKETCH_ID,EXTRUDE_ID,POCKET_SKETCH_ID,POCKET_ID]);
-        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref().unwrap().0,POCKET_ID);
+        assert!((base.volume() - cut.volume() - 4_000.0).abs() < 1.0e-5);
+        assert_eq!(session.document.features.len(), 4);
+        assert_eq!(
+            session.document.recompute_plan().unwrap().ordered_features
+                .iter().map(|id| id.0.as_str()).collect::<Vec<_>>(),
+            vec![SKETCH_ID, EXTRUDE_ID, POCKET_SKETCH_ID, POCKET_ID]
+        );
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref().unwrap().0, POCKET_ID);
         assert!(session.current_pocket_profile_text().unwrap().contains("L,10"));
-        assert!((session.current_pocket_depth().unwrap()-10.0).abs()<1.0e-9);
-        let json=session.document.to_json().unwrap();
-        let restored=NativeModelingSession{document:CadDocument::from_json(&json).unwrap(),undo:Vec::new(),redo:Vec::new()};
-        let rebuilt=restored.rebuild_current_solid().unwrap();
-        assert!((rebuilt.volume()-cut.volume()).abs()<1.0e-5);
-        assert!((restored.current_pocket_depth().unwrap()-10.0).abs()<1.0e-9);
-        let undone=session.undo().unwrap().unwrap();
-        assert!((undone.volume()-base.volume()).abs()<1.0e-5);
-        let redone=session.redo().unwrap().unwrap();
-        assert!((redone.volume()-cut.volume()).abs()<1.0e-5);
+        assert!((session.current_pocket_depth().unwrap() - 10.0).abs() < 1.0e-9);
+        let json = session.document.to_json().unwrap();
+        let restored_document = CadDocument::from_json(&json).unwrap();
+        let restored = NativeModelingSession {
+            document: restored_document, undo: Vec::new(), redo: Vec::new(),
+        };
+        let rebuilt = restored.rebuild_current_solid().unwrap();
+        assert!((rebuilt.volume() - cut.volume()).abs() < 1.0e-5);
+        assert!((restored.current_pocket_depth().unwrap() - 10.0).abs() < 1.0e-9);
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - base.volume()).abs() < 1.0e-5);
+        let redone = session.redo().unwrap().unwrap();
+        assert!((redone.volume() - cut.volume()).abs() < 1.0e-5);
     }
 
     #[test]
     fn failed_pocket_does_not_change_document_or_history() {
-        let mut session=NativeModelingSession::new();
+        let mut session = NativeModelingSession::new();
         session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
-        let before=session.document.clone();
-        let undo_len=session.undo.len();
-        let outside=crate::cad::parse_profile_text("L,100,100,120,100\nL,120,100,120,120\nL,120,120,100,120\nL,100,120,100,100").unwrap();
-        assert!(session.create_pocket(outside,5.0).is_err());
-        assert_eq!(session.document,before);
-        assert_eq!(session.undo.len(),undo_len);
+        let before = session.document.clone();
+        let undo_len = session.undo.len();
+        let outside = crate::cad::parse_profile_text(
+            "L,100,100,120,100\nL,120,100,120,120\nL,120,120,100,120\nL,100,120,100,100"
+        ).unwrap();
+        assert!(session.create_pocket(outside, 5.0).is_err());
+        assert_eq!(session.document, before);
+        assert_eq!(session.undo.len(), undo_len);
         assert!(!session.can_redo());
     }
 
-    // Existing regression tests continue below.
+    #[test]
+    fn rectangle_extrusion_builds_exact_solid_with_expected_volume() {
+        let mut session = NativeModelingSession::new();
+        let parameters = RectExtrudeParameters { width: 80.0, height: 55.0, depth: 35.0 };
+        let solid = session.create_rectangle_extrusion(parameters).unwrap();
+        assert!(solid.is_valid());
+        assert_eq!(solid.iter_face().count(), 6);
+        assert_eq!(solid.iter_edge().count(), 12);
+        assert!((solid.volume() - 154_000.0).abs() < 1.0e-6);
+        assert_eq!(session.document.features.len(), 2);
+        assert_eq!(session.document.revision, 1);
+    }
+
+    #[test]
+    fn concave_profile_extrudes_to_valid_exact_occt_solid() {
+        let mut session = NativeModelingSession::new();
+        let points = vec![
+            [0.0, 0.0], [40.0, 0.0], [40.0, 15.0],
+            [15.0, 15.0], [15.0, 35.0], [0.0, 35.0],
+        ];
+        let solid = session.create_profile_extrusion(points, 12.0).unwrap();
+        assert!(solid.is_valid());
+        assert!((solid.volume() - 10_800.0).abs() < 1.0e-6);
+        assert_eq!(session.document.features.len(), 2);
+        let rebuilt = session.rebuild_current_solid().unwrap();
+        assert!((rebuilt.volume() - solid.volume()).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn mixed_curve_profile_with_circular_hole_builds_exact_occt_solid() {
+        let sketch = crate::cad::parse_profile_text(
+            "L,0,0,100,0\nL,100,0,100,100\nL,100,100,0,100\nL,0,100,0,0\nC,50,50,10"
+        ).unwrap();
+        let mut session = NativeModelingSession::new();
+        let solid = session.create_sketch_extrusion(sketch, 2.0).unwrap();
+        let expected = (10_000.0 - std::f64::consts::PI * 100.0) * 2.0;
+        assert!(solid.is_valid());
+        assert!((solid.volume() - expected).abs() < 1.0e-5);
+        let rebuilt = session.rebuild_current_solid().unwrap();
+        assert!((rebuilt.volume() - expected).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn arc_and_lines_build_exact_curved_profile() {
+        let sketch = crate::cad::parse_profile_text(
+            "L,0,0,40,0\nL,40,0,40,20\nA,20,20,20,0,180\nL,0,20,0,0"
+        ).unwrap();
+        let mut session = NativeModelingSession::new();
+        let solid = session.create_sketch_extrusion(sketch, 1.0).unwrap();
+        let expected_area = 800.0 + std::f64::consts::PI * 200.0;
+        assert!(solid.is_valid());
+        assert!((solid.volume() - expected_area).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn multiple_holes_are_recognized_and_subtracted() {
+        let sketch = crate::cad::parse_profile_text(
+            "L,0,0,100,0\nL,100,0,100,100\nL,100,100,0,100\nL,0,100,0,0\nC,25,50,5\nC,75,50,10"
+        ).unwrap();
+        let mut session = NativeModelingSession::new();
+        let solid = session.create_sketch_extrusion(sketch, 3.0).unwrap();
+        let expected = (10_000.0 - std::f64::consts::PI * 25.0 - std::f64::consts::PI * 100.0) * 3.0;
+        assert!(solid.is_valid());
+        assert!((solid.volume() - expected).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn multi_loop_profile_edit_undo_redo_and_json_rebuild_are_stable() {
+        let first_sketch = crate::cad::parse_profile_text(
+            "L,0,0,100,0\nL,100,0,100,100\nL,100,100,0,100\nL,0,100,0,0\nC,50,50,10"
+        ).unwrap();
+        let second_sketch = crate::cad::parse_profile_text(
+            "L,0,0,100,0\nL,100,0,100,100\nL,100,100,0,100\nL,0,100,0,0\nC,25,50,5\nC,75,50,10"
+        ).unwrap();
+        let mut session = NativeModelingSession::new();
+        let first = session.create_sketch_extrusion(first_sketch, 4.0).unwrap();
+        let second = session.edit_sketch_extrusion(second_sketch, 4.0).unwrap();
+        assert!(second.volume() < first.volume());
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - first.volume()).abs() < 1.0e-5);
+        let redone = session.redo().unwrap().unwrap();
+        assert!((redone.volume() - second.volume()).abs() < 1.0e-5);
+        let json = session.document.to_json().unwrap();
+        let document = CadDocument::from_json(&json).unwrap();
+        let restored = NativeModelingSession { document, undo: Vec::new(), redo: Vec::new() };
+        let rebuilt = restored.rebuild_current_solid().unwrap();
+        assert!((rebuilt.volume() - second.volume()).abs() < 1.0e-5);
+        assert!(restored.current_profile_text().unwrap().contains("C,"));
+    }
+
+    #[test]
+    fn profile_edit_recompute_undo_redo_is_transactional() {
+        let mut session = NativeModelingSession::new();
+        let first = vec![[0.0, 0.0], [30.0, 0.0], [30.0, 20.0], [0.0, 20.0]];
+        let second = vec![[0.0, 0.0], [40.0, 0.0], [40.0, 10.0], [15.0, 10.0], [15.0, 30.0], [0.0, 30.0]];
+        let original = session.create_profile_extrusion(first, 10.0).unwrap();
+        let edited = session.edit_profile_extrusion(second, 5.0).unwrap();
+        assert!((original.volume() - 6_000.0).abs() < 1.0e-6);
+        assert!((edited.volume() - 3_500.0).abs() < 1.0e-6);
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - original.volume()).abs() < 1.0e-6);
+        let redone = session.redo().unwrap().unwrap();
+        assert!((redone.volume() - edited.volume()).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn failed_profile_edit_keeps_accepted_document_and_history() {
+        let mut session = NativeModelingSession::new();
+        session.create_profile_extrusion(
+            vec![[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]], 10.0
+        ).unwrap();
+        let before = session.document.clone();
+        let bad = vec![[0.0, 0.0], [20.0, 20.0], [0.0, 20.0], [20.0, 0.0]];
+        assert!(session.edit_profile_extrusion(bad, 10.0).is_err());
+        assert_eq!(session.document, before);
+        assert!(session.can_undo());
+        assert!(!session.can_redo());
+    }
+
+    #[test]
+    fn profile_extrusion_rejects_self_intersection_without_mutation() {
+        let mut session = NativeModelingSession::new();
+        let before = session.document.clone();
+        let bow_tie = vec![[0.0, 0.0], [20.0, 20.0], [0.0, 20.0], [20.0, 0.0]];
+        assert!(session.create_profile_extrusion(bow_tie, 10.0).is_err());
+        assert_eq!(session.document, before);
+        assert!(!session.can_undo());
+    }
+
+    #[test]
+    fn profile_document_roundtrip_and_step_export_use_general_loop() {
+        let mut session = NativeModelingSession::new();
+        let points = vec![[0.0, 0.0], [30.0, 0.0], [30.0, 10.0], [10.0, 10.0], [10.0, 25.0], [0.0, 25.0]];
+        let solid = session.create_profile_extrusion(points, 8.0).unwrap();
+        let json = session.document.to_json().unwrap();
+        let document = CadDocument::from_json(&json).unwrap();
+        let restored = NativeModelingSession { document, undo: Vec::new(), redo: Vec::new() };
+        let rebuilt = restored.rebuild_current_solid().unwrap();
+        assert!((rebuilt.volume() - solid.volume()).abs() < 1.0e-6);
+        let path = std::env::temp_dir().join(format!("rai-profile-{}.step", std::process::id()));
+        restored.export_step(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.starts_with(b"ISO-10303-21"));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn dimension_edit_recompute_undo_and_redo_restore_exact_geometry() {
+        let mut session = NativeModelingSession::new();
+        let first = RectExtrudeParameters { width: 80.0, height: 55.0, depth: 35.0 };
+        let second = RectExtrudeParameters { width: 100.0, height: 60.0, depth: 20.0 };
+        let original = session.create_rectangle_extrusion(first).unwrap();
+        let edited = session.edit_dimensions(second).unwrap();
+        assert!((edited.volume() - 120_000.0).abs() < 1.0e-6);
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - original.volume()).abs() < 1.0e-6);
+        let redone = session.redo().unwrap().unwrap();
+        assert!((redone.volume() - edited.volume()).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn failed_parameter_edit_does_not_mutate_document_or_history() {
+        let mut session = NativeModelingSession::new();
+        let initial = RectExtrudeParameters::default();
+        session.create_rectangle_extrusion(initial).unwrap();
+        let before = session.document.clone();
+        let invalid = RectExtrudeParameters { width: f64::NAN, ..initial };
+        assert!(session.edit_dimensions(invalid).is_err());
+        assert_eq!(session.document, before);
+        assert!(session.can_undo());
+        assert!(!session.can_redo());
+    }
+
+    #[test]
+    fn native_document_json_roundtrip_rebuilds_the_same_parameters() {
+        let mut session = NativeModelingSession::new();
+        let parameters = RectExtrudeParameters { width: 123.0, height: 45.0, depth: 67.0 };
+        session.create_rectangle_extrusion(parameters).unwrap();
+        let json = session.document.to_json().unwrap();
+        let document = CadDocument::from_json(&json).unwrap();
+        let restored = NativeModelingSession { document, undo: Vec::new(), redo: Vec::new() };
+        assert_eq!(restored.current_parameters().unwrap(), parameters);
+        assert!((restored.rebuild_current_solid().unwrap().volume() - 370_845.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn native_step_export_writes_a_real_step_exchange_file() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let path = std::env::temp_dir().join(format!("rai-native-{}.step", std::process::id()));
+        session.export_step(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.starts_with(b"ISO-10303-21"));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn undoing_first_feature_returns_empty_document_and_redo_restores_it() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        assert!(session.undo().unwrap().is_none());
+        assert!(session.document.features.is_empty());
+        assert!(session.redo().unwrap().is_some());
+    }
+
+    #[test]
+    fn failed_undo_rebuild_preserves_document_and_history() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let current = session.document.clone();
+        let mut invalid_snapshot = CadDocument::new("broken", "broken", CadLengthUnit::Millimeter);
+        invalid_snapshot.schema_version = u32::MAX;
+        session.undo.push(invalid_snapshot);
+        let history_len = session.undo.len();
+        assert!(session.undo().is_err());
+        assert_eq!(session.document, current);
+        assert_eq!(session.undo.len(), history_len);
+        assert!(session.can_undo());
+    }
+
+    #[test]
+    fn failed_redo_rebuild_preserves_document_and_history() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let current = session.document.clone();
+        let mut invalid_snapshot = CadDocument::new("broken", "broken", CadLengthUnit::Millimeter);
+        invalid_snapshot.schema_version = u32::MAX;
+        session.redo.push(invalid_snapshot);
+        let history_len = session.redo.len();
+        assert!(session.redo().is_err());
+        assert_eq!(session.document, current);
+        assert_eq!(session.redo.len(), history_len);
+        assert!(session.can_redo());
+    }
 }
