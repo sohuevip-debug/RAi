@@ -1146,8 +1146,10 @@ impl RaiApp {
                 }
                 self.current_file = None;
                 self.status = format!(
-                    "草图约束求解完成：自由度 {}，迭代 {} 次，冗余约束 {}；实体已重建",
-                    report.degrees_of_freedom, report.iterations, report.redundant_constraints
+                    "草图约束求解完成（{}）：自由度 {}，迭代 {} 次，冲突 {}，警告 {}，冗余诊断 {}；实体已重建",
+                    report.backend, report.degrees_of_freedom, report.iterations,
+                    report.conflicting_constraints, report.warnings,
+                    report.redundant_constraints.map_or_else(|| "不提供".to_owned(), |count| count.to_string())
                 );
                 self.log(self.status.clone());
             }
@@ -1190,9 +1192,10 @@ impl RaiApp {
                 }
                 self.current_file = None;
                 let solve_summary = solve_report.map(|report| format!(
-                    "；约束 {} 项，自由度 {}，迭代 {} 次，冗余 {}",
-                    constraint_count, report.degrees_of_freedom, report.iterations,
-                    report.redundant_constraints
+                    "；求解器 {}，约束 {} 项，自由度 {}，迭代 {} 次，冲突 {}，警告 {}，冗余诊断 {}",
+                    report.backend, constraint_count, report.degrees_of_freedom, report.iterations,
+                    report.conflicting_constraints, report.warnings,
+                    report.redundant_constraints.map_or_else(|| "不提供".to_owned(), |count| count.to_string())
                 )).unwrap_or_default();
                 self.status = format!(
                     "多曲线轮廓拉伸已提交：{} 个曲线实体，深度 {:.3} mm；OCCT 体积 {:.3} mm³{}",
