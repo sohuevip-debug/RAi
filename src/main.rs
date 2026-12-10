@@ -3433,6 +3433,25 @@ impl eframe::App for RaiApp {
                         ModelTreeAction::Select(_) | ModelTreeAction::Focus(_) => {}
                     }
                 }
+                if !self.native_modeling.document.features.is_empty() {
+                    ui.separator();
+                    section_header(ui, "原生特征历史", |ui| {
+                        ui.label(egui::RichText::new(format!("Rev {}", self.native_modeling.document.revision)).weak().size(10.0));
+                    });
+                    if let Ok(plan) = self.native_modeling.document.recompute_plan() {
+                        for feature_id in plan.ordered_features {
+                            if let Some(feature) = self.native_modeling.document.features.get(&feature_id) {
+                                ui.horizontal(|ui| {
+                                    ui.label(if matches!(&feature.definition, cad::FeatureDefinition::Sketch { .. }) { "▧" } else { "↥" });
+                                    ui.label(&feature.name);
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.label(egui::RichText::new(format!("{:?}", feature.state)).weak().size(9.0));
+                                    });
+                                });
+                            }
+                        }
+                    }
+                }
                 ui.separator();
                 section_header(ui, "属性", |ui| {
                     if self.selected_model.is_some() { ui.label(egui::RichText::new("已选中").weak().size(10.0)); }
