@@ -1853,9 +1853,6 @@ impl RaiApp {
         self.render_dirty = true;
     }
 
-    /// Center the camera on a reported clash cluster without implying that its
-    /// contact-point bounds are a physical penetration volume.
-
     fn set_standard_view(&mut self, view: &str) {
         match view {
             "Top" => {
@@ -2802,7 +2799,7 @@ fn apply_cad_theme(ctx: &egui::Context, theme: usize) {
 ///
 /// Every ribbon page must be composed from these groups. Mixing bare sliders or
 /// checkboxes directly into the page-level `ui.horizontal` lets their intrinsic
-/// width push the following buttons far to the right (the bug seen in 分析/校审).
+/// width push the following buttons far to the right (the CAD workspace layout).
 const RIBBON_GROUP_H: f32 = 96.0;
 const RIBBON_BUTTON_SIZE: [f32; 2] = [78.0, 56.0];
 
