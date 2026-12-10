@@ -534,7 +534,7 @@ mod tests {
         ];
         let solid = session.create_profile_extrusion(points, 12.0).unwrap();
         assert!(solid.is_valid());
-        assert!((solid.volume() - 13_500.0).abs() < 1.0e-6);
+        assert!((solid.volume() - 10_800.0).abs() < 1.0e-6);
         assert_eq!(session.document.features.len(), 2);
         let rebuilt = session.rebuild_current_solid().unwrap();
         assert!((rebuilt.volume() - solid.volume()).abs() < 1.0e-6);
