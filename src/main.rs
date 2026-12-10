@@ -1278,7 +1278,12 @@ impl RaiApp {
                 return;
             }
         };
-        match self.native_modeling.create_pocket(sketch, self.native_pocket_depth) {
+        let result = if self.native_modeling.document.features.len() == 4 {
+            self.native_modeling.edit_pocket(sketch, self.native_pocket_depth)
+        } else {
+            self.native_modeling.create_pocket(sketch, self.native_pocket_depth)
+        };
+        match result {
             Ok(solid) => {
                 self.apply_native_solid(solid);
                 self.current_file = None;
@@ -3524,9 +3529,12 @@ impl eframe::App for RaiApp {
                             ui.label("切除深度");
                             ui.add(egui::DragValue::new(&mut self.native_pocket_depth)
                                 .speed(0.5).range(0.001..=1_000_000.0).suffix(" mm"));
+                            let can_create_or_edit_pocket =
+                                self.native_modeling.document.features.len() == 2
+                                || self.native_modeling.document.features.len() == 4;
                             if ui.add_enabled(
-                                self.native_modeling.document.features.len() == 2,
-                                egui::Button::new("创建 Pocket")
+                                can_create_or_edit_pocket,
+                                egui::Button::new("创建 / 更新 Pocket")
                             ).clicked() { action = 9; }
                         });
                     });
