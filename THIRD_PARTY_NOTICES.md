@@ -24,7 +24,7 @@ RAi continues to use its existing `cadrum` dependency and its own project licens
 
 ## Zoo / KittyCAD components reviewed but not yet imported
 
-- `KittyCAD/ezpz`: MIT; dependency `ezpz = 0.2.29` is used by `src/cad/ezpz_solver.rs` as RAi's preferred sketch solver. The adapter preserves RAi's `SketchDefinition` and entity IDs; MitCad remains the fallback for constraint semantics that do not map one-to-one. Required license text: [licenses/ZOO-EZPZ-MIT.txt](licenses/ZOO-EZPZ-MIT.txt).
+- `KittyCAD/ezpz`: MIT; reviewed upstream revision `1b34059c75b4962517638a3eef8fe6dd88b9e1dc`; exact dependency `ezpz = =0.2.29` is used by `src/cad/ezpz_solver.rs` as RAi's preferred sketch solver. The adapter preserves RAi's `SketchDefinition` and entity IDs; MitCad remains the fallback for constraint semantics that do not map one-to-one. Required license text: [licenses/ZOO-EZPZ-MIT.txt](licenses/ZOO-EZPZ-MIT.txt).
 - `KittyCAD/modeling-app`: MIT; selected UI/editor/command-pattern reference. No cloud geometry engine or remote session runtime is included.
 - `KittyCAD/modeling-app/rust/kcl-syntax`: MIT; evaluated as a small KCL parser/syntax-tree reuse candidate. Not yet vendored or linked.
 - `KittyCAD/modeling-api`: MIT; command schema and session organization reference only. No remote API dependency is included.
