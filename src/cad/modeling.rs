@@ -168,6 +168,21 @@ impl NativeModelingSession {
         }
     }
 
+    /// Solve the sketch constraints and transactionally rebuild its OCCT solid.
+    pub fn solve_and_update_sketch(
+        &mut self,
+        sketch: SketchDefinition,
+        depth: f64,
+    ) -> Result<(Solid, super::solver::SketchSolveReport), String> {
+        let (solved, report) = super::solver::solve_sketch(&sketch)?;
+        let solid = if self.document.features.is_empty() && self.document.bodies.is_empty() {
+            self.create_sketch_extrusion(solved, depth)?
+        } else {
+            self.edit_sketch_extrusion(solved, depth)?
+        };
+        Ok((solid, report))
+    }
+
     /// Create a native Sketch → Extrude from mixed line/arc/circle geometry.
     /// The evaluator identifies one outer wire and any number of contained holes.
     pub fn create_sketch_extrusion(
