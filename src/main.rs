@@ -1171,6 +1171,12 @@ impl RaiApp {
                 if let Ok(parameters) = self.native_modeling.current_parameters() {
                     self.native_parameters = parameters;
                 }
+                if let Ok(depth) = self.native_modeling.current_extrusion_depth() {
+                    self.native_parameters.depth = depth;
+                }
+                if let Ok(points) = self.native_modeling.current_profile_points() {
+                    self.native_profile_text = points.iter().map(|p| format!(\"{},{}\", p[0], p[1])).collect::<Vec<_>>().join(\"\\n\");
+                }
                 self.apply_native_solid(solid);
                 self.status = "已撤销上一步原生建模操作".into();
             }
@@ -1253,6 +1259,9 @@ impl RaiApp {
         match NativeModelingSession::open_profile_document(&path) {
             Ok((session, solid)) => {
                 self.native_parameters.depth = session.current_extrusion_depth().unwrap_or(self.native_parameters.depth);
+                if let Ok(points) = session.current_profile_points() {
+                    self.native_profile_text = points.iter().map(|p| format!(\"{},{}\", p[0], p[1])).collect::<Vec<_>>().join(\"\\n\");
+                }
                 self.native_modeling = session;
                 self.apply_native_solid(solid);
                 self.current_file = Some(path.clone());
@@ -3291,7 +3300,7 @@ impl eframe::App for RaiApp {
                     ui.label("坐标单位：mm；每行输入一个顶点，格式 x,y；按输入顺序自动闭合。");
                     ui.add(egui::TextEdit::multiline(&mut self.native_profile_text)
                         .desired_rows(6)
-                        .desired_width(f32::INFINITY)
+                        .desired_width(ui.available_width())
                         .hint_text("0,0\n80,0\n80,55\n0,55"));
                     ui.separator();
                     egui::Grid::new("rai_native_extrude_parameters")
