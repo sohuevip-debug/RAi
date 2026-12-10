@@ -11,6 +11,7 @@ pub mod evaluator;
 pub mod ezpz_solver;
 pub mod solver;
 pub mod modeling;
+pub mod topology;
 
 pub use document::{
     Body, CadDocument, CadDocumentError, CadLengthUnit, FeatureState, RecomputePlan,
