@@ -82,4 +82,4 @@ Press **约束求解并更新** to solve and rebuild the current solid transacti
 
 Current mapped constraints: horizontal, vertical, parallel, perpendicular, equal, tangent, concentric, fixed, radius, diameter, line-line distance, line-line angle, and line endpoint coincidence. Coincident currently infers the nearest unambiguous endpoint pair from two line entities; explicit endpoint references are still needed for a production Sketcher interaction model. Expressions are not evaluated by the solver adapter yet. The adapter rejects unsupported geometry/constraint combinations rather than silently dropping them.
 
-The MitCad solver is pinned at `0aac068e57630ff8189792266a720de7d63dc0e8`; its MIT license is retained in `licenses/MITCAD-SOLVER-MIT.txt`. See [UPSTREAM_MODELING_REUSE_AUDIT.md](UPSTREAM_MODELING_REUSE_AUDIT.md) for the MitCad/FerroCAD component and licensing decisions.
+The MitCad solver is vendored from revision `0aac068e57630ff8189792266a720de7d63dc0e8`; its MIT license is retained in `licenses/MITCAD-SOLVER-MIT.txt`. See [UPSTREAM_MODELING_REUSE_AUDIT.md](UPSTREAM_MODELING_REUSE_AUDIT.md) for the MitCad/FerroCAD component and licensing decisions.
