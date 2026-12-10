@@ -156,7 +156,10 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
                 entity: entity_id(&geometry, &ids[0])?,
                 value: constraint_value(constraint.value.as_ref(), ParameterUnit::Millimeter, "Diameter")?,
             },
-            SketchConstraintKind::Angle => Constraint::Angle {
+            SketchConstraintKind::Angle => {
+                line_points(&geometry, &ids[0])?;
+                line_points(&geometry, &ids[1])?;
+                Constraint::Angle {
                 a: entity_id(&geometry, &ids[0])?,
                 b: entity_id(&geometry, &ids[1])?,
                 value: match constraint.value.as_ref() {
@@ -166,8 +169,11 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
                     _ => return Err("Angle must be stored in degrees or radians.".into()),
                 },
                 supplement: None,
+                }
             },
             SketchConstraintKind::Distance => {
+                line_points(&geometry, &ids[0])?;
+                line_points(&geometry, &ids[1])?;
                 let a = entity_id(&geometry, &ids[0])?;
                 let b = entity_id(&geometry, &ids[1])?;
                 let value = constraint_value(constraint.value.as_ref(), ParameterUnit::Millimeter, "Distance")?;
@@ -256,4 +262,65 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
         redundant_constraints: analysis.redundant.len(),
         conflicting_constraints: analysis.conflicts.len(),
     }))
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cad::sketch::{SketchConstraint, SketchPlane};
+
+    fn scalar_value(value: f64, unit: ParameterUnit) -> ParameterValue {
+        ParameterValue::Scalar { value, unit }
+    }
+
+    #[test]
+    fn mitcad_solver_enforces_horizontal_and_vertical_constraints() {
+        let sketch = SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![
+                crate::cad::sketch::SketchEntity {
+                    id: "bottom".into(),
+                    geometry: SketchEntityGeometry::Line { start: [0.0, 0.0], end: [20.0, 2.0] },
+                },
+                crate::cad::sketch::SketchEntity {
+                    id: "right".into(),
+                    geometry: SketchEntityGeometry::Line { start: [20.0, 2.0], end: [19.0, 15.0] },
+                },
+            ],
+            constraints: vec![
+                SketchConstraint { id: "horizontal".into(), kind: SketchConstraintKind::Horizontal, entities: vec!["bottom".into()], value: None },
+                SketchConstraint { id: "vertical".into(), kind: SketchConstraintKind::Vertical, entities: vec!["right".into()], value: None },
+            ],
+        };
+        let (solved, report) = solve_sketch(&sketch).unwrap();
+        let (SketchEntityGeometry::Line { start: a, end: b }, SketchEntityGeometry::Line { start: c, end: d }) =
+            (&solved.entities[0].geometry, &solved.entities[1].geometry) else { panic!("expected lines") };
+        assert!((a[1] - b[1]).abs() < 1.0e-6);
+        assert!((c[0] - d[0]).abs() < 1.0e-6);
+        assert!(report.degrees_of_freedom > 0);
+    }
+
+    #[test]
+    fn mitcad_solver_drives_circle_radius_dimension() {
+        let sketch = SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![crate::cad::sketch::SketchEntity {
+                id: "circle".into(),
+                geometry: SketchEntityGeometry::Circle {
+                    center: [0.0, 0.0],
+                    radius: scalar_value(8.0, ParameterUnit::Millimeter),
+                },
+            }],
+            constraints: vec![SketchConstraint {
+                id: "radius-12".into(),
+                kind: SketchConstraintKind::Radius,
+                entities: vec!["circle".into()],
+                value: Some(scalar_value(12.0, ParameterUnit::Millimeter)),
+            }],
+        };
+        let (solved, _) = solve_sketch(&sketch).unwrap();
+        let SketchEntityGeometry::Circle { radius, .. } = &solved.entities[0].geometry else { panic!("expected circle") };
+        assert!((scalar(radius, ParameterUnit::Millimeter, "radius").unwrap() - 12.0).abs() < 1.0e-6);
+    }
 }
