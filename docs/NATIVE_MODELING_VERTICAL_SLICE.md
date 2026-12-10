@@ -39,3 +39,6 @@ This is a narrow first vertical slice, not a claim that the general sketcher is 
 - AI planning remains separate and does not issue modeling commands yet.
 
 No build, test, or GitHub Actions workflow was run or created.
+
+
+The STEP export regression test checks the Part 21 header; it is authored but has not been run.
