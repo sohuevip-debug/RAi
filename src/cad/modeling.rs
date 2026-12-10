@@ -49,6 +49,9 @@ impl NativeModelingSession {
 
     pub fn create_rectangle_extrusion(&mut self, parameters: RectExtrudeParameters) -> Result<Solid, String> {
         validate_parameters(parameters)?;
+        if !self.document.features.is_empty() || !self.document.bodies.is_empty() {
+            return Err("当前原生文档已有特征；请使用参数编辑命令更新现有拉伸".into());
+        }
         let before = self.document.clone();
         let result = (|| {
             let body_id = BodyId::new(BODY_ID);
@@ -101,9 +104,10 @@ impl NativeModelingSession {
 
     pub fn edit_dimensions(&mut self, parameters: RectExtrudeParameters) -> Result<Solid, String> {
         validate_parameters(parameters)?;
-        if !self.document.features.contains_key(&FeatureId::new(SKETCH_ID)) {
+        if self.document.features.is_empty() && self.document.bodies.is_empty() {
             return self.create_rectangle_extrusion(parameters);
         }
+        self.validate_supported_document()?;
         let before = self.document.clone();
         let result = (|| {
             let sketch_node = self.document.features.get_mut(&FeatureId::new(SKETCH_ID))
@@ -157,6 +161,9 @@ impl NativeModelingSession {
 
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
         self.validate_supported_document()?;
+        if self.document.features.is_empty() {
+            return Err("空文档没有可保存的参数化实体".into());
+        }
         let json = self.document.to_json().map_err(|error| error.to_string())?;
         std::fs::write(path, json).map_err(|error| format!("保存 .rai 文件失败：{error}"))
     }
@@ -213,8 +220,8 @@ impl NativeModelingSession {
             .ok_or("原生文档缺少矩形草图")?;
         let extrude = self.document.features.get(&FeatureId::new(EXTRUDE_ID))
             .ok_or("原生文档缺少拉伸特征")?;
-        if !matches!(sketch.definition, FeatureDefinition::Sketch { .. })
-            || !matches!(extrude.definition, FeatureDefinition::Extrude { .. })
+        if !matches!(&sketch.definition, FeatureDefinition::Sketch { .. })
+            || !matches!(&extrude.definition, FeatureDefinition::Extrude { .. })
             || sketch.body != body.id || extrude.body != body.id
         {
             return Err("原生文档特征类型或 Body 归属不匹配".into());
@@ -277,6 +284,9 @@ fn rectangle_sketch(width: f64, height: f64) -> SketchDefinition {
 }
 
 fn rectangle_dimensions(sketch: &SketchDefinition) -> Result<(f64, f64), String> {
+    if sketch.plane != SketchPlane::GlobalXy {
+        return Err("当前矩形拉伸只支持全局 XY 草图平面".into());
+    }
     if sketch.entities.len() != 4 {
         return Err("当前闭环仅支持四边矩形草图".into());
     }
