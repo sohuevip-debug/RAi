@@ -203,6 +203,18 @@ impl NativeModelingSession {
         Ok((session, solid, parameters))
     }
 
+    pub fn export_step(&mut self, path: &std::path::Path) -> Result<(), String> {
+        self.validate_supported_document()?;
+        if self.document.features.is_empty() {
+            return Err("空文档没有可导出的实体".into());
+        }
+        let solid = self.rebuild_current_solid()?;
+        let mut file = std::fs::File::create(path)
+            .map_err(|error| format!("创建 STEP 文件失败：{error}"))?;
+        Solid::write_step(&[solid], &mut file, Default::default())
+            .map_err(|error| format!("导出 OCCT STEP 失败：{error:?}"))
+    }
+
     pub fn current_parameters(&self) -> Result<RectExtrudeParameters, String> {
         self.validate_supported_document()?;
         let sketch = self.document.features.get(&FeatureId::new(SKETCH_ID))
