@@ -3,7 +3,7 @@ use super::{
     feature::{BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue},
     sketch::{SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
 };
-use cadrum::{DVec3, Solid};
+use cadrum::{DVec3, Edge, Solid};
 
 const BODY_ID: &str = "body-main";
 const SKETCH_ID: &str = "sketch-profile";
@@ -266,11 +266,23 @@ impl NativeModelingSession {
 
     fn build_exact_solid(&self, parameters: RectExtrudeParameters) -> Result<Solid, String> {
         validate_parameters(parameters)?;
-        // cadrum::Solid::cube constructs an OCCT-backed exact solid, not a display mesh.
-        let solid = Solid::cube(
-            DVec3::new(-parameters.width * 0.5, -parameters.height * 0.5, 0.0),
-            DVec3::new(parameters.width * 0.5, parameters.height * 0.5, parameters.depth),
-        ).color("#8aa9c9");
+        // Build an actual closed OCCT profile wire and run BRepPrimAPI_MakePrism
+        // through cadrum::Solid::extrude. The viewport mesh is generated later.
+        let x = parameters.width * 0.5;
+        let y = parameters.height * 0.5;
+        let points = [
+            DVec3::new(-x, -y, 0.0),
+            DVec3::new(x, -y, 0.0),
+            DVec3::new(x, y, 0.0),
+            DVec3::new(-x, y, 0.0),
+        ];
+        let profile = Edge::polygon(&points).map_err(|error| format!("矩形草图轮廓构造失败：{error:?}"))?;
+        let solid = Solid::extrude(&profile, DVec3::Z * parameters.depth)
+            .map_err(|error| format!("OCCT 拉伸失败：{error:?}"))?
+            .color("#8aa9c9");
+        if !solid.is_valid() {
+            return Err("OCCT 拉伸结果未通过 B-Rep 拓扑有效性检查".into());
+        }
         let volume = solid.volume();
         if !volume.is_finite() || (volume - parameters.width * parameters.height * parameters.depth).abs()
             > (parameters.width * parameters.height * parameters.depth).max(1.0) * 1.0e-8
