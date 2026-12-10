@@ -11,10 +11,8 @@ use serde::{Deserialize, Serialize};
 use super::feature::{FeatureId, TopologyReference, TopologyReferenceKind};
 
 const PREFIX: &str = "rai-edge-v1:";
-const SAMPLE_COUNT: usize =  nine();
+const SAMPLE_COUNT: usize = 9;
 const QUANTUM: f64 = 1.0e-6;
-
-const fn nine() -> usize { 9 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct EdgeFingerprint {
