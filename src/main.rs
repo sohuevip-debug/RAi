@@ -1185,6 +1185,28 @@ impl RaiApp {
         }
     }
 
+    fn export_native_step(&mut self) {
+        if self.native_modeling.document.features.is_empty() {
+            self.status = "请先创建原生实体，再导出 STEP".into();
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("STEP 实体模型", &["step", "stp"])
+            .set_file_name("part.step")
+            .save_file()
+        else { return; };
+        match self.native_modeling.export_step(&path) {
+            Ok(()) => {
+                self.status = format!("OCCT 精确 B-Rep 已导出：{}", path.display());
+                self.log(self.status.clone());
+            }
+            Err(error) => {
+                self.status = format!("STEP 导出失败：{error}");
+                self.log(self.status.clone());
+            }
+        }
+    }
+
     fn open_native_modeling(&mut self) {
         let Some(path) = rfd::FileDialog::new()
             .add_filter("RAi 原生模型", &["rai"])
@@ -3253,6 +3275,7 @@ impl eframe::App for RaiApp {
                     ui.horizontal_wrapped(|ui| {
                         if ui.button("保存 .rai").clicked() { action = 4; }
                         if ui.button("打开 .rai").clicked() { action = 5; }
+                        if ui.add_enabled(!self.native_modeling.document.features.is_empty(), egui::Button::new("导出 STEP")).clicked() { action = 6; }
                     });
                     ui.separator();
                     if self.native_modeling.document.features.is_empty() {
@@ -3271,6 +3294,7 @@ impl eframe::App for RaiApp {
                 3 => self.redo_native_modeling(),
                 4 => self.save_native_modeling(),
                 5 => self.open_native_modeling(),
+                6 => self.export_native_step(),
                 _ => {}
             }
         }
