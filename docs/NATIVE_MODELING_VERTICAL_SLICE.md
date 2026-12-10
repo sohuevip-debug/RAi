@@ -78,7 +78,7 @@ K,vertical,right
 K,fixed,base
 ```
 
-Press **约束求解并更新** to solve and rebuild the current solid transactionally. The status reports remaining degrees of freedom, iteration count and redundant constraints. A failed or conflicting solve does not replace the accepted model.
+Press **创建 / 更新轮廓实体** when constraint records are present: RAi automatically solves them before rebuilding. **约束求解并更新** is also available as an explicit solve action. Both paths rebuild the current solid transactionally. The status reports remaining degrees of freedom, iteration count and redundant constraints. A failed or conflicting solve does not replace the accepted model.
 
 Current mapped constraints: horizontal, vertical, parallel, perpendicular, equal, tangent, concentric, fixed, radius, diameter, line-line distance, line-line angle, and line endpoint coincidence. Coincident currently infers the nearest unambiguous endpoint pair from two line entities; explicit endpoint references are still needed for a production Sketcher interaction model. Expressions are not evaluated by the solver adapter yet. The adapter rejects unsupported geometry/constraint combinations rather than silently dropping them.
 
