@@ -77,10 +77,11 @@ A mixed line/arc example can define a semicircular crown by connecting line endp
 - Sketch constraints are persisted and solved through the Zoo EZPZ adapter by default; MitCad is retained as a compatibility fallback for constraint semantics not yet mapped one-to-one.
 - The editor is a typed coordinate/curve text editor, not an interactive Sketcher canvas with snapping, dimensions or tangent constraints.
 - The feature panel is still a compact history view, not a complete editable Feature Tree.
-- Persistent topological naming, multi-body operations, and AI-generated feature plans remain future work.
+- RAi now has a first persistent edge-naming layer in `src/cad/topology.rs`: it stores a versioned, orientation-independent geometric fingerprint rather than OCCT TShape IDs or explorer indices. Re-resolution requires exactly one match; stale and ambiguous references fail explicitly. This is a bounded geometric matcher, not a guarantee of identity through arbitrary topology-changing edits.
+- Multi-body operations and AI-generated feature plans remain future work.
 - Imported cad-IR source models remain separate from the native authoring document. Native modeling does not mutate cad-IR source data.
 
-No build, test, or GitHub Actions workflow was run or created.
+Persistent edge naming has regression tests authored for shape cloning, serialized references, wrong-source rejection, unknown token versions, and stale geometry. Tests have not been executed. No build, test, or GitHub Actions workflow was run or created.
 
 
 ## Sketch constraints (MitCad solver integration)
