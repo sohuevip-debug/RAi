@@ -1,0 +1,46 @@
+[package]
+name = "navifuse"
+version = "0.3.0"
+edition = "2024"
+description = "Navifuse desktop engineering model coordination application"
+license = "PolyForm-Noncommercial-1.0.0"
+
+[[bin]]
+name = "navifuse"
+path = "src/main.rs"
+
+[workspace]
+members = [
+    ".",
+    "cad-ir-consumer",
+    "coordination",
+]
+resolver = "3"
+
+[workspace.dependencies]
+cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "852e936482ebdb5f4833ff0d6b67dce9cec9818a", features = ["source"] }
+cad-ir = { git = "https://github.com/sohuevip-debug/cad-IR", rev = "33afd0c22b04d6bc98baaccca82fefb1c1658787" } # centralized format adapters + canonical IR; one Navifuse consumer
+
+[dependencies]
+eframe = { version = "0.38", features = ["wgpu", "default_fonts"] }
+egui = "0.38"
+egui_extras = { version = "0.38", features = ["image"] }
+egui-wgpu = "0.38"
+# egui/eframe 0.38 currently use the wgpu 30 API; keep this major line aligned.
+wgpu = "30"
+bytemuck = { version = "1.25.2", features = ["derive"] }
+rfd = "0.18.0"
+cadrum = { workspace = true }
+cad-ir = { workspace = true }
+cad-ir-consumer = { path = "cad-ir-consumer" }
+coordination = { path = "coordination" }
+serde_json = "1"
+
+[patch.crates-io]
+cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "852e936482ebdb5f4833ff0d6b67dce9cec9818a" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
