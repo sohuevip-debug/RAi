@@ -1,6 +1,6 @@
 use super::{
-    document::{CadDocument, CadLengthUnit, FeatureState},
-    feature::{Body, BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue},
+    document::{Body, CadDocument, CadLengthUnit, FeatureState},
+    feature::{BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue},
     sketch::{SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
 };
 use cadrum::{DVec3, Solid};
