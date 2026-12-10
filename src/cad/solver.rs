@@ -353,5 +353,15 @@ mod tests {
 
 /// Default RAi sketch solver: Zoo EZPZ, adapted to RAi-owned sketch entities.
 pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, SketchSolveReport), String> {
-    super::ezpz_solver::solve_sketch(sketch)
+    match super::ezpz_solver::solve_sketch(sketch) {
+        Ok(result) => Ok(result),
+        Err(error) if error.starts_with("EZPZ_UNSUPPORTED:") => {
+            // Keep feature parity for constraint kinds whose RAi semantics do
+            // not map one-to-one to EZPZ yet. The fallback remains MIT-licensed.
+            solve_sketch_mitcad(sketch).map_err(|fallback| {
+                format!("{error} MitCad fallback also failed: {fallback}")
+            })
+        }
+        Err(error) => Err(error),
+    }
 }
