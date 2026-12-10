@@ -119,7 +119,7 @@ pub fn evaluate_profile(sketch: &SketchDefinition) -> Result<EvaluatedProfile, S
         validate_sampled_loop(&sampled)?;
         loops.push(EvaluatedLoop {
             entities: chain,
-            signed_area: sampled_area(&sampled),
+            signed_area: exact_chain_area(&chain)?,
             sampled,
             nesting_depth: 0,
         });
@@ -272,6 +272,48 @@ pub fn parse_profile_text(source: &str) -> Result<SketchDefinition, String> {
     let sketch = SketchDefinition { plane: SketchPlane::GlobalXy, entities, constraints: Vec::new() };
     evaluate_profile(&sketch)?;
     Ok(sketch)
+}
+
+pub fn profile_to_text(sketch: &SketchDefinition) -> Result<String, String> {
+    let mut lines = Vec::new();
+    for entity in &sketch.entities {
+        let line = match &entity.geometry {
+            SketchEntityGeometry::Line { start, end } =>
+                format!("L,{},{},{},{}", start[0], start[1], end[0], end[1]),
+            SketchEntityGeometry::Circle { center, radius } =>
+                format!("C,{},{},{}", center[0], center[1], radius_mm(radius)?),
+            SketchEntityGeometry::Arc { center, radius, start_angle, end_angle } =>
+                format!("A,{},{},{},{},{}", center[0], center[1], radius_mm(radius)?,
+                    start_angle.to_degrees(), end_angle.to_degrees()),
+            SketchEntityGeometry::Point { .. } =>
+                return Err("草图含有点实体，无法序列化为闭合轮廓编辑文本".into()),
+        };
+        lines.push(line);
+    }
+    Ok(lines.join("\n"))
+}
+
+fn exact_chain_area(chain: &[SketchEntityGeometry]) -> Result<f64, String> {
+    let mut twice_area = 0.0;
+    for entity in chain {
+        match entity {
+            SketchEntityGeometry::Line { start, end } => {
+                twice_area += start[0] * end[1] - end[0] * start[1];
+            }
+            SketchEntityGeometry::Arc { center, radius, start_angle, end_angle } => {
+                let r = radius_mm(radius)?;
+                twice_area += center[0] * r * (end_angle.sin() - start_angle.sin())
+                    + center[1] * r * (end_angle.cos() - start_angle.cos())
+                    + r * r * (end_angle - start_angle);
+            }
+            _ => return Err("轮廓环中存在不支持的几何实体".into()),
+        }
+    }
+    let area = twice_area * 0.5;
+    if !area.is_finite() || area.abs() <= GEOMETRY_EPSILON {
+        return Err("轮廓精确面积为零或数值过小".into());
+    }
+    Ok(area)
 }
 
 pub fn validate_polygon(points: &[[f64; 2]]) -> Result<f64, String> {
