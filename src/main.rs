@@ -3329,7 +3329,7 @@ impl eframe::App for RaiApp {
                 .resizable(true)
                 .show(ui.ctx(), |ui| {
                     ui.label("草图平面：全局 XY · 直线 / 圆弧 / 整圆 · 多闭合环拓扑识别");
-                    ui.label("坐标单位：mm。曲线：L,x1,y1,x2,y2；A,cx,cy,r,start度,end度；C,cx,cy,r。约束：K,类型,实体[,实体][,数值[,单位]]。");
+                    ui.label("坐标单位：mm。曲线：L[,id],x1,y1,x2,y2；A[,id],cx,cy,r,start度,end度；C[,id],cx,cy,r。约束：K,类型,实体[,实体][,数值[,单位]]。");
                     ui.add(egui::TextEdit::multiline(&mut self.native_profile_text)
                         .desired_rows(6)
                         .desired_width(ui.available_width())
