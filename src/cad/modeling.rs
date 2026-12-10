@@ -4,7 +4,7 @@ use super::{
     sketch::{SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
     profile::{evaluate_profile, polygon_points, polygon_sketch, profile_to_text, validate_polygon},
 };
-use cadrum::{DVec3, Edge, Solid};
+use cadrum::Solid;
 
 const BODY_ID: &str = "body-main";
 const SKETCH_ID: &str = "sketch-profile";
@@ -570,32 +570,10 @@ impl NativeModelingSession {
 
     fn build_exact_profile_solid(
         &self,
-        points: &[[f64; 2]],
-        depth: f64,
+        _points: &[[f64; 2]],
+        _depth: f64,
     ) -> Result<Solid, String> {
-        validate_profile_extrusion(points, depth)?;
-        let area = validate_polygon(points)?.abs();
-        let vertices: Vec<DVec3> = points.iter()
-            .map(|point| DVec3::new(point[0], point[1], 0.0))
-            .collect();
-        let profile = Edge::polygon(&vertices)
-            .map_err(|error| format!("草图闭合轮廓构造失败：{error:?}"))?;
-        let solid = Solid::extrude(&profile, DVec3::Z * depth)
-            .map_err(|error| format!("OCCT 轮廓拉伸失败：{error:?}"))?
-            .color("#8aa9c9");
-        if !solid.is_valid() {
-            return Err("OCCT 拉伸结果未通过 B-Rep 拓扑有效性检查".into());
-        }
-        let expected_volume = area * depth;
-        let volume = solid.volume();
-        if !volume.is_finite()
-            || (volume - expected_volume).abs() > expected_volume.max(1.0) * 1.0e-8
-        {
-            return Err(format!(
-                "OCCT 拉伸结果体积校验失败：expected={expected_volume}, actual={volume}"
-            ));
-        }
-        Ok(solid)
+        super::evaluator::recompute_document(&self.document)
     }
 
 
