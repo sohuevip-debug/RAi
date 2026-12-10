@@ -9,11 +9,10 @@ mod sketch;
 pub mod modeling;
 
 pub use document::{
-    Body, BodyId, CadDocument, CadDocumentError, CadLengthUnit, FeatureId,
-    FeatureState, RecomputePlan,
+    Body, CadDocument, CadDocumentError, CadLengthUnit, FeatureState, RecomputePlan,
 };
 pub use feature::{
-    AxisReference, BooleanOperation, FeatureDefinition, FeatureNode,
+    AxisReference, BodyId, BooleanOperation, FeatureDefinition, FeatureId, FeatureNode,
     ParameterUnit, ParameterValue, TopologyReference, TopologyReferenceKind,
 };
 pub use sketch::{
