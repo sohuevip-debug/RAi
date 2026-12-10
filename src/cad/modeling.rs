@@ -774,6 +774,30 @@ mod tests {
     }
 
     #[test]
+    fn multi_loop_profile_edit_undo_redo_and_json_rebuild_are_stable() {
+        let first_sketch = crate::cad::parse_profile_text(
+            "L,0,0,100,0\nL,100,0,100,100\nL,100,100,0,100\nL,0,100,0,0\nC,50,50,10"
+        ).unwrap();
+        let second_sketch = crate::cad::parse_profile_text(
+            "L,0,0,100,0\nL,100,0,100,100\nL,100,100,0,100\nL,0,100,0,0\nC,25,50,5\nC,75,50,10"
+        ).unwrap();
+        let mut session = NativeModelingSession::new();
+        let first = session.create_sketch_extrusion(first_sketch, 4.0).unwrap();
+        let second = session.edit_sketch_extrusion(second_sketch, 4.0).unwrap();
+        assert!(second.volume() > first.volume());
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - first.volume()).abs() < 1.0e-5);
+        let redone = session.redo().unwrap().unwrap();
+        assert!((redone.volume() - second.volume()).abs() < 1.0e-5);
+        let json = session.document.to_json().unwrap();
+        let document = CadDocument::from_json(&json).unwrap();
+        let restored = NativeModelingSession { document, undo: Vec::new(), redo: Vec::new() };
+        let rebuilt = restored.rebuild_current_solid().unwrap();
+        assert!((rebuilt.volume() - second.volume()).abs() < 1.0e-5);
+        assert!(restored.current_profile_text().unwrap().contains("C,"));
+    }
+
+    #[test]
     fn profile_edit_recompute_undo_redo_is_transactional() {
         let mut session = NativeModelingSession::new();
         let first = vec![[0.0, 0.0], [30.0, 0.0], [30.0, 20.0], [0.0, 20.0]];
