@@ -1019,74 +1019,10 @@ impl RaiApp {
 
 
     /// Add one appearance profiler rule from the task-panel editor (条件/颜色/透明度).
-    fn add_appearance_rule_from_editor(&mut self) {
-        if self.appearance_edit.property.trim().is_empty() {
-            self.status = "请填写规则条件属性名".into();
-            return;
-        }
-        let operator = match self.appearance_edit.operator {
-            0 => SearchOperator::Equals,
-            1 => SearchOperator::NotEquals,
-            2 => SearchOperator::Contains,
-            3 => SearchOperator::StartsWith,
-            4 => SearchOperator::EndsWith,
-            5 => SearchOperator::Wildcard,
-            6 => SearchOperator::GreaterThan,
-            7 => SearchOperator::LessThan,
-            8 => SearchOperator::GreaterThanOrEqual,
-            _ => SearchOperator::LessThanOrEqual,
-        };
-        let condition = SearchCondition::new(
-            self.appearance_edit.category.trim(),
-            self.appearance_edit.property.trim(),
-            operator,
-            self.appearance_edit.value.trim(),
-        );
-        let color = RgbaColor::new(
-            self.appearance_edit.color[0].clamp(0.0, 1.0),
-            self.appearance_edit.color[1].clamp(0.0, 1.0),
-            self.appearance_edit.color[2].clamp(0.0, 1.0),
-            1.0,
-        );
-        let name = {
-            let name = self.appearance_edit.name.trim();
-            if name.is_empty() {
-                format!("规则 {}", self.appearance_profiler.rules.len() + 1)
-            } else {
-                name.to_string()
-            }
-        };
-        let transparency = self.appearance_edit.transparency.clamp(0.0, 1.0);
-        self.appearance_profiler.add_rule(AppearanceRule::new(name, condition, color, transparency));
-        let count = self.appearance_profiler.rules.len();
-        self.status = format!("已添加外观规则（共 {count} 条）；点击“应用规则”生效");
-        self.log(self.status.clone());
-    }
 
-    fn save_grid_xml(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("Grid XML", &["xml"]).set_file_name("grids.xml").save_file() else { return; };
-        match std::fs::write(&path, self.grid_system.to_xml()) {
-            Ok(_) => { self.status = format!("轴网 XML 已导出：{}（{} 条轴网）", path.display(), self.grid_system.lines.len()); }
-            Err(e) => { self.status = format!("轴网 XML 导出失败：{e}"); }
-        }
-        self.log(self.status.clone());
-    }
 
 
     /// Projects the loaded models into search nodes for set/appearance evaluation.
-    fn search_nodes(&self) -> Vec<SearchNode> {
-        self.models.iter().enumerate().map(|(i, item)| SearchNode {
-            name: item.name.clone(),
-            class: item.hierarchy_keys.first().cloned().unwrap_or_default(),
-            id: i as i64,
-            guid: None,
-            properties: vec![
-                ("Item".into(), "Name".into(), item.name.clone()),
-                ("Item".into(), "Class".into(), item.hierarchy_keys.first().cloned().unwrap_or_default()),
-            ],
-        }).collect()
-    }
 
 
 
@@ -1094,40 +1030,8 @@ impl RaiApp {
 
 
 
-    fn apply_appearance_profiler(&mut self) {
-        if self.appearance_profiler.rules.is_empty() {
-            self.status = "外观规则为空：请先导入外观规则 XML".into();
-            self.log(self.status.clone());
-            return;
-        }
-        let nodes = self.search_nodes();
-        let mut matched = 0usize;
-        let mut color_overrides: Vec<(usize, u32)> = Vec::new();
-        for (i, node) in nodes.iter().enumerate() {
-            if let Some(color) = self.appearance_profiler.color_for(node) {
-                matched += 1;
-                color_overrides.push((i, color.to_u32()));
-            }
-        }
-        // Store the applied overrides for the renderer's per-model color tint.
-        self.model_color_overrides = color_overrides;
-        self.geometry_dirty = true;
-        self.render_dirty = true;
-        self.status = format!("外观规则已应用：{} / {} 个构件着色（首次匹配规则生效）", matched, self.models.len());
-        self.log(self.status.clone());
-    }
 
     /// Starts/stops collecting viewport points for point/polyline measurements.
-    fn toggle_measure_pick(&mut self) {
-        self.measure_pick_mode = !self.measure_pick_mode;
-        if self.measure_pick_mode {
-            self.measure_points.clear();
-            self.status = "测量取点已开启：在视口点击模型表面采集点（距离需 2 点，角度需 3 点）".into();
-        } else {
-            self.status = format!("测量取点结束：已采集 {} 个点", self.measure_points.len());
-        }
-        self.log(self.status.clone());
-    }
 
 
 
@@ -2280,26 +2184,6 @@ impl RaiApp {
     }
 
     /// Raycasts a screen position into the scene and returns the hit point.
-    fn pick_measure_point(&self, rect: Rect, screen_pos: Pos2) -> Option<Vec3> {
-        let views = self.current_model_views();
-        if views.is_empty() { return None; }
-        let aspect = (rect.width() / rect.height().max(1.0)).max(0.01);
-        let radius = self.model_bounds()
-            .map(|(min, max)| (max - min).length() * 0.5).unwrap_or(100.0).max(1.0);
-        let (view_projection, _) = self.camera.matrices(aspect as f64, radius);
-        let inverse = view_projection.inverse();
-        let x = ((screen_pos.x - rect.left()) / rect.width()) * 2.0 - 1.0;
-        let y = 1.0 - ((screen_pos.y - rect.top()) / rect.height()) * 2.0;
-        let near = inverse * cadrum::glam::DVec4::new(x as f64, y as f64, 0.0, 1.0);
-        let far = inverse * cadrum::glam::DVec4::new(x as f64, y as f64, 1.0, 1.0);
-        let origin = near.truncate() / near.w;
-        let dir = (far.truncate() / far.w - origin).normalize();
-        let ray = Ray {
-            origin: Vec3::new(origin.x, origin.y, origin.z),
-            direction: Vec3::new(dir.x, dir.y, dir.z),
-        };
-        SpatialIndex::build(&views).raycast(ray, 1.0e12).map(|hit| hit.point)
-    }
 
     fn pick_face(&self, rect: Rect, screen_pos: Pos2) -> Option<u64> {
         let model_index = self.selected_model?;
