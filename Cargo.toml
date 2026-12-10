@@ -13,14 +13,17 @@ path = "src/main.rs"
 members = [
     ".",
     "cad-ir-consumer",
+    "vendor/mitcad-vec3",
+    "vendor/mitcad-solver",
 ]
 resolver = "3"
 
 [workspace.dependencies]
 cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "852e936482ebdb5f4833ff0d6b67dce9cec9818a", features = ["source"] }
 cad-ir = { git = "https://github.com/sohuevip-debug/cad-IR", rev = "33afd0c22b04d6bc98baaccca82fefb1c1658787" } # centralized format adapters + canonical IR; one RAi consumer
-# MIT-licensed sketch constraint solver from MitCad; pinned for reproducibility.
-mitcad-solver = { git = "https://github.com/mitcad/Mitcad", rev = "0aac068e57630ff8189792266a720de7d63dc0e8", package = "mitcad-solver" }
+# MIT-licensed MitCad solver and vector helper, vendored from one pinned upstream revision.
+mitcad-vec3 = { path = "vendor/mitcad-vec3" }
+mitcad-solver = { path = "vendor/mitcad-solver" }
 
 [dependencies]
 eframe = { version = "0.38", features = ["wgpu", "default_fonts"] }
