@@ -149,7 +149,7 @@ mod tests {
         let ccw = [[0.0, 0.0], [40.0, 0.0], [40.0, 15.0], [15.0, 15.0], [15.0, 35.0], [0.0, 35.0]];
         let mut cw = ccw.to_vec();
         cw.reverse();
-        assert!((validate_polygon(&ccw).unwrap() - 1125.0).abs() < 1.0e-9);
+        assert!((validate_polygon(&ccw).unwrap() - 900.0).abs() < 1.0e-9);
         assert!((validate_polygon(&cw).unwrap() + 1125.0).abs() < 1.0e-9);
         let sketch = polygon_sketch(&ccw).unwrap();
         assert_eq!(polygon_points(&sketch).unwrap(), ccw);
