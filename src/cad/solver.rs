@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use mitcad_solver::{Constraint, EntityId, PointId, SolveOptions, SolveStatus, System};
+use mitcad_solver::{Constraint, EntityId, PointId, SolveOptions, System};
 
 use super::feature::{ParameterUnit, ParameterValue};
 use super::sketch::{SketchConstraintKind, SketchDefinition, SketchEntityGeometry};
@@ -56,8 +56,8 @@ fn point_id(
     *points.entry(point_key(point)).or_insert_with(|| system.add_point(point[0], point[1]))
 }
 
-fn entity_id<'a>(
-    ids: &'a HashMap<String, SolvedGeometry>,
+fn entity_id(
+    ids: &HashMap<String, SolvedGeometry>,
     id: &str,
 ) -> Result<EntityId, String> {
     match ids.get(id) {
@@ -69,7 +69,7 @@ fn entity_id<'a>(
     }
 }
 
-fn line_points<'a>(ids: &'a HashMap<String, SolvedGeometry>, id: &str) -> Result<[PointId; 2], String> {
+fn line_points(ids: &HashMap<String, SolvedGeometry>, id: &str) -> Result<[PointId; 2], String> {
     match ids.get(id) {
         Some(SolvedGeometry::Line { points, .. }) => Ok(*points),
         _ => Err(format!("Constraint '{}' requires a line entity.", id)),
@@ -193,6 +193,9 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
                 ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
                 if (ranked[1].0 - ranked[0].0).abs() <= 1.0e-12 {
                     return Err(format!("Coincident constraint '{}' is ambiguous: select explicit endpoints.", constraint.id));
+                }
+                if ranked[0].1 == ranked[0].2 {
+                    continue;
                 }
                 Constraint::Coincident(ranked[0].1, ranked[0].2)
             }
