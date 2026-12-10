@@ -3476,7 +3476,7 @@ impl eframe::App for RaiApp {
         if self.show_native_modeler {
             let mut parameters = self.native_parameters;
             let mut action = 0u8;
-            egui::Window::new("原生参数化建模 · 草图轮廓 / 拉伸")
+            egui::Window::new("原生参数化建模 · Sketch / Extrude / Revolve / Pocket")
                 .open(&mut self.show_native_modeler)
                 .default_size([470.0, 520.0])
                 .resizable(true)
