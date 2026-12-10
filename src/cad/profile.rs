@@ -68,7 +68,7 @@ pub fn evaluate_profile(sketch: &SketchDefinition) -> Result<EvaluatedProfile, S
     // A full circle is already a closed topological wire.
     let mut index = 0;
     while index < unused.len() {
-        if let SketchEntityGeometry::Circle { .. } = unused[index] {
+        if matches!(&unused[index], SketchEntityGeometry::Circle { .. }) {
             let circle = unused.remove(index);
             let sampled = sample_geometry(&circle)?;
             let signed_area = match &circle {
