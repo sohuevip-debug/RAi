@@ -1,6 +1,6 @@
 use super::{
     document::{Body, CadDocument, CadLengthUnit, FeatureState},
-    feature::{AxisReference, BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, TopologyReference},
+    feature::{AxisReference, BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, TopologyReference, TopologyReferenceKind},
     topology::capture_edge_reference,
     sketch::{SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
     profile::{evaluate_profile, polygon_points, polygon_sketch, profile_to_text, validate_polygon},
@@ -1185,6 +1185,7 @@ mod tests {
         assert_eq!(session.redo.len(), history_len);
         assert!(session.can_redo());
     }
+
     #[test]
     fn native_edge_selection_captures_persistent_references_and_rejects_stale_indices() {
         let mut session = NativeModelingSession::new();
@@ -1195,7 +1196,7 @@ mod tests {
         assert_eq!(references.len(), 2);
         assert!(references.iter().all(|reference| {
             reference.source_feature == FeatureId::new(EXTRUDE_ID)
-                && reference.kind == super::super::feature::TopologyReferenceKind::Edge
+                && reference.kind == TopologyReferenceKind::Edge
                 && reference.persistent_name.starts_with("rai-edge-v1:")
         }));
         assert_ne!(references[0].persistent_name, references[1].persistent_name);
