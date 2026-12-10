@@ -1010,13 +1010,6 @@ impl RaiApp {
         }
     }
 
-    /// Builds SavedViewpoint values from the application's orbit-camera state.
-
-
-
-    /// Extracts grid lines from loaded models whose name/class contains "Grid",
-    /// using each model's world bounds as an axis line.
-
 
     /// Add one appearance profiler rule from the task-panel editor (条件/颜色/透明度).
 
@@ -1032,14 +1025,6 @@ impl RaiApp {
 
 
     /// Starts/stops collecting viewport points for point/polyline measurements.
-
-
-
-
-
-
-    /// Unit-calibrated coordination tools must not silently treat unknown
-    /// source coordinates as millimeters.
     fn require_known_ir_units(&mut self, operation: &str) -> bool {
         if self.ir_document.as_ref().is_some_and(|document| document.units == UnitSystem::Unknown) {
             self.status = format!(
@@ -1382,11 +1367,6 @@ impl RaiApp {
             meshes.push(imported.mesh);
         }
 
-        self.clash_pairs.clear();
-        self.clash_contacts.clear();
-        self.selected_clash_pair = None;
-        self.clash_matrix = None;
-        self.clash_groups.clear();
         self.models = imported_models;
         self.model_tree_cache = None;
         self.meshes = meshes;
@@ -1531,11 +1511,6 @@ impl RaiApp {
                 match message {
                     StepLoadMessage::Metadata { metrics, step_parse } => {
                         let count = metrics.len();
-                        self.clash_pairs.clear();
-                        self.clash_contacts.clear();
-                        self.selected_clash_pair = None;
-                        self.clash_matrix = None;
-                        self.clash_groups.clear();
                         self.models = metrics.into_iter().map(|metrics| ModelItem {
                             hierarchy: metrics.hierarchy,
                             hierarchy_keys: metrics.hierarchy_keys,
@@ -1686,8 +1661,6 @@ impl RaiApp {
             "show_grid": self.show_grid,
             "theme": self.theme,
             "walk_speed": self.walk_speed,
-            "clash_tolerance_mm": self.clash_tolerance_mm,
-            "clash_group_radius_mm": self.clash_group_radius_mm
         });
         match std::fs::write(&path, serde_json::to_vec_pretty(&project).unwrap_or_default()) {
             Ok(()) => {
@@ -1737,8 +1710,6 @@ impl RaiApp {
         self.theme = project["theme"].as_u64().unwrap_or(0).min(2) as usize;
         self.show_grid = project["show_grid"].as_bool().unwrap_or(true);
         self.walk_speed = project["walk_speed"].as_f64().unwrap_or(1800.0) as f32;
-        self.clash_tolerance_mm = project["clash_tolerance_mm"].as_f64().unwrap_or(0.1);
-        self.clash_group_radius_mm = project["clash_group_radius_mm"].as_f64().unwrap_or(100.0);
         self.display_mode = match project["display_mode"].as_str().unwrap_or("shaded_with_edges") {
             "shaded" => DisplayMode::Shaded,
             "wireframe" => DisplayMode::Wireframe,
@@ -1949,8 +1920,6 @@ impl RaiApp {
         selected_model: Option<usize>,
         selected_face: Option<u64>,
         selected_edge: Option<usize>,
-        clash_triangles: &[usize],
-        color_override: Option<[f32; 3]>,
     ) -> (Vec<GpuVertex>, Vec<GpuVertex>) {
         let mut triangles = Vec::<GpuVertex>::with_capacity(mesh.indices.len());
         let mut lines = Vec::<GpuVertex>::with_capacity(mesh.edges.len().saturating_mul(2));
@@ -1979,15 +1948,8 @@ impl RaiApp {
                 .normalize_or_zero();
             let mut color = mesh.colormap.get(&face_id)
                 .map(|c| c.to_linear()).unwrap_or([0.78, 0.81, 0.86]);
-            // Appearance Profiler override (muted: preserves shading, applies to all faces of the model).
-            if let Some(tint) = color_override {
-                color = [tint[0], tint[1], tint[2]];
-            }
             if selected_model == Some(model_index) && selected_face == Some(face_id) {
                 color = [1.0, 0.58, 0.12];
-            }
-            if clash_triangles.binary_search(&triangle).is_ok() {
-                color = [1.0, 0.18, 0.72];
             }
             let normal_at = |index: usize| {
                 let supplied = (mesh.normals.len() == mesh.vertices.len())
@@ -2074,30 +2036,7 @@ impl RaiApp {
             }
             let mesh = &self.meshes[model_index];
             self.model_vertex_cache[model_index] = if self.models.get(model_index).is_some_and(|model| model.visible) {
-                let mut clash_triangles = Vec::new();
-                if let Some(pair_index) = self.selected_clash_pair {
-                    if let Some(pair) = self.clash_pairs.get(pair_index) {
-                        for contact in self.clash_contacts.iter().filter(|contact|
-                            (contact.model_a == pair.model_a && contact.model_b == pair.model_b)
-                                || (contact.model_a == pair.model_b && contact.model_b == pair.model_a)) {
-                            if contact.model_a == model_index && contact.triangle_a != usize::MAX {
-                                clash_triangles.push(contact.triangle_a);
-                            }
-                            if contact.model_b == model_index && contact.triangle_b != usize::MAX {
-                                clash_triangles.push(contact.triangle_b);
-                            }
-                        }
-                    }
-                }
-                clash_triangles.sort_unstable();
-                clash_triangles.dedup();
-                let tint = self.model_color_overrides.iter()
-                    .find(|(idx, _)| *idx == model_index)
-                    .map(|(_, argb)| {
-                        let c = RgbaColor::from_u32(*argb, true);
-                        [c.r, c.g, c.b]
-                    });
-                Self::build_model_vertices(mesh, model_index, self.selected_model, self.selected_face, self.selected_edge, &clash_triangles, tint)
+                Self::build_model_vertices(mesh, model_index, self.selected_model, self.selected_face, self.selected_edge)
             } else {
                 (Vec::new(), Vec::new())
             };
@@ -2327,45 +2266,6 @@ impl RaiApp {
             },
         )));
 
-        // Overlay clash-pair centroids in screen space. These are review markers,
-        // not penetration vectors or exact contact-face outlines. Keep their screen
-        // positions for direct marker picking below.
-        let mut clash_marker_hits: Vec<(Pos2, usize)> = Vec::new();
-        if !self.clash_pairs.is_empty() {
-            let direction = self.camera.direction();
-            let eye = self.camera.target + direction * self.camera.distance;
-            let up_axis = if direction.dot(DVec3::Z).abs() > 0.985 { DVec3::Y } else { DVec3::Z };
-            let forward = (self.camera.target - eye).normalize();
-            let right = forward.cross(up_axis).normalize();
-            let camera_up = right.cross(forward);
-            let aspect = rect.width() as f64 / rect.height().max(1.0) as f64;
-            let half_height = (self.camera.distance * 0.38).max(self.model_bounds().map_or(1.0, |(a,b)| (b-a).length() * 0.015)).max(0.001);
-            let tan_half_fov = (45.0_f64.to_radians() * 0.5).tan();
-            for (index, pair) in self.clash_pairs.iter().enumerate() {
-                let point = DVec3::new(pair.centroid.x, pair.centroid.y, pair.centroid.z);
-                let relative = point - eye;
-                let depth = relative.dot(forward);
-                if depth <= 0.0 { continue; }
-                let (nx, ny) = if self.camera.orthographic {
-                    (relative.dot(right) / (half_height * aspect), relative.dot(camera_up) / half_height)
-                } else {
-                    (relative.dot(right) / (depth * tan_half_fov * aspect), relative.dot(camera_up) / (depth * tan_half_fov))
-                };
-                if nx.abs() > 1.05 || ny.abs() > 1.05 { continue; }
-                let center = rect.center();
-                let screen = Pos2::new(center.x + (nx as f32) * rect.width() * 0.5,
-                    center.y - (ny as f32) * rect.height() * 0.5);
-                clash_marker_hits.push((screen, index));
-                let selected = self.selected_clash_pair == Some(index);
-                let radius = if selected { 8.0 } else { 5.0 };
-                let color = if selected { Color32::YELLOW } else { Color32::from_rgb(255, 92, 72) };
-                painter.circle_filled(screen, radius, color);
-                painter.circle_stroke(screen, radius + 2.0, egui::Stroke::new(1.5, Color32::WHITE));
-                painter.text(screen + Vec2::new(9.0, -9.0), egui::Align2::LEFT_BOTTOM,
-                    pair.contact_count.to_string(), egui::FontId::proportional(11.0), Color32::WHITE);
-            }
-        }
-
         if response.hovered() && !self.walk_mode {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll.abs() > 0.0 {
@@ -2448,42 +2348,7 @@ impl RaiApp {
 
         if response.clicked_by(egui::PointerButton::Primary) && !self.walk_mode {
             if let Some(pos) = response.interact_pointer_pos() {
-                if self.measure_pick_mode {
-                    if let Some(point) = self.pick_measure_point(rect, pos) {
-                        self.measure_points.push(point);
-                        self.status = format!("测量取点 #{}：({:.1}, {:.1}, {:.1}) mm",
-                            self.measure_points.len(), point.x, point.y, point.z);
-                    } else {
-                        self.status = "未命中模型表面，取点未记录".into();
-                    }
-                    self.log(self.status.clone());
-                    return;
-                }
-                let picked_clash = clash_marker_hits.iter()
-                    .filter_map(|(screen, index)| {
-                        let distance = pos.distance(*screen);
-                        (distance <= 13.0).then_some((distance, *index))
-                    })
-                    .min_by(|a, b| a.0.total_cmp(&b.0))
-                    .map(|(_, index)| index);
-                if let Some(index) = picked_clash {
-                    self.selected_clash_pair = Some(index);
-                    self.mark_all_models_dirty();
-                    self.geometry_dirty = true;
-                    self.render_dirty = true;
-                    if let Some(pair) = self.clash_pairs.get(index) {
-                        let model_index = pair.model_a;
-                        if self.models.get(model_index).is_some_and(|model| model.visible) {
-                            self.selected_model = Some(model_index);
-                            self.selected_face = None;
-                            self.selected_edge = None;
-                            self.fit_clash_pair(index);
-                            self.status = "已选择碰撞标记并定位到碰撞区域".into();
-                        } else {
-                            self.status = "碰撞标记已选择，但构件 A 当前已隐藏".into();
-                        }
-                    }
-                } else if self.edge_selection_mode {
+                if self.edge_selection_mode {
                     self.selected_edge = self.pick_edge(rect, pos);
                     self.selected_face = None;
                     self.status = self.selected_edge
