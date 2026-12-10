@@ -2,6 +2,7 @@
 
 pub mod cad;
 use cad::modeling::{NativeModelingSession, RectExtrudeParameters};
+use cad::feature::AxisReference;
 use cadrum::{DVec3, Mesh, Solid};
 use eframe::egui::{self, Color32, PaintCallbackInfo, Pos2, Rect, Sense, Vec2};
 use egui_wgpu::{Callback, CallbackResources, CallbackTrait};
@@ -920,6 +921,12 @@ struct RaiApp {
     native_profile_text: String,
     native_pocket_profile_text: String,
     native_pocket_depth: f64,
+    native_revolve_profile_text: String,
+    native_revolve_axis_x: f64,
+    native_revolve_axis_y: f64,
+    native_revolve_direction_x: f64,
+    native_revolve_direction_y: f64,
+    native_revolve_angle: f64,
 }
 
 impl RaiApp {
@@ -991,6 +998,12 @@ impl RaiApp {
             native_profile_text: "0,0\n80,0\n80,55\n0,55".into(),
             native_pocket_profile_text: "L,-10,-10,10,-10\nL,10,-10,10,10\nL,10,10,-10,10\nL,-10,10,-10,-10".into(),
             native_pocket_depth: 10.0,
+            native_revolve_profile_text: "L,10,0,30,0\nL,30,0,30,20\nL,30,20,10,20\nL,10,20,10,0".into(),
+            native_revolve_axis_x: 0.0,
+            native_revolve_axis_y: 0.0,
+            native_revolve_direction_x: 0.0,
+            native_revolve_direction_y: 1.0,
+            native_revolve_angle: 360.0,
         };
         startup_log("GPU pipelines initialized; empty CAD workspace is ready.");
         app.status = "就绪：请打开模型文件".into();
@@ -1220,6 +1233,37 @@ impl RaiApp {
         }
     }
 
+    fn commit_native_revolve(&mut self) {
+        let sketch = match cad::parse_profile_text(&self.native_revolve_profile_text) {
+            Ok(sketch) => sketch,
+            Err(error) => {
+                self.status = format!("Revolve 草图解析失败：{error}");
+                self.log(self.status.clone());
+                return;
+            }
+        };
+        let axis = AxisReference {
+            origin: [self.native_revolve_axis_x, self.native_revolve_axis_y, 0.0],
+            direction: [self.native_revolve_direction_x, self.native_revolve_direction_y, 0.0],
+        };
+        match self.native_modeling.create_revolve(sketch, axis, self.native_revolve_angle) {
+            Ok(solid) => {
+                self.apply_native_solid(solid);
+                self.current_file = None;
+                self.status = format!(
+                    "Revolve 已提交：旋转角度 {:.3}°；当前实体体积 {:.3} mm³",
+                    self.native_revolve_angle,
+                    self.models.first().map_or(0.0, |model| model.volume)
+                );
+                self.log(self.status.clone());
+            }
+            Err(error) => {
+                self.status = format!("Revolve 创建失败，原模型保持不变：{error}");
+                self.log(self.status.clone());
+            }
+        }
+    }
+
     fn commit_native_pocket(&mut self) {
         let sketch = match cad::parse_profile_text(&self.native_pocket_profile_text) {
             Ok(sketch) => sketch,
@@ -1265,6 +1309,16 @@ impl RaiApp {
                 if let Ok(depth) = self.native_modeling.current_pocket_depth() {
                     self.native_pocket_depth = depth;
                 }
+                if let Ok(text) = self.native_modeling.current_profile_text() {
+                    self.native_revolve_profile_text = text;
+                }
+                if let Ok((axis, angle)) = self.native_modeling.current_revolve_parameters() {
+                    self.native_revolve_axis_x = axis.origin[0];
+                    self.native_revolve_axis_y = axis.origin[1];
+                    self.native_revolve_direction_x = axis.direction[0];
+                    self.native_revolve_direction_y = axis.direction[1];
+                    self.native_revolve_angle = angle;
+                }
                 self.apply_native_solid(solid);
                 self.status = "已撤销上一步原生建模操作".into();
             }
@@ -1297,6 +1351,16 @@ impl RaiApp {
                 }
                 if let Ok(depth) = self.native_modeling.current_pocket_depth() {
                     self.native_pocket_depth = depth;
+                }
+                if let Ok(text) = self.native_modeling.current_profile_text() {
+                    self.native_revolve_profile_text = text;
+                }
+                if let Ok((axis, angle)) = self.native_modeling.current_revolve_parameters() {
+                    self.native_revolve_axis_x = axis.origin[0];
+                    self.native_revolve_axis_y = axis.origin[1];
+                    self.native_revolve_direction_x = axis.direction[0];
+                    self.native_revolve_direction_y = axis.direction[1];
+                    self.native_revolve_angle = angle;
                 }
                 self.apply_native_solid(solid);
                 self.status = "已重做原生建模操作".into();
@@ -1367,6 +1431,16 @@ impl RaiApp {
                 }
                 if let Ok(depth) = session.current_pocket_depth() {
                     self.native_pocket_depth = depth;
+                }
+                if let Ok(text) = session.current_profile_text() {
+                    self.native_revolve_profile_text = text;
+                }
+                if let Ok((axis, angle)) = session.current_revolve_parameters() {
+                    self.native_revolve_axis_x = axis.origin[0];
+                    self.native_revolve_axis_y = axis.origin[1];
+                    self.native_revolve_direction_x = axis.direction[0];
+                    self.native_revolve_direction_y = axis.direction[1];
+                    self.native_revolve_angle = angle;
                 }
                 self.native_modeling = session;
                 self.apply_native_solid(solid);
@@ -3408,6 +3482,28 @@ impl eframe::App for RaiApp {
                         .desired_rows(6)
                         .desired_width(ui.available_width())
                         .hint_text("L,0,0,80,0\nL,80,0,80,55\nL,80,55,0,55\nL,0,55,0,0\nC,40,27.5,8\nK,horizontal,profile-1\nK,vertical,profile-2"));
+                    ui.collapsing("Revolve（旋转实体）", |ui| {
+                        ui.label("旋转草图位于全局 XY 平面；轴用 XY 平面内的原点与方向定义，轮廓应位于旋转轴一侧。");
+                        ui.add(egui::TextEdit::multiline(&mut self.native_revolve_profile_text)
+                            .desired_rows(4)
+                            .desired_width(ui.available_width())
+                            .hint_text("L,10,0,30,0\nL,30,0,30,20\nL,30,20,10,20\nL,10,20,10,0"));
+                        egui::Grid::new("rai_native_revolve_axis").num_columns(4).show(ui, |ui| {
+                            ui.label("轴原点 X"); ui.add(egui::DragValue::new(&mut self.native_revolve_axis_x).speed(0.5));
+                            ui.label("Y"); ui.add(egui::DragValue::new(&mut self.native_revolve_axis_y).speed(0.5)); ui.end_row();
+                            ui.label("方向 X"); ui.add(egui::DragValue::new(&mut self.native_revolve_direction_x).speed(0.1));
+                            ui.label("Y"); ui.add(egui::DragValue::new(&mut self.native_revolve_direction_y).speed(0.1)); ui.end_row();
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("旋转角度");
+                            ui.add(egui::DragValue::new(&mut self.native_revolve_angle)
+                                .speed(1.0).range(0.001..=360.0).suffix("°"));
+                            if ui.add_enabled(
+                                self.native_modeling.document.features.is_empty(),
+                                egui::Button::new("创建 Revolve")
+                            ).clicked() { action = 10; }
+                        });
+                    });
                     ui.collapsing("Pocket（拉伸切除）", |ui| {
                         ui.label("独立切除草图：位于全局 XY 平面；系统将切除体放置到实体顶面并沿 -Z 切除。");
                         ui.add(egui::TextEdit::multiline(&mut self.native_pocket_profile_text)
@@ -3459,6 +3555,8 @@ impl eframe::App for RaiApp {
                         ui.label(format!("文档修订：{}", self.native_modeling.document.revision));
                         ui.label(if self.native_modeling.document.features.len() == 4 {
                             "特征树：基础草图 → 拉伸 → Pocket 草图 → 布尔切除"
+                        } else if self.native_modeling.document.features.contains_key(&cad::feature::FeatureId::new("revolve-main")) {
+                            "特征树：旋转草图 → OCCT 旋转"
                         } else {
                             "特征树：闭合草图轮廓 → OCCT 拉伸"
                         });
@@ -3477,6 +3575,7 @@ impl eframe::App for RaiApp {
                 7 => self.commit_native_profile_extrusion(),
                 8 => self.solve_native_profile_constraints(),
                 9 => self.commit_native_pocket(),
+                10 => self.commit_native_revolve(),
                 _ => {}
             }
         }
