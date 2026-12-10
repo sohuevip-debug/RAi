@@ -16,7 +16,7 @@ pub struct SketchSolveReport {
     /// Exact solver DOF when the backend exposes it (MitCad).
     pub degrees_of_freedom: Option<usize>,
     /// Number of EZPZ variables reported as underconstrained.
-    pub underconstrained_variables: usize,
+    pub underconstrained_variables: Option<usize>,
     pub iterations: usize,
     /// EZPZ does not currently expose a redundant-constraint count.
     pub redundant_constraints: Option<usize>,
@@ -270,7 +270,7 @@ pub fn solve_sketch_mitcad(sketch: &SketchDefinition) -> Result<(SketchDefinitio
 
     Ok((solved, SketchSolveReport {
         degrees_of_freedom: Some(analysis.dof),
-        underconstrained_variables: 0,
+        underconstrained_variables: None,
         iterations: result.iterations,
         redundant_constraints: Some(analysis.redundant.len()),
         conflicting_constraints: analysis.conflicts.len(),
