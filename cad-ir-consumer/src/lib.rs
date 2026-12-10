@@ -1075,6 +1075,46 @@ fn linear_to_srgb(value: f32) -> f32 {
     }
 }
 
+/// PDMS RVM exports frequently omit the COLR table. Standard palette code 1
+/// resolves to black, which makes a complete plant unreadable in the viewport.
+/// Preserve source material values in IR and lift only the viewport color.
+fn viewport_color(document: &Document, linear: [f32; 3]) -> [f32; 3] {
+    if document.source.format == SourceFormat::Rvm
+        && linear.iter().all(|channel| *channel <= 0.015)
+    {
+        return [0.115, 0.125, 0.14];
+    }
+    linear
+}
+
+/// A native parametric record may be paired with a mesh that is already the
+/// intended display tessellation. Keep the exact definition, but don't render
+/// or reconstruct a second viewport copy.
+fn has_display_tessellation_partner(document: &Document, geometry_id: GeometryId) -> bool {
+    document.relationships.iter().any(|relationship| {
+        if relationship.kind != RelationshipKind::GeometryRepresentation {
+            return false;
+        }
+        let parametric_side = relationship.endpoints.iter().any(|endpoint| {
+            endpoint.role == "native_definition"
+                && matches!(&endpoint.target, RelationshipTarget::Geometry(id) if *id == geometry_id)
+        });
+        if !parametric_side {
+            return false;
+        }
+        relationship.endpoints.iter().any(|endpoint| {
+            if endpoint.role != "display_tessellation" {
+                return false;
+            }
+            match &endpoint.target {
+                RelationshipTarget::Geometry(mesh_id) => document.geometries.get(mesh_id)
+                    .is_some_and(|geometry| geometry.data.mesh().is_some()),
+                _ => false,
+            }
+        })
+    })
+}
+
 fn materialize_mesh(
     document: &Document,
     geometry_id: GeometryId,
@@ -1089,6 +1129,11 @@ fn materialize_mesh(
         return None;
     };
     let Some(source_mesh) = geometry.data.mesh() else {
+        if matches!(&geometry.data, GeometryData::Parametric(_))
+            && has_display_tessellation_partner(document, geometry_id)
+        {
+            return None;
+        }
         if let Some(mesh) = materialize_exact_geometry_mesh(
             document, geometry_id, world_transform, occt_solids_cache,
             occt_restore_attempted, occt_mesh_cache, scene, &material_for_triangle,
@@ -1186,6 +1231,7 @@ fn materialize_mesh(
             }
         }
         let face_id = face_ids[triangle_index];
+        let linear = viewport_color(document, linear);
         colormap.insert(face_id, Color {
             r: linear_to_srgb(linear[0]),
             g: linear_to_srgb(linear[1]),
@@ -1348,10 +1394,14 @@ fn materialize_exact_geometry_mesh(
         if let Some(material) = material_for_triangle(triangle_index)
             .and_then(|id| document.materials.get(&id))
         {
+            let linear = viewport_color(
+                document,
+                [material.base_color[0], material.base_color[1], material.base_color[2]],
+            );
             colormap.insert(*face_id, Color {
-                r: material.base_color[0],
-                g: material.base_color[1],
-                b: material.base_color[2],
+                r: linear_to_srgb(linear[0]),
+                g: linear_to_srgb(linear[1]),
+                b: linear_to_srgb(linear[2]),
             });
         }
     }
