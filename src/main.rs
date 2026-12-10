@@ -1129,6 +1129,35 @@ impl RaiApp {
         }
     }
 
+    fn solve_native_profile_constraints(&mut self) {
+        let sketch = match cad::parse_profile_text(&self.native_profile_text) {
+            Ok(sketch) => sketch,
+            Err(error) => {
+                self.status = format!("草图约束输入解析失败：{error}");
+                self.log(self.status.clone());
+                return;
+            }
+        };
+        match self.native_modeling.solve_and_update_sketch(sketch, self.native_parameters.depth) {
+            Ok((solid, report)) => {
+                self.apply_native_solid(solid);
+                if let Ok(text) = self.native_modeling.current_profile_text() {
+                    self.native_profile_text = text;
+                }
+                self.current_file = None;
+                self.status = format!(
+                    "草图约束求解完成：自由度 {}，迭代 {} 次，冗余约束 {}；实体已重建",
+                    report.degrees_of_freedom, report.iterations, report.redundant_constraints
+                );
+                self.log(self.status.clone());
+            }
+            Err(error) => {
+                self.status = format!("草图约束求解/重建失败，原模型保持不变：{error}");
+                self.log(self.status.clone());
+            }
+        }
+    }
+
     fn commit_native_profile_extrusion(&mut self) {
         let sketch = match cad::parse_profile_text(&self.native_profile_text) {
             Ok(sketch) => sketch,
@@ -3300,11 +3329,11 @@ impl eframe::App for RaiApp {
                 .resizable(true)
                 .show(ui.ctx(), |ui| {
                     ui.label("草图平面：全局 XY · 直线 / 圆弧 / 整圆 · 多闭合环拓扑识别");
-                    ui.label("坐标单位：mm。支持旧式 x,y 顶点行，或显式曲线：L,x1,y1,x2,y2；A,cx,cy,r,start度,end度；C,cx,cy,r。");
+                    ui.label("坐标单位：mm。曲线：L,x1,y1,x2,y2；A,cx,cy,r,start度,end度；C,cx,cy,r。约束：K,类型,实体[,实体][,数值[,单位]]。");
                     ui.add(egui::TextEdit::multiline(&mut self.native_profile_text)
                         .desired_rows(6)
                         .desired_width(ui.available_width())
-                        .hint_text("L,0,0,80,0\nL,80,0,80,55\nL,80,55,0,55\nL,0,55,0,0\nC,40,27.5,8"));
+                        .hint_text("L,0,0,80,0\nL,80,0,80,55\nL,80,55,0,55\nL,0,55,0,0\nC,40,27.5,8\nK,horizontal,profile-1\nK,vertical,profile-2"));
                     ui.separator();
                     egui::Grid::new("rai_native_extrude_parameters")
                         .num_columns(2)
@@ -3323,6 +3352,7 @@ impl eframe::App for RaiApp {
                     ui.separator();
                     ui.horizontal_wrapped(|ui| {
                         if ui.button("创建 / 更新轮廓实体").clicked() { action = 7; }
+                        if ui.button("约束求解并更新").clicked() { action = 8; }
                         if ui.button("创建矩形").clicked() { action = 1; }
                         if ui.add_enabled(self.native_modeling.can_undo(), egui::Button::new("撤销")).clicked() { action = 2; }
                         if ui.add_enabled(self.native_modeling.can_redo(), egui::Button::new("重做")).clicked() { action = 3; }
@@ -3351,6 +3381,7 @@ impl eframe::App for RaiApp {
                 5 => self.open_native_modeling(),
                 6 => self.export_native_step(),
                 7 => self.commit_native_profile_extrusion(),
+                8 => self.solve_native_profile_constraints(),
                 _ => {}
             }
         }
