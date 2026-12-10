@@ -175,13 +175,13 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
             SketchConstraintKind::Equal => match (entity(&geometry, &e[0])?, entity(&geometry, &e[1])?) {
                 (SolvedGeometry::Line(a), SolvedGeometry::Line(b)) => Constraint::LinesEqualLength(*a, *b),
                 (SolvedGeometry::Circle(a), SolvedGeometry::Circle(b)) => Constraint::ScalarEqual(a.radius.id, b.radius.id),
-                _ => return Err(format!("EZPZ Equal constraint '{}' currently supports line-line or circle-circle.", constraint.id)),
+                _ => return Err(format!("EZPZ_UNSUPPORTED: Equal constraint '{}' currently supports line-line or circle-circle.", constraint.id)),
             },
             SketchConstraintKind::Tangent => match (entity(&geometry, &e[0])?, entity(&geometry, &e[1])?) {
                 (SolvedGeometry::Line(a), SolvedGeometry::Circle(b)) => Constraint::LineTangentToCircle(*a, *b, LineSide::Undefined),
                 (SolvedGeometry::Circle(a), SolvedGeometry::Line(b)) => Constraint::LineTangentToCircle(*b, *a, LineSide::Undefined),
                 (SolvedGeometry::Circle(a), SolvedGeometry::Circle(b)) => Constraint::CircleTangentToCircle(*a, *b, CircleSide::Undefined),
-                _ => return Err(format!("EZPZ Tangent constraint '{}' currently supports line-circle and circle-circle.", constraint.id)),
+                _ => return Err(format!("EZPZ_UNSUPPORTED: Tangent constraint '{}' currently supports line-circle and circle-circle.", constraint.id)),
             },
             SketchConstraintKind::Concentric => Constraint::PointsCoincident(
                 curve_center(&geometry, &e[0])?, curve_center(&geometry, &e[1])?,
@@ -219,12 +219,38 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
                 Constraint::LinesAtAngle(line(&geometry, &e[0])?, line(&geometry, &e[1])?, AngleKind::Other(Angle::from_radians(radians)))
             }
             SketchConstraintKind::Distance => {
-                return Err(format!("Distance constraint '{}' is not mapped: RAi stores line-to-line distance without endpoint selectors, while EZPZ's point/line distance has different semantics. Add explicit datum selectors before mapping.", constraint.id));
+                return Err(format!("EZPZ_UNSUPPORTED: Distance constraint '{}' uses RAi line-to-line semantics; retain the MitCad fallback until explicit datum selectors are added.", constraint.id));
             }
             SketchConstraintKind::Coincident => {
                 let (a, b) = match (entity(&geometry, &e[0])?, entity(&geometry, &e[1])?) {
                     (SolvedGeometry::Point(a), SolvedGeometry::Point(b)) => (*a, *b),
-                    _ => return Err(format!("Coincident constraint '{}' requires explicit endpoint selectors in RAi before it can be mapped safely to EZPZ.", constraint.id)),
+                    (SolvedGeometry::Line(a), SolvedGeometry::Line(b)) => {
+                        let candidates = [(a.p0, b.p0), (a.p0, b.p1), (a.p1, b.p0), (a.p1, b.p1)];
+                        let position = |point: DatumPoint| {
+                            known_points.iter().find(|(_, candidate)| candidate.id_x() == point.id_x() && candidate.id_y() == point.id_y())
+                                .map(|(position, _)| *position)
+                                .ok_or_else(|| format!("EZPZ point coordinates are missing for constraint '{}'.", constraint.id))
+                        };
+                        let mut ranked = candidates.iter().map(|(p, q)| {
+                            let pp = position(*p)?;
+                            let qq = position(*q)?;
+                            let dx = pp[0] - qq[0];
+                            let dy = pp[1] - qq[1];
+                            Ok((dx * dx + dy * dy, *p, *q))
+                        }).collect::<Result<Vec<_>, String>>()?;
+                        ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+                        if (ranked[1].0 - ranked[0].0).abs() <= 1.0e-12 {
+                            return Err(format!("EZPZ_UNSUPPORTED: Coincident constraint '{}' is ambiguous; select explicit endpoints.", constraint.id));
+                        }
+                        if ranked[0].1.id_x() == ranked[0].2.id_x()
+                            && ranked[0].1.id_y() == ranked[0].2.id_y()
+                        {
+                            constraint_ids.push(constraint.id.clone());
+                            continue;
+                        }
+                        (ranked[0].1, ranked[0].2)
+                    }
+                    _ => return Err(format!("EZPZ_UNSUPPORTED: Coincident constraint '{}' requires point-point or line-line references.", constraint.id)),
                 };
                 Constraint::PointsCoincident(a, b)
             }
