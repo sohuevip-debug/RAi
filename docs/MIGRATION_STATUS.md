@@ -82,7 +82,7 @@ Conclusion: the latest Navifuse file-open/import baseline is already represented
 
 The first RAi-owned parametric domain module is now present under `src/cad/`:
 
-- `document.rs`: versioned `CadDocument`, bodies, feature states, structural validation, deterministic dependency topological order, suppression checks, and transitive dirty propagation.
+- `document.rs`: versioned `CadDocument`, validated JSON save/load boundary, bodies, feature states, structural validation, deterministic dependency topological order, suppression checks, and transitive dirty propagation.
 - `feature.rs`: typed feature definitions for Sketch, Extrude, Revolve, Sweep, Loft, Boolean, Fillet, and Chamfer; parameter values; and persistent topology-reference records.
 - `sketch.rs`: sketch plane, geometry, constraint records, and structural/reference validation.
 - `mod.rs`: public native CAD domain boundary. Root `serde` derive support was added for document persistence contracts.
