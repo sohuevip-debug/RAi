@@ -94,3 +94,38 @@ Supported constraint syntax:
 - No build or tests were run, and no GitHub Actions workflow was created.
 - MitCad solver is an external MIT dependency pinned to a specific commit; its license text is retained in `licenses/MITCAD-SOLVER-MIT.txt`.
 - FerroCAD source was not copied or linked. Its LGPL-2.1-or-later license is a reason to keep it at the architecture-reference boundary until a separate compliance decision is made.
+
+
+## Zoo / KittyCAD reuse priority (2026-12-11)
+
+The user-selected priority is Zoo first, with MitCad used to fill concrete gaps. This does not change RAi's native architecture.
+
+### Direct reuse candidates
+
+- `KittyCAD/ezpz`: MIT-licensed standalone Rust constraint solver. It has a more explicit geometric-input model (`DatumPoint`, `DatumLineSegment`, `DatumCircle`, `DatumCircularArc`), priority-weighted constraints, nonlinear solving, and optional freedom analysis. **Preferred candidate for the next solver adapter.** Before replacing the current MitCad adapter, map every RAi constraint semantic and add parity coverage. Keep the current MitCad solver as the stable fallback until the EZPZ adapter passes that static review; do not run builds/tests unless requested.
+- `KittyCAD/modeling-app`: MIT. Reuse selectively for KCL editor integration, UI interaction patterns, feature/command UX, and language tooling. Do not port its cloud-engine-dependent rendering/session runtime or replace RAi's egui/OCCT viewport.
+- `KittyCAD/modeling-app/rust/kcl-syntax`: MIT and comparatively small (lossless KCL syntax trees; its direct runtime dependency is `logos`). It is the preferred KCL component to evaluate for source parsing/formatting. Do not bring in the full `kcl-lib` merely to parse source: that package includes the Zoo KittyCAD client, engine, and large execution dependency graph.
+- `KittyCAD/modeling-api`: MIT Rust workspace, useful as a reference for typed command definitions, argument schemas, and session command organization. Do not make RAi's native modeling depend on the remote KittyCAD modeling API.
+- `KittyCAD/mcp`: MIT Python MCP server. Reuse tool names/schema concepts and interaction patterns where useful, but implement RAi-owned MCP tools and execute them through RAi's typed command API and local OCCT kernel. Do not import Zoo cloud engine/session calls as the execution backend.
+
+### Not to import
+
+- Zoo's hosted geometry engine, cloud-rendered viewport, Zoo account/session service, and API-backed KCL execution are not RAi's local OCCT kernel and are not to become runtime requirements.
+- `pzfreo/draftwright`: the README identifies the project as AGPL-3.0. It is valuable as a technical-drawing capability reference (STEP feature recognition, view selection, dimensions, sections, title blocks, SVG/PDF/DXF), but no source or binary dependency is to be copied into RAi under the current PolyForm Noncommercial project license without a separate explicit licensing decision. The drawing workflow should be implemented against RAi's own OCCT/cadrum geometry and drawing model.
+
+### Current RAi changes
+
+- Added `src/cad/evaluator.rs`: a RAi-owned typed evaluator registry for Sketch and Extrude, plus the `CadKernel` seam and local `CadrumKernel` adapter.
+- Native Sketch → Extrude creation, edit, open/rebuild, undo/redo rebuild, and STEP export recompute now route through the registry. Feature definitions and `.rai` persistence remain kernel-independent; OCCT `Solid` values exist only as transient evaluator outputs.
+- The registry deliberately rejects feature kinds without registered evaluators. Revolve, Pocket/Cut, Boolean, Fillet, Chamfer, Sweep and Loft remain future evaluators; their serialized definitions are not falsely reported as implemented.
+- Existing polygon-only helper path now also routes through the same document evaluator after it has created its Sketch and Extrude nodes.
+
+### Next implementation order
+
+1. Audit EZPZ's complete public constraint API against RAi's current sketch constraints, then add a Zoo-first adapter without changing `SketchDefinition` or `CadDocument`. Migrate only when semantics and regression coverage are complete.
+2. Evaluate direct reuse of `kcl-syntax` as an optional source-language frontend that compiles into RAi-owned typed commands/features. Do not persist a second KCL-owned document model.
+3. Extend the evaluator registry with Pocket/Cut and Revolve using RAi's `CadKernel` seam; add persistent topology naming before Fillet/Chamfer.
+4. Add RAi-owned MCP tool schemas over the same typed command API; keep AI/MCP as clients of the native modeling system, not alternate document owners.
+5. Keep Draftwright at reference-only status unless its AGPL implications are explicitly accepted and addressed.
+
+No build, test, or workflow was run or created for this change.
