@@ -10,6 +10,10 @@ RAi is the foundation for an AI-assisted CAD platform, derived from the native d
 - Native CAD workspace with model tree, 3D viewport, selection, visibility, camera controls, display modes, STEP import/export, and project save/open.
 - Five compact ribbon tabs: 文件、视图、导出、AI建模、帮助. The AI workspace is an explicitly labeled planning preview; no generation provider is connected. The former right-side task sidebar and coordination-oriented ribbon tabs have been removed from the RAi UI.
 
+## Native parametric foundation
+
+RAi now has an initial native CAD domain under `src/cad/`: versioned document/body records, typed feature definitions, sketch/constraint records, dependency validation, deterministic recompute ordering, and dirty propagation. This is not yet connected to OCCT feature execution or the workspace UI. Imported cad-IR source models remain a separate domain.
+
 ## Architecture boundaries
 
 The project-wide architecture, document model, module boundaries, API contracts, and delivery phases are defined in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
