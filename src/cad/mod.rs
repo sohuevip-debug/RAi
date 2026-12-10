@@ -8,6 +8,7 @@ mod feature;
 mod sketch;
 mod profile;
 pub mod evaluator;
+pub mod ezpz_solver;
 pub mod solver;
 pub mod modeling;
 
