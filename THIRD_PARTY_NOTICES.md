@@ -20,3 +20,13 @@
 ## OCCT
 
 RAi continues to use its existing `cadrum` dependency and its own project licensing boundary. OCCT's own license and the exact distribution/linkage obligations must be included in the final application notices for the selected OCCT build.
+
+
+## Zoo / KittyCAD components reviewed but not yet imported
+
+- `KittyCAD/ezpz`: MIT; evaluated as the preferred next sketch-solver integration candidate. No source or binary dependency has been added yet.
+- `KittyCAD/modeling-app`: MIT; selected UI/editor/command-pattern reference. No cloud geometry engine or remote session runtime is included.
+- `KittyCAD/modeling-app/rust/kcl-syntax`: MIT; evaluated as a small KCL parser/syntax-tree reuse candidate. Not yet vendored or linked.
+- `KittyCAD/modeling-api`: MIT; command schema and session organization reference only. No remote API dependency is included.
+- `KittyCAD/mcp`: MIT; MCP schema and tool interaction reference only. RAi will own its execution backend.
+- `pzfreo/draftwright`: AGPL-3.0 per upstream README; reference only. No code or binary is included in RAi.
