@@ -22,7 +22,6 @@ resolver = "3"
 cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "852e936482ebdb5f4833ff0d6b67dce9cec9818a", features = ["source"] }
 cad-ir = { git = "https://github.com/sohuevip-debug/cad-IR", rev = "33afd0c22b04d6bc98baaccca82fefb1c1658787" } # centralized format adapters + canonical IR; one RAi consumer
 # MIT-licensed MitCad solver and vector helper, vendored from one pinned upstream revision.
-mitcad-vec3 = { path = "vendor/mitcad-vec3" }
 mitcad-solver = { path = "vendor/mitcad-solver" }
 
 [dependencies]
