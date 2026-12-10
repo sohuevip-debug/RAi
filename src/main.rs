@@ -1168,19 +1168,37 @@ impl RaiApp {
             }
         };
         let entity_count = sketch.entities.len();
-        let result = if self.native_modeling.document.features.is_empty() {
-            self.native_modeling.create_sketch_extrusion(sketch, self.native_parameters.depth)
+        let constraint_count = sketch.constraints.len();
+        let result = if constraint_count > 0 {
+            self.native_modeling.solve_and_update_sketch(sketch, self.native_parameters.depth)
+                .map(|(solid, report)| (solid, Some(report)))
         } else {
-            self.native_modeling.edit_sketch_extrusion(sketch, self.native_parameters.depth)
+            let built = if self.native_modeling.document.features.is_empty() {
+                self.native_modeling.create_sketch_extrusion(sketch, self.native_parameters.depth)
+            } else {
+                self.native_modeling.edit_sketch_extrusion(sketch, self.native_parameters.depth)
+            };
+            built.map(|solid| (solid, None))
         };
         match result {
-            Ok(solid) => {
+            Ok((solid, solve_report)) => {
                 self.apply_native_solid(solid);
+                if solve_report.is_some() {
+                    if let Ok(text) = self.native_modeling.current_profile_text() {
+                        self.native_profile_text = text;
+                    }
+                }
                 self.current_file = None;
+                let solve_summary = solve_report.map(|report| format!(
+                    "；约束 {} 项，自由度 {}，迭代 {} 次，冗余 {}",
+                    constraint_count, report.degrees_of_freedom, report.iterations,
+                    report.redundant_constraints
+                )).unwrap_or_default();
                 self.status = format!(
-                    "多曲线轮廓拉伸已提交：{} 个曲线实体，深度 {:.3} mm；OCCT 体积 {:.3} mm³",
+                    "多曲线轮廓拉伸已提交：{} 个曲线实体，深度 {:.3} mm；OCCT 体积 {:.3} mm³{}",
                     entity_count, self.native_parameters.depth,
-                    self.models.first().map_or(0.0, |model| model.volume)
+                    self.models.first().map_or(0.0, |model| model.volume),
+                    solve_summary
                 );
                 self.log(self.status.clone());
             }
