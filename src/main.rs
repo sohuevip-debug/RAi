@@ -909,6 +909,7 @@ struct RaiApp {
     theme: usize,
     walk_mode: bool,
     walk_speed: f32,
+    show_ai_workspace: bool,
 }
 
 impl RaiApp {
@@ -973,6 +974,7 @@ impl RaiApp {
             theme: 0,
             walk_mode: false,
             walk_speed: 1800.0,
+            show_ai_workspace: false,
         };
         startup_log("GPU pipelines initialized; empty CAD workspace is ready.");
         app.status = "就绪：请打开模型文件".into();
@@ -1003,20 +1005,6 @@ impl RaiApp {
     }
 
 
-    /// Add one appearance profiler rule from the task-panel editor (条件/颜色/透明度).
-
-
-
-    /// Projects the loaded models into search nodes for set/appearance evaluation.
-
-
-
-
-
-
-
-
-    /// Starts/stops collecting viewport points for point/polyline measurements.
     fn require_known_ir_units(&mut self, operation: &str) -> bool {
         if self.ir_document.as_ref().is_some_and(|document| document.units == UnitSystem::Unknown) {
             self.status = format!(
@@ -2654,7 +2642,7 @@ impl RaiApp {
             let [min, max] = item.bounds;
             let size = max - min;
             let center = (min + max) * 0.5;
-            let topology_kind = if self.ir_document.is_some() { "Mesh" } else { "Solid" };
+            let topology_kind = if item.solid.is_some() { "OCCT B-Rep" } else { "Mesh" };
             egui::Grid::new("property_grid")
                 .num_columns(2)
                 .striped(true)
@@ -2793,13 +2781,12 @@ fn apply_cad_theme(ctx: &egui::Context, theme: usize) {
 
 /// A SolidCraft-style ribbon group: one row of large icon buttons (at most four
 /// visible), no group background so the strip shares the UI color, and the
-/// caption pinned at the bottom. The strip height is uniform; when the page
-/// content is narrower than the viewport the panel simply shrinks (the viewport
-/// moves up to fill the remaining space).
+/// caption pinned at the bottom. The strip height is uniform and content stays
+/// compact so the viewport retains the available workspace area.
 ///
 /// Every ribbon page must be composed from these groups. Mixing bare sliders or
 /// checkboxes directly into the page-level `ui.horizontal` lets their intrinsic
-/// width push the following buttons far to the right (the CAD workspace layout).
+/// width push the following buttons far to the right.
 const RIBBON_GROUP_H: f32 = 96.0;
 const RIBBON_BUTTON_SIZE: [f32; 2] = [78.0, 56.0];
 
@@ -2916,7 +2903,7 @@ impl eframe::App for RaiApp {
                 .inner_margin(egui::Margin { left: 10, right: 10, top: 3, bottom: 0 })
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        for (index, label) in ["文件", "视图", "导出", "帮助"].iter().enumerate() {
+                        for (index, label) in ["文件", "视图", "导出", "AI建模", "帮助"].iter().enumerate() {
                             let selected = self.ribbon_tab == index;
                             let color = if selected { Color32::from_rgb(112, 177, 235) } else { ui.visuals().text_color() };
                             if ui.add_sized([92.0, 29.0],
@@ -3000,6 +2987,15 @@ impl eframe::App for RaiApp {
                                 });
                             }
                             3 => {
+                                ribbon_group(ui, "AI 建模", |ui| {
+                                    ui.horizontal(|ui| {
+                                        if ribbon_button(ui, "✦\nAI 工作台", "打开 AI 建模入口规划预览") {
+                                            self.show_ai_workspace = true;
+                                        }
+                                    });
+                                });
+                            }
+                            4 => {
                                 ribbon_group(ui, "关于", |ui| {
                                     ui.horizontal(|ui| {
                                         if ribbon_button(ui, "❓\n帮助", "帮助文档") { self.show_help_dialog = true; }
@@ -3021,7 +3017,8 @@ impl eframe::App for RaiApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(format!("{} / {} 个实体可见", self.visible_model_count, self.models.len()));
                     ui.separator();
-                    ui.label("单位：mm");
+                    let unit_label = self.ir_document.as_ref().map(|document| format!("源单位：{:?}", document.units)).unwrap_or_else(|| "单位：未标定".into());
+                    ui.label(unit_label);
                 });
             });
         });
@@ -3069,6 +3066,36 @@ impl eframe::App for RaiApp {
                 });
         }
 
+        if self.show_ai_workspace {
+            egui::Window::new("AI 建模工作台 · 规划预览")
+                .open(&mut self.show_ai_workspace)
+                .default_size([560.0, 430.0])
+                .resizable(true)
+                .show(ui.ctx(), |ui| {
+                    ui.heading("从自然语言到可验证的 CAD 几何");
+                    ui.label(egui::RichText::new("当前为入口与交互规划预览，尚未连接模型服务，不会修改当前模型。").weak());
+                    ui.separator();
+                    ui.strong("建议的工作流程");
+                    for (step, title, detail) in [
+                        ("01", "描述需求", "输入零件用途、关键尺寸、约束、材料与设计标准。"),
+                        ("02", "生成建模计划", "AI 将需求拆解为参数、特征树和可检查的建模步骤。"),
+                        ("03", "预览与校验", "先生成独立预览，检查尺寸、约束、实体有效性与单位。"),
+                        ("04", "确认后写入", "用户确认后才将特征和几何加入当前 CAD 文档，支持撤销。"),
+                    ] {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(step).monospace().strong().color(Color32::from_rgb(112, 177, 235)));
+                            ui.vertical(|ui| { ui.strong(title); ui.label(detail); });
+                        });
+                        ui.add_space(5.0);
+                    }
+                    ui.separator();
+                    ui.strong("系统边界");
+                    ui.label("AI 负责意图理解、参数提取与特征计划；CAD 几何内核负责精确建模、拓扑检查和几何运算。AI 不直接改写 OCCT 内部对象。");
+                    ui.label("模型服务、提示词、工具调用、生成历史与权限确认均由 RAi 独立模块管理，不放入 cad-IR 或 cadrum。");
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new("状态：规划阶段 · 未启用生成服务").color(Color32::from_rgb(210, 170, 100)));
+                });
+        }
         if self.show_console {
             egui::Panel::bottom("console").default_size(118.0).resizable(true).show(ui, |ui| {                ui.horizontal(|ui| {
                     ui.strong("运行日志");
@@ -3141,7 +3168,10 @@ impl eframe::App for RaiApp {
                         self.model_tree_cache = Some(build_model_tree(&self.models));
                     }
                     let tree = self.model_tree_cache.as_ref().expect("model tree cache initialized");
+                    let tree_height = (ui.available_height() * 0.48).clamp(140.0, 360.0);
                     egui::ScrollArea::vertical()
+                        .id_salt("model_tree_scroll")
+                        .max_height(tree_height)
                         .auto_shrink([true, false])
                         .show(ui, |ui| {
                             draw_model_tree_node(ui, tree, &self.models, self.selected_model, self.tree_filter.trim(), &mut tree_actions);
@@ -3194,6 +3224,15 @@ impl eframe::App for RaiApp {
                         ModelTreeAction::Select(_) | ModelTreeAction::Focus(_) => {}
                     }
                 }
+                ui.separator();
+                section_header(ui, "属性", |ui| {
+                    if self.selected_model.is_some() { ui.label(egui::RichText::new("已选中").weak().size(10.0)); }
+                });
+                egui::ScrollArea::vertical()
+                    .id_salt("model_properties_scroll")
+                    .max_height((ui.available_height() - 34.0).max(120.0))
+                    .auto_shrink([true, false])
+                    .show(ui, |ui| self.draw_properties(ui));
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
                     ui.separator();
                     ui.label(format!("可见实体：{} / {}", self.visible_model_count, self.models.len()));
@@ -3293,10 +3332,6 @@ mod model_tree_tests {
         item.hierarchy_keys = keys.iter().map(|key| (*key).to_string()).collect();
         item
     }
-
-    #[test]
-
-    #[test]
 
     #[test]
     fn same_parent_duplicate_names_keep_distinct_source_nodes() {
