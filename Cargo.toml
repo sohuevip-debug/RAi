@@ -32,6 +32,7 @@ rfd = "0.18.0"
 cadrum = { workspace = true }
 cad-ir = { workspace = true }
 cad-ir-consumer = { path = "cad-ir-consumer" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [patch.crates-io]
