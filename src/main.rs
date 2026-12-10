@@ -3304,7 +3304,7 @@ impl eframe::App for RaiApp {
                     ui.add(egui::TextEdit::multiline(&mut self.native_profile_text)
                         .desired_rows(6)
                         .desired_width(ui.available_width())
-                         .hint_text("L,0,0,80,0\nL,80,0,80,55\nL,80,55,0,55\nL,0,55,0,0\nC,40,27.5,8"));
+                        .hint_text("L,0,0,80,0\nL,80,0,80,55\nL,80,55,0,55\nL,0,55,0,0\nC,40,27.5,8"));
                     ui.separator();
                     egui::Grid::new("rai_native_extrude_parameters")
                         .num_columns(2)
