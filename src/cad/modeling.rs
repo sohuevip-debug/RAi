@@ -1185,4 +1185,25 @@ mod tests {
         assert_eq!(session.redo.len(), history_len);
         assert!(session.can_redo());
     }
+    #[test]
+    fn native_edge_selection_captures_persistent_references_and_rejects_stale_indices() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+
+        assert_eq!(session.current_edge_count().unwrap(), 12);
+        let references = session.capture_current_edge_references(&[0, 3]).unwrap();
+        assert_eq!(references.len(), 2);
+        assert!(references.iter().all(|reference| {
+            reference.source_feature == FeatureId::new(EXTRUDE_ID)
+                && reference.kind == super::super::feature::TopologyReferenceKind::Edge
+                && reference.persistent_name.starts_with("rai-edge-v1:")
+        }));
+        assert_ne!(references[0].persistent_name, references[1].persistent_name);
+
+        assert!(session.capture_current_edge_references(&[1, 1]).is_err());
+        assert!(session.capture_current_edge_references(&[12]).is_err());
+        assert!(session.capture_current_edge_references(&[]).is_err());
+        assert_eq!(session.document.features.len(), 2);
+    }
+
 }
