@@ -1,0 +1,264 @@
+//! Adapter from RAi's stable sketch IDs to MitCad's MIT-licensed
+//! Levenberg-Marquardt sketch solver.
+//!
+//! Geometry remains stored in RAi's SketchDefinition. The solver is an
+//! evaluation dependency only; it never owns document or OCCT state.
+
+use std::collections::HashMap;
+
+use mitcad_solver::{Constraint, EntityId, PointId, SolveOptions, SolveStatus, System};
+
+use super::feature::{ParameterUnit, ParameterValue};
+use super::sketch::{SketchConstraintKind, SketchDefinition, SketchEntityGeometry};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SketchSolveReport {
+    pub degrees_of_freedom: usize,
+    pub iterations: usize,
+    pub redundant_constraints: usize,
+    pub conflicting_constraints: usize,
+}
+
+#[derive(Clone)]
+enum SolvedGeometry {
+    Point(PointId),
+    Line([PointId; 2]),
+    Circle { center: PointId, entity: EntityId },
+    Arc {
+        center: PointId,
+        start: PointId,
+        end: PointId,
+        entity: EntityId,
+        reversed: bool,
+    },
+}
+
+fn scalar(value: &ParameterValue, expected: ParameterUnit, label: &str) -> Result<f64, String> {
+    match value {
+        ParameterValue::Scalar { value, unit } if *unit == expected => Ok(*value),
+        ParameterValue::Scalar { .. } => Err(format!("{label} uses an incompatible unit.")),
+        ParameterValue::Expression(_) => Err(format!("{label} expression must be evaluated before sketch solving.")),
+        _ => Err(format!("{label} must be a scalar value.")),
+    }
+}
+
+fn point_key(point: [f64; 2]) -> (u64, u64) {
+    let x = if point[0] == 0.0 { 0.0 } else { point[0] };
+    let y = if point[1] == 0.0 { 0.0 } else { point[1] };
+    (x.to_bits(), y.to_bits())
+}
+
+fn point_id(
+    system: &mut System,
+    points: &mut HashMap<(u64, u64), PointId>,
+    point: [f64; 2],
+) -> PointId {
+    *points.entry(point_key(point)).or_insert_with(|| system.add_point(point[0], point[1]))
+}
+
+fn entity_id<'a>(
+    ids: &'a HashMap<String, SolvedGeometry>,
+    id: &str,
+) -> Result<EntityId, String> {
+    match ids.get(id) {
+        Some(SolvedGeometry::Line(_))
+        | Some(SolvedGeometry::Circle { .. })
+        | Some(SolvedGeometry::Arc { .. }) => match ids.get(id).unwrap() {
+            SolvedGeometry::Line(_) => unreachable!(),
+            SolvedGeometry::Circle { entity, .. } | SolvedGeometry::Arc { entity, .. } => Ok(*entity),
+            SolvedGeometry::Point(_) => unreachable!(),
+        },
+        Some(SolvedGeometry::Point(_)) => Err(format!("Constraint references point '{}' where a curve is required.", id)),
+        None => Err(format!("Constraint references missing sketch entity '{}'.", id)),
+    }
+}
+
+fn line_points<'a>(ids: &'a HashMap<String, SolvedGeometry>, id: &str) -> Result<[PointId; 2], String> {
+    match ids.get(id) {
+        Some(SolvedGeometry::Line(points)) => Ok(*points),
+        _ => Err(format!("Constraint '{}' requires a line entity.", id)),
+    }
+}
+
+fn constraint_value(value: Option<&ParameterValue>, unit: ParameterUnit, label: &str) -> Result<f64, String> {
+    scalar(value.ok_or_else(|| format!("{label} is missing its driving value."))?, unit, label)
+}
+
+/// Solve a sketch without mutating the input. Unsupported constraint semantics
+/// fail explicitly rather than being silently ignored.
+pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, SketchSolveReport), String> {
+    sketch.validate()?;
+    let mut system = System::new();
+    let mut points = HashMap::new();
+    let mut geometry = HashMap::new();
+    let mut entity_order = Vec::with_capacity(sketch.entities.len());
+
+    for item in &sketch.entities {
+        let solved = match &item.geometry {
+            SketchEntityGeometry::Point { position } => {
+                SolvedGeometry::Point(point_id(&mut system, &mut points, *position))
+            }
+            SketchEntityGeometry::Line { start, end } => {
+                let a = point_id(&mut system, &mut points, *start);
+                let b = point_id(&mut system, &mut points, *end);
+                let entity = system.add_line(a, b).map_err(|e| format!("Line '{}': {e}", item.id))?;
+                entity_order.push((item.id.clone(), entity));
+                SolvedGeometry::Line([a, b])
+            }
+            SketchEntityGeometry::Circle { center, radius } => {
+                let center_id = point_id(&mut system, &mut points, *center);
+                let radius = scalar(radius, ParameterUnit::Millimeter, "Circle radius")?;
+                let entity = system.add_circle(center_id, radius)
+                    .map_err(|e| format!("Circle '{}': {e}", item.id))?;
+                entity_order.push((item.id.clone(), entity));
+                SolvedGeometry::Circle { center: center_id, entity }
+            }
+            SketchEntityGeometry::Arc { center, radius, start_angle, end_angle } => {
+                let center_id = point_id(&mut system, &mut points, *center);
+                let radius = scalar(radius, ParameterUnit::Millimeter, "Arc radius")?;
+                let start = [center[0] + radius * start_angle.cos(), center[1] + radius * start_angle.sin()];
+                let end = [center[0] + radius * end_angle.cos(), center[1] + radius * end_angle.sin()];
+                let (start, end, reversed) = if end_angle >= start_angle {
+                    (start, end, false)
+                } else {
+                    (end, start, true)
+                };
+                let start_id = point_id(&mut system, &mut points, start);
+                let end_id = point_id(&mut system, &mut points, end);
+                let entity = system.add_arc(center_id, start_id, end_id)
+                    .map_err(|e| format!("Arc '{}': {e}", item.id))?;
+                entity_order.push((item.id.clone(), entity));
+                SolvedGeometry::Arc { center: center_id, start: start_id, end: end_id, entity, reversed }
+            }
+        };
+        geometry.insert(item.id.clone(), solved);
+    }
+
+    for constraint in &sketch.constraints {
+        let ids = &constraint.entities;
+        let mapped = match constraint.kind {
+            SketchConstraintKind::Horizontal =>
+                Constraint::Horizontal(entity_id(&geometry, &ids[0])?),
+            SketchConstraintKind::Vertical =>
+                Constraint::Vertical(entity_id(&geometry, &ids[0])?),
+            SketchConstraintKind::Parallel =>
+                Constraint::Parallel(entity_id(&geometry, &ids[0])?, entity_id(&geometry, &ids[1])?),
+            SketchConstraintKind::Perpendicular =>
+                Constraint::Perpendicular(entity_id(&geometry, &ids[0])?, entity_id(&geometry, &ids[1])?),
+            SketchConstraintKind::Equal =>
+                Constraint::Equal(entity_id(&geometry, &ids[0])?, entity_id(&geometry, &ids[1])?),
+            SketchConstraintKind::Tangent =>
+                Constraint::Tangent(entity_id(&geometry, &ids[0])?, entity_id(&geometry, &ids[1])?),
+            SketchConstraintKind::Concentric =>
+                Constraint::Concentric(entity_id(&geometry, &ids[0])?, entity_id(&geometry, &ids[1])?),
+            SketchConstraintKind::Fixed =>
+                Constraint::FixEntity(entity_id(&geometry, &ids[0])?),
+            SketchConstraintKind::Radius => Constraint::Radius {
+                entity: entity_id(&geometry, &ids[0])?,
+                value: constraint_value(constraint.value.as_ref(), ParameterUnit::Millimeter, "Radius")?,
+            },
+            SketchConstraintKind::Diameter => Constraint::Diameter {
+                entity: entity_id(&geometry, &ids[0])?,
+                value: constraint_value(constraint.value.as_ref(), ParameterUnit::Millimeter, "Diameter")?,
+            },
+            SketchConstraintKind::Angle => Constraint::Angle {
+                a: entity_id(&geometry, &ids[0])?,
+                b: entity_id(&geometry, &ids[1])?,
+                value: match constraint.value.as_ref() {
+                    Some(ParameterValue::Scalar { value, unit: ParameterUnit::Degree }) => value.to_radians(),
+                    Some(ParameterValue::Scalar { value, unit: ParameterUnit::Radian }) => *value,
+                    Some(ParameterValue::Expression(_)) => return Err("Angle expression must be evaluated before sketch solving.".into()),
+                    _ => return Err("Angle must be stored in degrees or radians.".into()),
+                },
+                supplement: None,
+            },
+            SketchConstraintKind::Distance => {
+                let a = entity_id(&geometry, &ids[0])?;
+                let b = entity_id(&geometry, &ids[1])?;
+                let value = constraint_value(constraint.value.as_ref(), ParameterUnit::Millimeter, "Distance")?;
+                Constraint::LineDistance { a, b, value }
+            }
+            SketchConstraintKind::Coincident => {
+                let a = line_points(&geometry, &ids[0])?;
+                let b = line_points(&geometry, &ids[1])?;
+                let pairs = [(a[0], b[0]), (a[0], b[1]), (a[1], b[0]), (a[1], b[1])];
+                let mut ranked: Vec<_> = pairs.iter().map(|(p, q)| {
+                    let a = system.point(*p).unwrap();
+                    let b = system.point(*q).unwrap();
+                    let dx = a[0] - b[0];
+                    let dy = a[1] - b[1];
+                    (dx * dx + dy * dy, *p, *q)
+                }).collect();
+                ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+                if (ranked[1].0 - ranked[0].0).abs() <= 1.0e-12 {
+                    return Err(format!("Coincident constraint '{}' is ambiguous: select explicit endpoints.", constraint.id));
+                }
+                Constraint::Coincident(ranked[0].1, ranked[0].2)
+            }
+        };
+        system.add_constraint(mapped).map_err(|e| format!("Constraint '{}': {e}", constraint.id))?;
+    }
+
+    let result = system.solve(&SolveOptions::default());
+    if !result.is_ok() {
+        return Err(format!(
+            "Sketch constraints did not converge ({:?}, residual {:.6e}, conflicts {}).",
+            result.status, result.residual, result.conflicts.len()
+        ));
+    }
+    let analysis = system.analyze();
+    if !analysis.conflicts.is_empty() {
+        return Err(format!("Sketch has {} conflicting constraint set(s).", analysis.conflicts.len()));
+    }
+
+    let mut solved = sketch.clone();
+    for item in &mut solved.entities {
+        let state = geometry.get(&item.id).ok_or("Internal sketch entity mapping lost.")?;
+        item.geometry = match (&item.geometry, state) {
+            (SketchEntityGeometry::Point { .. }, SolvedGeometry::Point(p)) =>
+                SketchEntityGeometry::Point { position: system.point(*p).ok_or("Solved point missing.")? },
+            (SketchEntityGeometry::Line { .. }, SolvedGeometry::Line([a, b])) =>
+                SketchEntityGeometry::Line {
+                    start: system.point(*a).ok_or("Solved line start missing.")?,
+                    end: system.point(*b).ok_or("Solved line end missing.")?,
+                },
+            (SketchEntityGeometry::Circle { .. }, SolvedGeometry::Circle { center, entity }) =>
+                SketchEntityGeometry::Circle {
+                    center: system.point(*center).ok_or("Solved circle centre missing.")?,
+                    radius: ParameterValue::Scalar {
+                        value: system.radius(*entity).ok_or("Solved circle radius missing.")?,
+                        unit: ParameterUnit::Millimeter,
+                    },
+                },
+            (SketchEntityGeometry::Arc { .. }, SolvedGeometry::Arc { center, start, end, entity, reversed }) => {
+                let c = system.point(*center).ok_or("Solved arc centre missing.")?;
+                let s = system.point(if *reversed { *end } else { *start }).ok_or("Solved arc start missing.")?;
+                let e = system.point(if *reversed { *start } else { *end }).ok_or("Solved arc end missing.")?;
+                let start_angle = (s[1] - c[1]).atan2(s[0] - c[0]);
+                let mut end_angle = (e[1] - c[1]).atan2(e[0] - c[0]);
+                if *reversed {
+                    while end_angle >= start_angle { end_angle -= std::f64::consts::TAU; }
+                } else {
+                    while end_angle <= start_angle { end_angle += std::f64::consts::TAU; }
+                }
+                SketchEntityGeometry::Arc {
+                    center: c,
+                    radius: ParameterValue::Scalar {
+                        value: system.radius(*entity).ok_or("Solved arc radius missing.")?,
+                        unit: ParameterUnit::Millimeter,
+                    },
+                    start_angle,
+                    end_angle,
+                }
+            }
+            _ => return Err(format!("Solver geometry type mismatch for '{}'.", item.id)),
+        };
+    }
+
+    Ok((solved, SketchSolveReport {
+        degrees_of_freedom: analysis.dof,
+        iterations: result.iterations,
+        redundant_constraints: analysis.redundant.len(),
+        conflicting_constraints: analysis.conflicts.len(),
+    }))
+}
