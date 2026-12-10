@@ -102,21 +102,6 @@ fn fixed_variables(value: &SolvedGeometry) -> Vec<(Id, f64)> {
     }
 }
 
-fn nearest_endpoint(a: DatumLineSegment, b: DatumLineSegment) -> Result<(DatumPoint, DatumPoint), String> {
-    let candidates = [
-        (a.p0, b.p0), (a.p0, b.p1), (a.p1, b.p0), (a.p1, b.p1),
-    ];
-    let distance2 = |p: DatumPoint, q: DatumPoint| {
-        let dx = p.x_id as f64 - q.x_id as f64;
-        let dy = p.y_id as f64 - q.y_id as f64;
-        dx * dx + dy * dy
-    };
-    // Point IDs are not coordinates. This function is replaced by the caller's
-    // coordinate-based endpoint ranking before a coincidence request is made.
-    let _ = distance2;
-    let _ = candidates;
-    Err("Coincident line endpoints require explicit endpoint selectors; RAi's current constraint schema does not yet store them.".into())
-}
 
 /// Solve with Zoo EZPZ, returning an updated copy of the RAi sketch.
 pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, SketchSolveReport), String> {
@@ -171,6 +156,7 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
     for value in geometry.values() {
         if let SolvedGeometry::Arc { datum, .. } = value {
             requests.push(ConstraintRequest::highest_priority(Constraint::Arc(*datum)));
+            constraint_ids.push("arc_geometry".into());
         }
     }
 
@@ -208,6 +194,7 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
                         .map(|(_, value)| *value)
                         .ok_or_else(|| format!("Fixed constraint '{}' references an unknown variable.", constraint.id))?;
                     requests.push(ConstraintRequest::highest_priority(Constraint::Fixed(id, guess)));
+                    constraint_ids.push(constraint.id.clone());
                 }
                 constraint_ids.push(constraint.id.clone());
                 continue;
