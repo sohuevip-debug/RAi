@@ -77,6 +77,7 @@ A mixed line/arc example can define a semicircular crown by connecting line endp
 - Sketch constraints are persisted and solved through the Zoo EZPZ adapter by default; MitCad is retained as a compatibility fallback for constraint semantics not yet mapped one-to-one.
 - The editor is a typed coordinate/curve text editor, not an interactive Sketcher canvas with snapping, dimensions or tangent constraints.
 - The feature panel is still a compact history view, not a complete editable Feature Tree.
+- `NativeModelingSession::current_edge_count` and `capture_current_edge_references` now expose the native OCCT solid's transient edge selection boundary and convert selected indices into RAi-owned persistent geometric references. Explorer indices are not stored in the document; duplicate and stale/out-of-range selections are rejected. This is the API boundary for a later native edge-picking UI; imported mesh selection remains separate.
 - RAi now has a first persistent edge-naming layer in `src/cad/topology.rs`: it stores a versioned, orientation-independent geometric fingerprint rather than OCCT TShape IDs or explorer indices. Re-resolution requires exactly one match; stale and ambiguous references fail explicitly. This is a bounded geometric matcher, not a guarantee of identity through arbitrary topology-changing edits.
 - Multi-body operations and AI-generated feature plans remain future work.
 - Imported cad-IR source models remain separate from the native authoring document. Native modeling does not mutate cad-IR source data.
