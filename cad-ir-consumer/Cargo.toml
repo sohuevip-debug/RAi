@@ -3,7 +3,7 @@ name = "cad-ir-consumer"
 version = "0.1.0"
 edition = "2024"
 license = "PolyForm-Noncommercial-1.0.0"
-description = "The single format-neutral cad-IR consumer for Navifuse"
+description = "The single format-neutral cad-IR consumer for RAi"
 
 [dependencies]
 cadrum = { workspace = true }
