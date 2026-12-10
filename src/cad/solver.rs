@@ -299,6 +299,20 @@ mod tests {
     }
 
     #[test]
+    fn profile_text_round_trip_preserves_stable_ids_and_constraints() {
+        let text = "L,base,0,0,20,1\nL,side,20,1,19,15\nK,horizontal,base\nK,vertical,side";
+        let sketch = crate::cad::profile::parse_profile_text(text).unwrap();
+        assert_eq!(sketch.entities[0].id, "base");
+        assert_eq!(sketch.constraints.len(), 2);
+        let serialized = crate::cad::profile::profile_to_text(&sketch).unwrap();
+        let restored = crate::cad::profile::parse_profile_text(&serialized).unwrap();
+        assert_eq!(restored, sketch);
+        let (solved, report) = solve_sketch(&restored).unwrap();
+        assert!(report.degrees_of_freedom > 0);
+        assert_eq!(solved.entities.len(), 2);
+    }
+
+    #[test]
     fn mitcad_solver_drives_circle_radius_dimension() {
         let sketch = SketchDefinition {
             plane: SketchPlane::GlobalXy,
