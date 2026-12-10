@@ -1197,7 +1197,7 @@ impl RaiApp {
                     "；求解器 {}，约束 {} 项，DOF {}，欠约束变量 {}，迭代 {} 次，冲突 {}，警告 {}，冗余诊断 {}",
                     report.backend, constraint_count,
                     report.degrees_of_freedom.map_or_else(|| "未提供".to_owned(), |value| value.to_string()),
-                    report.underconstrained_variables, report.iterations,
+                    report.underconstrained_variables.map_or_else(|| "不提供".to_owned(), |value| value.to_string()), report.iterations,
                     report.conflicting_constraints, report.warnings,
                     report.redundant_constraints.map_or_else(|| "不提供".to_owned(), |count| count.to_string())
                 )).unwrap_or_default();
