@@ -1,0 +1,205 @@
+use serde::{Deserialize, Serialize};
+
+use super::sketch::SketchDefinition;
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct FeatureId(pub String);
+
+impl FeatureId {
+    pub fn new(value: impl Into<String>) -> Self { Self(value.into()) }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct BodyId(pub String);
+
+impl BodyId {
+    pub fn new(value: impl Into<String>) -> Self { Self(value.into()) }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ParameterUnit {
+    Millimeter,
+    Centimeter,
+    Meter,
+    Degree,
+    Radian,
+    Unitless,
+}
+
+/// Expressions are persisted as source text; evaluation belongs to the later
+/// parameter/expression subsystem and never happens implicitly in the UI.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
+pub enum ParameterValue {
+    Scalar { value: f64, unit: ParameterUnit },
+    Integer(i64),
+    Boolean(bool),
+    Expression(String),
+}
+
+impl ParameterValue {
+    pub fn validate_finite(&self, label: &str) -> Result<(), String> {
+        match self {
+            Self::Scalar { value, .. } if !value.is_finite() =>
+                Err(format!("{label} must be finite.")),
+            Self::Expression(source) if source.trim().is_empty() =>
+                Err(format!("{label} expression must not be empty.")),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn validate_positive(&self, label: &str) -> Result<(), String> {
+        self.validate_finite(label)?;
+        match self {
+            Self::Scalar { value, .. } if *value <= 0.0 =>
+                Err(format!("{label} must be greater than zero.")),
+            Self::Integer(value) if *value <= 0 =>
+                Err(format!("{label} must be greater than zero.")),
+            Self::Expression(_) => Ok(()),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AxisReference {
+    pub origin: [f64; 3],
+    pub direction: [f64; 3],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BooleanOperation {
+    Union,
+    Cut,
+    Common,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TopologyReferenceKind {
+    Face,
+    Edge,
+    Vertex,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopologyReference {
+    pub source_feature: FeatureId,
+    pub kind: TopologyReferenceKind,
+    /// Stable naming token produced by the topology naming/resolution layer.
+    pub persistent_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FeatureDefinition {
+    Sketch { sketch: SketchDefinition },
+    Extrude {
+        profile: FeatureId,
+        distance: ParameterValue,
+        #[serde(default)]
+        symmetric: bool,
+    },
+    Revolve {
+        profile: FeatureId,
+        axis: AxisReference,
+        angle: ParameterValue,
+    },
+    Sweep { profile: FeatureId, path: FeatureId },
+    Loft { profiles: Vec<FeatureId> },
+    Boolean {
+        target: FeatureId,
+        tool: FeatureId,
+        operation: BooleanOperation,
+    },
+    Fillet {
+        source: FeatureId,
+        radius: ParameterValue,
+        edges: Vec<TopologyReference>,
+    },
+    Chamfer {
+        source: FeatureId,
+        distance: ParameterValue,
+        edges: Vec<TopologyReference>,
+    },
+}
+
+impl FeatureDefinition {
+    pub fn dependencies(&self) -> Vec<FeatureId> {
+        match self {
+            Self::Sketch { .. } => Vec::new(),
+            Self::Extrude { profile, .. } | Self::Revolve { profile, .. } =>
+                vec![profile.clone()],
+            Self::Sweep { profile, path } => vec![profile.clone(), path.clone()],
+            Self::Loft { profiles } => profiles.clone(),
+            Self::Boolean { target, tool, .. } => vec![target.clone(), tool.clone()],
+            Self::Fillet { source, edges, .. } | Self::Chamfer { source, edges, .. } => {
+                let mut dependencies = vec![source.clone()];
+                dependencies.extend(edges.iter().map(|edge| edge.source_feature.clone()));
+                dependencies
+            }
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::Sketch { sketch } => sketch.validate(),
+            Self::Extrude { distance, .. } => distance.validate_positive("extrude distance"),
+            Self::Revolve { axis, angle, .. } => {
+                if axis.origin.iter().chain(axis.direction.iter()).any(|v| !v.is_finite()) {
+                    return Err("Revolve axis must contain finite coordinates.".into());
+                }
+                let length = axis.direction.iter().map(|v| v * v).sum::<f64>().sqrt();
+                if length <= f64::EPSILON {
+                    return Err("Revolve axis direction must not be zero.".into());
+                }
+                angle.validate_positive("revolve angle")
+            }
+            Self::Sweep { .. } => Ok(()),
+            Self::Loft { profiles } if profiles.len() < 2 =>
+                Err("Loft requires at least two profile features.".into()),
+            Self::Loft { .. } => Ok(()),
+            Self::Boolean { target, tool, .. } if target == tool =>
+                Err("Boolean target and tool must be different features.".into()),
+            Self::Boolean { .. } => Ok(()),
+            Self::Fillet { radius, edges, .. } => {
+                radius.validate_positive("fillet radius")?;
+                validate_topology_references(edges)
+            }
+            Self::Chamfer { distance, edges, .. } => {
+                distance.validate_positive("chamfer distance")?;
+                validate_topology_references(edges)
+            }
+        }
+    }
+}
+
+fn validate_topology_references(edges: &[TopologyReference]) -> Result<(), String> {
+    if edges.is_empty() {
+        return Err("Fillet/chamfer requires at least one persistent edge reference.".into());
+    }
+    for edge in edges {
+        if edge.kind != TopologyReferenceKind::Edge || edge.persistent_name.trim().is_empty() {
+            return Err("Fillet/chamfer contains an invalid persistent edge reference.".into());
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FeatureNode {
+    pub id: FeatureId,
+    pub body: BodyId,
+    pub name: String,
+    pub definition: FeatureDefinition,
+    #[serde(default)]
+    pub suppressed: bool,
+    #[serde(default)]
+    pub state: super::document::FeatureState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+}
