@@ -989,7 +989,7 @@ impl RaiApp {
             native_modeling: NativeModelingSession::new(),
             native_parameters: RectExtrudeParameters::default(),
             native_profile_text: "0,0\n80,0\n80,55\n0,55".into(),
-            native_pocket_profile_text: "L,20,15,40,15\nL,40,15,40,35\nL,40,35,20,35\nL,20,35,20,15".into(),
+            native_pocket_profile_text: "L,-10,-10,10,-10\nL,10,-10,10,10\nL,10,10,-10,10\nL,-10,10,-10,-10".into(),
             native_pocket_depth: 10.0,
         };
         startup_log("GPU pipelines initialized; empty CAD workspace is ready.");
@@ -1262,6 +1262,9 @@ impl RaiApp {
                 if let Ok(text) = self.native_modeling.current_pocket_profile_text() {
                     self.native_pocket_profile_text = text;
                 }
+                if let Ok(depth) = self.native_modeling.current_pocket_depth() {
+                    self.native_pocket_depth = depth;
+                }
                 self.apply_native_solid(solid);
                 self.status = "已撤销上一步原生建模操作".into();
             }
@@ -1291,6 +1294,9 @@ impl RaiApp {
                 }
                 if let Ok(text) = self.native_modeling.current_pocket_profile_text() {
                     self.native_pocket_profile_text = text;
+                }
+                if let Ok(depth) = self.native_modeling.current_pocket_depth() {
+                    self.native_pocket_depth = depth;
                 }
                 self.apply_native_solid(solid);
                 self.status = "已重做原生建模操作".into();
@@ -1358,6 +1364,9 @@ impl RaiApp {
                 }
                 if let Ok(text) = session.current_pocket_profile_text() {
                     self.native_pocket_profile_text = text;
+                }
+                if let Ok(depth) = session.current_pocket_depth() {
+                    self.native_pocket_depth = depth;
                 }
                 self.native_modeling = session;
                 self.apply_native_solid(solid);
@@ -3404,7 +3413,7 @@ impl eframe::App for RaiApp {
                         ui.add(egui::TextEdit::multiline(&mut self.native_pocket_profile_text)
                             .desired_rows(4)
                             .desired_width(ui.available_width())
-                            .hint_text("L,20,15,40,15\nL,40,15,40,35\nL,40,35,20,35\nL,20,35,20,15"));
+                            .hint_text("L,-10,-10,10,-10\nL,10,-10,10,10\nL,10,10,-10,10\nL,-10,10,-10,-10"));
                         ui.horizontal(|ui| {
                             ui.label("切除深度");
                             ui.add(egui::DragValue::new(&mut self.native_pocket_depth)
