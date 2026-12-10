@@ -9,6 +9,8 @@ use cadrum::Solid;
 const BODY_ID: &str = "body-main";
 const SKETCH_ID: &str = "sketch-profile";
 const EXTRUDE_ID: &str = "extrude-main";
+const POCKET_SKETCH_ID: &str = "pocket-sketch";
+const POCKET_ID: &str = "pocket-main";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RectExtrudeParameters {
@@ -155,6 +157,72 @@ impl NativeModelingSession {
             self.document.validate().map_err(|error| error.to_string())?;
             self.build_exact_profile_solid(&points, depth)
         })();
+        match result {
+            Ok(solid) => {
+                self.undo.push(before);
+                self.redo.clear();
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                Err(error)
+            }
+        }
+    }
+
+    /// Add one top-face Pocket to the current native Sketch → Extrude body.
+    /// The profile is on global XY; the evaluator places its cutter at the
+    /// body's upper Z bound and cuts downwards into the solid.
+    pub fn create_pocket(
+        &mut self,
+        sketch: SketchDefinition,
+        depth: f64,
+    ) -> Result<Solid, String> {
+        validate_depth(depth)?;
+        evaluate_profile(&sketch)?;
+        self.validate_supported_document()?;
+        if self.document.features.len() != 2 || self.document.bodies.len() != 1 {
+            return Err("当前版本只允许在基础 Sketch → Extrude 实体上创建一个 Pocket。".into());
+        }
+
+        let before = self.document.clone();
+        let result = (|| {
+            let body_id = BodyId::new(BODY_ID);
+            let pocket_sketch_id = FeatureId::new(POCKET_SKETCH_ID);
+            let pocket_id = FeatureId::new(POCKET_ID);
+            self.document.features.insert(pocket_sketch_id.clone(), FeatureNode {
+                id: pocket_sketch_id.clone(),
+                body: body_id.clone(),
+                name: format!("Pocket 草图（{} 个曲线实体）", sketch.entities.len()),
+                definition: FeatureDefinition::Sketch { sketch: sketch.clone() },
+                suppressed: false,
+                state: FeatureState::UpToDate,
+                last_error: None,
+            });
+            self.document.features.insert(pocket_id.clone(), FeatureNode {
+                id: pocket_id.clone(),
+                body: body_id.clone(),
+                name: "Pocket（拉伸切除）".into(),
+                definition: FeatureDefinition::Pocket {
+                    target: FeatureId::new(EXTRUDE_ID),
+                    profile: pocket_sketch_id,
+                    depth: ParameterValue::Scalar {
+                        value: depth,
+                        unit: ParameterUnit::Millimeter,
+                    },
+                },
+                suppressed: false,
+                state: FeatureState::UpToDate,
+                last_error: None,
+            });
+            let body = self.document.bodies.get_mut(&body_id)
+                .ok_or("原生文档缺少主体 Body")?;
+            body.tip = Some(pocket_id);
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.rebuild_current_solid()
+        })();
+
         match result {
             Ok(solid) => {
                 self.undo.push(before);
@@ -488,13 +556,17 @@ impl NativeModelingSession {
         if self.document.features.is_empty() && self.document.bodies.is_empty() {
             return Ok(());
         }
-        if self.document.bodies.len() != 1 || self.document.features.len() != 2 {
-            return Err("当前建模闭环仅支持一个实体、一个外轮廓（可含多个内孔）和一个拉伸特征".into());
+        let has_pocket = self.document.features.len() == 4;
+        if self.document.bodies.len() != 1
+            || (self.document.features.len() != 2 && !has_pocket)
+        {
+            return Err("当前建模闭环仅支持一个主体、基础 Sketch → Extrude，以及可选的一个 Pocket 特征".into());
         }
         let body = self.document.bodies.get(&BodyId::new(BODY_ID))
             .ok_or("原生文档缺少主体 Body")?;
-        if body.tip.as_ref().map_or(true, |tip| tip.0 != EXTRUDE_ID) {
-            return Err("主体 Body 的末端特征不是当前拉伸特征".into());
+        let expected_tip = if has_pocket { POCKET_ID } else { EXTRUDE_ID };
+        if body.tip.as_ref().map_or(true, |tip| tip.0 != expected_tip) {
+            return Err("主体 Body 的末端特征与当前建模链不匹配".into());
         }
         let sketch = self.document.features.get(&FeatureId::new(SKETCH_ID))
             .ok_or("原生文档缺少草图轮廓")?;
@@ -511,10 +583,43 @@ impl NativeModelingSession {
         };
         evaluate_profile(sketch)?;
         let _ = self.current_extrusion_depth()?;
+        if has_pocket {
+            let pocket_sketch_node = self.document.features.get(&FeatureId::new(POCKET_SKETCH_ID))
+                .ok_or("原生文档缺少 Pocket 草图")?;
+            let pocket_node = self.document.features.get(&FeatureId::new(POCKET_ID))
+                .ok_or("原生文档缺少 Pocket 特征")?;
+            if pocket_sketch_node.body != body.id || pocket_node.body != body.id {
+                return Err("Pocket 特征的 Body 归属不匹配".into());
+            }
+            let FeatureDefinition::Sketch { sketch } = &pocket_sketch_node.definition else {
+                return Err("Pocket 轮廓特征类型不匹配".into());
+            };
+            evaluate_profile(sketch)?;
+            let FeatureDefinition::Pocket { target, profile, depth } = &pocket_node.definition else {
+                return Err("Pocket 特征定义类型不匹配".into());
+            };
+            if target.0 != EXTRUDE_ID || profile.0 != POCKET_SKETCH_ID {
+                return Err("Pocket 必须引用基础拉伸实体和独立 Pocket 草图".into());
+            }
+            match depth {
+                ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
+                    if value.is_finite() && *value > 0.0 => {}
+                _ => return Err("Pocket 深度必须是有效的毫米数值参数".into()),
+            }
+        }
         let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
-        let expected_order = [FeatureId::new(SKETCH_ID), FeatureId::new(EXTRUDE_ID)];
-        if plan.ordered_features.as_slice() != expected_order.as_slice() {
-            return Err("原生文档特征依赖顺序不符合 Sketch → Extrude".into());
+        let expected_order = if has_pocket {
+            vec![
+                FeatureId::new(SKETCH_ID),
+                FeatureId::new(EXTRUDE_ID),
+                FeatureId::new(POCKET_SKETCH_ID),
+                FeatureId::new(POCKET_ID),
+            ]
+        } else {
+            vec![FeatureId::new(SKETCH_ID), FeatureId::new(EXTRUDE_ID)]
+        };
+        if plan.ordered_features != expected_order {
+            return Err("原生文档特征依赖顺序不符合当前 Sketch → Extrude → Pocket 链".into());
         }
         Ok(())
     }
@@ -562,6 +667,16 @@ impl NativeModelingSession {
 
     pub fn current_profile_text(&self) -> Result<String, String> {
         profile_to_text(&self.current_profile_sketch()?)
+    }
+
+    pub fn current_pocket_profile_text(&self) -> Result<String, String> {
+        self.validate_supported_document()?;
+        let node = self.document.features.get(&FeatureId::new(POCKET_SKETCH_ID))
+            .ok_or("文档中没有 Pocket 草图")?;
+        let FeatureDefinition::Sketch { sketch } = &node.definition else {
+            return Err("Pocket 草图特征类型不匹配".into());
+        };
+        profile_to_text(sketch)
     }
 
     fn build_exact_solid(&self, _parameters: RectExtrudeParameters) -> Result<Solid, String> {
@@ -671,6 +786,49 @@ fn rectangle_dimensions(sketch: &SketchDefinition) -> Result<(f64, f64), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pocket_removes_material_from_top_face_and_survives_history_and_json() {
+        let mut session = NativeModelingSession::new();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 80.0, height: 55.0, depth: 35.0,
+        }).unwrap();
+        let pocket_sketch = crate::cad::parse_profile_text(
+            "L,10,10,30,10\nL,30,10,30,30\nL,30,30,10,30\nL,10,30,10,10"
+        ).unwrap();
+        let cut = session.create_pocket(pocket_sketch, 10.0).unwrap();
+        assert!(cut.is_valid());
+        assert!((base.volume() - cut.volume() - 4_000.0).abs() < 1.0e-5);
+        assert_eq!(session.document.features.len(), 4);
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref().unwrap().0, POCKET_ID);
+        assert!(session.current_pocket_profile_text().unwrap().contains("L,10"));
+        let json = session.document.to_json().unwrap();
+        let restored_document = CadDocument::from_json(&json).unwrap();
+        let restored = NativeModelingSession {
+            document: restored_document, undo: Vec::new(), redo: Vec::new(),
+        };
+        let rebuilt = restored.rebuild_current_solid().unwrap();
+        assert!((rebuilt.volume() - cut.volume()).abs() < 1.0e-5);
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - base.volume()).abs() < 1.0e-5);
+        let redone = session.redo().unwrap().unwrap();
+        assert!((redone.volume() - cut.volume()).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn failed_pocket_does_not_change_document_or_history() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let before = session.document.clone();
+        let undo_len = session.undo.len();
+        let outside = crate::cad::parse_profile_text(
+            "L,100,100,120,100\nL,120,100,120,120\nL,120,120,100,120\nL,100,120,100,100"
+        ).unwrap();
+        assert!(session.create_pocket(outside, 5.0).is_err());
+        assert_eq!(session.document, before);
+        assert_eq!(session.undo.len(), undo_len);
+        assert!(!session.can_redo());
+    }
 
     #[test]
     fn rectangle_extrusion_builds_exact_solid_with_expected_volume() {
