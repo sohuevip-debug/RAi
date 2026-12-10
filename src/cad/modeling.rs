@@ -214,7 +214,7 @@ impl NativeModelingSession {
         }
     }
 
-    /// Replace the current single-loop sketch and extrusion depth atomically.
+    /// Replace the current straight-segment profile and extrusion depth atomically.
     /// The accepted document and undo history are unchanged if validation or
     /// the OCCT rebuild fails.
     pub fn edit_profile_extrusion(
