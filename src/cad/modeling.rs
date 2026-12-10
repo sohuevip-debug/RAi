@@ -690,19 +690,28 @@ impl NativeModelingSession {
         let mut expected_order = base_order;
         let base_tip = expected_order.last().cloned().ok_or("基础特征链为空")?;
         let mut modifier_tip = base_tip;
-        for (id, kind) in [(FILLET_ID, 0_u8), (CHAMFER_ID, 1_u8)] {
-            if let Some(node) = self.document.features.get(&FeatureId::new(id)) {
+        let mut visited_modifiers = 0usize;
+        loop {
+            let next = [FILLET_ID, CHAMFER_ID].into_iter().find_map(|id| {
+                let node = self.document.features.get(&FeatureId::new(id))?;
                 let source = match &node.definition {
-                    FeatureDefinition::Fillet { source, .. } if kind == 0 => source,
-                    FeatureDefinition::Chamfer { source, .. } if kind == 1 => source,
-                    _ => return Err(format!("特征 {id} 的定义类型不匹配")),
+                    FeatureDefinition::Fillet { source, .. } | FeatureDefinition::Chamfer { source, .. } => source,
+                    _ => return None,
                 };
-                if source != &modifier_tip || node.body != body.id {
-                    return Err(format!("特征 {id} 必须引用当前末端实体特征"));
-                }
-                modifier_tip = node.id.clone();
-                expected_order.push(node.id.clone());
+                (source == &modifier_tip).then_some(node)
+            });
+            let Some(node) = next else { break; };
+            if node.body != body.id || node.id == modifier_tip {
+                return Err("圆角/倒角特征的 Body 或依赖关系无效".into());
             }
+            modifier_tip = node.id.clone();
+            expected_order.push(modifier_tip.clone());
+            visited_modifiers += 1;
+        }
+        let modifier_count = usize::from(self.document.features.contains_key(&FeatureId::new(FILLET_ID)))
+            + usize::from(self.document.features.contains_key(&FeatureId::new(CHAMFER_ID)));
+        if visited_modifiers != modifier_count {
+            return Err("Fillet/Chamfer 必须依次引用前一个实体特征，不能形成断链或分叉。".into());
         }
         if self.document.features.len() != expected_order.len() {
             return Err("当前原生文档包含尚未支持的特征类型或特征链结构。".into());
@@ -1298,6 +1307,45 @@ mod tests {
         assert!(session.capture_current_edge_references(&[12]).is_err());
         assert!(session.capture_current_edge_references(&[]).is_err());
         assert_eq!(session.document.features.len(), 2);
+    }
+
+    #[test]
+    fn native_fillet_and_chamfer_append_transactionally_and_rebuild_history() {
+        let mut session = NativeModelingSession::new();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let rounded = session.create_fillet(&[0], 2.0).unwrap();
+        assert!(rounded.is_valid());
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref().unwrap().0, FILLET_ID);
+        assert!(rounded.volume() < base.volume());
+        let chamfered = session.create_chamfer(&[0], 1.0).unwrap();
+        assert!(chamfered.is_valid());
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref().unwrap().0, CHAMFER_ID);
+        assert!(chamfered.volume() < rounded.volume());
+
+        let json = session.document.to_json().unwrap();
+        let restored = NativeModelingSession {
+            document: CadDocument::from_json(&json).unwrap(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+        };
+        let rebuilt = restored.rebuild_current_solid().unwrap();
+        assert!((rebuilt.volume() - chamfered.volume()).abs() < 1.0e-5);
+
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - rounded.volume()).abs() < 1.0e-5);
+        let redone = session.redo().unwrap().unwrap();
+        assert!((redone.volume() - chamfered.volume()).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn native_fillet_rejects_invalid_selection_and_rolls_back() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let before = session.document.clone();
+        assert!(session.create_fillet(&[999], 2.0).is_err());
+        assert!(session.create_fillet(&[0], f64::NAN).is_err());
+        assert_eq!(session.document, before);
+        assert!(!session.can_undo() || session.undo.len() == 1);
     }
 
 }
