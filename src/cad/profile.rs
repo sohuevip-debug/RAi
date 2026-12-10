@@ -307,34 +307,41 @@ pub fn parse_profile_text(source: &str) -> Result<SketchDefinition, String> {
             return Err(format!("第 {} 行：不能混用旧式顶点列表与 L/A/C 曲线语法", line_index + 1));
         }
         has_explicit = true;
-        let geometry = match (kind.as_str(), fields.len()) {
-            ("L", 5) => SketchEntityGeometry::Line {
-                start: [parse_number(fields[1], line_index)?, parse_number(fields[2], line_index)?],
-                end: [parse_number(fields[3], line_index)?, parse_number(fields[4], line_index)?],
+        let (entity_id, values) = match (kind.as_str(), fields.len()) {
+            ("L", 5) | ("A", 6) | ("C", 4) =>
+                (format!("profile-{}", entities.len() + 1), &fields[1..]),
+            ("L", 6) | ("A", 7) | ("C", 5) =>
+                (fields[1].to_string(), &fields[2..]),
+            _ => return Err(format!(
+                "第 {} 行语法错误：L[,id],x1,y1,x2,y2；A[,id],cx,cy,r,start度,end度；C[,id],cx,cy,r；K,约束类型,实体[,实体][,数值[,单位]]",
+                line_index + 1
+            )),
+        };
+        let geometry = match kind.as_str() {
+            "L" => SketchEntityGeometry::Line {
+                start: [parse_number(values[0], line_index)?, parse_number(values[1], line_index)?],
+                end: [parse_number(values[2], line_index)?, parse_number(values[3], line_index)?],
             },
-            ("A", 6) => {
-                let center = [parse_number(fields[1], line_index)?, parse_number(fields[2], line_index)?];
-                let radius = parse_number(fields[3], line_index)?;
-                let start = parse_number(fields[4], line_index)?.to_radians();
-                let end = parse_number(fields[5], line_index)?.to_radians();
+            "A" => {
+                let center = [parse_number(values[0], line_index)?, parse_number(values[1], line_index)?];
+                let radius = parse_number(values[2], line_index)?;
+                let start = parse_number(values[3], line_index)?.to_radians();
+                let end = parse_number(values[4], line_index)?.to_radians();
                 SketchEntityGeometry::Arc {
                     center, radius: ParameterValue::Scalar { value: radius, unit: ParameterUnit::Millimeter },
                     start_angle: start, end_angle: end,
                 }
             }
-            ("C", 4) => {
-                let center = [parse_number(fields[1], line_index)?, parse_number(fields[2], line_index)?];
-                let radius = parse_number(fields[3], line_index)?;
+            "C" => {
+                let center = [parse_number(values[0], line_index)?, parse_number(values[1], line_index)?];
+                let radius = parse_number(values[2], line_index)?;
                 SketchEntityGeometry::Circle {
                     center, radius: ParameterValue::Scalar { value: radius, unit: ParameterUnit::Millimeter },
                 }
             }
-            _ => return Err(format!(
-                "第 {} 行语法错误：L,x1,y1,x2,y2；A,cx,cy,r,start度,end度；C,cx,cy,r；K,约束类型,实体[,实体][,数值[,单位]]",
-                line_index + 1
-            )),
+            _ => unreachable!(),
         };
-        entities.push(SketchEntity { id: format!("profile-{}", entities.len() + 1), geometry });
+        entities.push(SketchEntity { id: entity_id, geometry });
     }
     if !legacy_points.is_empty() {
         return polygon_sketch(&legacy_points);
@@ -350,11 +357,11 @@ pub fn profile_to_text(sketch: &SketchDefinition) -> Result<String, String> {
     for entity in &sketch.entities {
         let line = match &entity.geometry {
             SketchEntityGeometry::Line { start, end } =>
-                format!("L,{},{},{},{}", start[0], start[1], end[0], end[1]),
+                format!("L,{},{},{},{},{}", entity.id, start[0], start[1], end[0], end[1]),
             SketchEntityGeometry::Circle { center, radius } =>
-                format!("C,{},{},{}", center[0], center[1], radius_mm(radius)?),
+                format!("C,{},{},{},{}", entity.id, center[0], center[1], radius_mm(radius)?),
             SketchEntityGeometry::Arc { center, radius, start_angle, end_angle } =>
-                format!("A,{},{},{},{},{}", center[0], center[1], radius_mm(radius)?,
+                format!("A,{},{},{},{},{},{}", entity.id, center[0], center[1], radius_mm(radius)?,
                     start_angle.to_degrees(), end_angle.to_degrees()),
             SketchEntityGeometry::Point { .. } =>
                 return Err("草图含有点实体，无法序列化为闭合轮廓编辑文本".into()),
