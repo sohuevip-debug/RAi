@@ -313,3 +313,12 @@ The first native domain slice has been added under `src/cad/`:
 - `sketch.rs` owns sketch geometry and constraint data contracts.
 
 A first narrow vertical slice is now wired: global-XY rectangular Sketch → parameterized Extrude feature graph → OCCT `BRepPrimAPI_MakePrism` exact rectangular prism → viewport tessellation, with parameter edit/rebuild, undo/redo, and versioned .rai save/reopen. The current adapter uses the existing Solid::cube exact-solid primitive for the axis-aligned rectangle; it is not yet a general arbitrary-wire prism operation. The next kernel step is to implement verified closed-wire/face construction and a general profile extrusion adapter, then add sketch solving and a native Feature Tree editor. Build/runtime verification remains pending an explicit request.
+
+
+## Native modeling follow-up (2026-12-10)
+
+- Replaced the temporary box primitive with an actual closed profile created by cadrum `Edge::polygon` and a `Solid::extrude` operation backed by OCCT `BRepPrimAPI_MakePrism`.
+- Added B-Rep validity, topology-count, and exact-volume assertions to the native modeling test.
+- Added native STEP export through cadrum's STEP writer and a Part 21 header regression test (not executed).
+- Made undo/redo transactional: candidate feature snapshots are rebuilt before the active document or history stacks are mutated. Added failure-path tests (not executed).
+- Build and tests remain intentionally unrun; no workflow was created.
