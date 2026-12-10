@@ -35,7 +35,7 @@ A mixed line/arc example can define a semicircular crown by connecting line endp
 
 ## Implemented topology and geometry
 
-- One native Body, one Sketch and one Extrude feature.
+- The current UI creation path produces one native Body, one Sketch and one Extrude feature. The document evaluator additionally supports persisted Revolve features; a dedicated Revolve creation command/UI is still pending.
 - Multiple disconnected closed wires in one sketch, with automatic endpoint-based loop assembly.
 - Mixed straight-line and circular-arc loops; standalone full-circle loops.
 - One outer material boundary plus multiple direct inner holes.
@@ -53,7 +53,7 @@ A mixed line/arc example can define a semicircular crown by connecting line endp
 - No spline/ellipse support yet.
 - Multiple disjoint outer contours are rejected because the current feature returns one `Solid`; multi-body/multi-solid authoring is a later feature.
 - Nested islands are rejected rather than silently converted into an incorrect single solid.
-- Sketch constraints are persisted but no geometric constraint solver is connected yet.
+- Sketch constraints are persisted and solved through the Zoo EZPZ adapter by default; MitCad is retained as a compatibility fallback for constraint semantics not yet mapped one-to-one.
 - The editor is a typed coordinate/curve text editor, not an interactive Sketcher canvas with snapping, dimensions or tangent constraints.
 - The feature panel is still a compact history view, not a complete editable Feature Tree.
 - Persistent topological naming, multi-body operations, and AI-generated feature plans remain future work.
@@ -83,3 +83,13 @@ Press **创建 / 更新轮廓实体** when constraint records are present: RAi a
 Current mapped constraints: horizontal, vertical, parallel, perpendicular, equal, tangent, concentric, fixed, radius, diameter, line-line distance, line-line angle, and line endpoint coincidence. Coincident currently infers the nearest unambiguous endpoint pair from two line entities; explicit endpoint references are still needed for a production Sketcher interaction model. Expressions are not evaluated by the solver adapter yet. The adapter rejects unsupported geometry/constraint combinations rather than silently dropping them.
 
 The MitCad solver is vendored from revision `0aac068e57630ff8189792266a720de7d63dc0e8`; its MIT license is retained in `licenses/MITCAD-SOLVER-MIT.txt`. See [UPSTREAM_MODELING_REUSE_AUDIT.md](UPSTREAM_MODELING_REUSE_AUDIT.md) for the MitCad/FerroCAD component and licensing decisions.
+
+
+## Zoo EZPZ solver and native Revolve evaluator
+
+- The default sketch solver is now Zoo's MIT-licensed `ezpz = "=0.2.29"`, adapted in `src/cad/ezpz_solver.rs`. It receives transient EZPZ datum entities and returns updated RAi geometry; it never owns the `.rai` document or stable entity IDs.
+- Supported mappings include horizontal/vertical, parallel/perpendicular, line/circle equality, line-circle/circle-circle tangency, concentricity, fixed geometry, radius/diameter, angle, point coincidence, and unambiguous nearest-endpoint coincidence between lines. Intrinsic arc validity is sent to EZPZ as an arc constraint.
+- RAi's line-to-line distance semantics and combinations not represented without loss use the existing MitCad solver fallback. Numerical failures do not silently trigger a different solver.
+- EZPZ reports underconstrained variable IDs and warnings, but not exact DOF or redundant-constraint counts. The UI distinguishes these from MitCad's exact DOF/redundancy diagnostics.
+- The typed feature evaluator now registers Sketch, Extrude and Revolve. Revolve uses the existing pinned cadrum `Solid::revolve` OCCT operation through RAi's `CadKernel` boundary; the native feature schema and document ownership remain RAi-owned. The current UI does not yet expose a Revolve creation command.
+- Regression tests have been authored for EZPZ line/radius solving and OCCT Revolve recompute. They have not been executed.
