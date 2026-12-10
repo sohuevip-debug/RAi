@@ -315,7 +315,8 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
     solved.validate()?;
 
     Ok((solved, SketchSolveReport {
-        degrees_of_freedom: result.analysis.underconstrained().len(),
+        degrees_of_freedom: None,
+        underconstrained_variables: result.analysis.underconstrained().len(),
         iterations: outcome.iterations(),
         redundant_constraints: None,
         conflicting_constraints: outcome.unsatisfied().len(),
