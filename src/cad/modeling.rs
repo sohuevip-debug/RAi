@@ -2,6 +2,7 @@ use super::{
     document::{Body, CadDocument, CadLengthUnit, FeatureState},
     feature::{BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue},
     sketch::{SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
+    profile::{polygon_points, polygon_sketch, validate_polygon},
 };
 use cadrum::{DVec3, Edge, Solid};
 
@@ -100,6 +101,82 @@ impl NativeModelingSession {
                 Err(error)
             }
         }
+    }
+
+    /// Create a native Sketch → Extrude feature from an arbitrary simple closed
+    /// polyline. Vertices are in millimetres on the global XY plane; the loop
+    /// may be concave and may use either winding direction.
+    pub fn create_profile_extrusion(
+        &mut self,
+        points: Vec<[f64; 2]>,
+        depth: f64,
+    ) -> Result<Solid, String> {
+        validate_profile_extrusion(&points, depth)?;
+        if !self.document.features.is_empty() || !self.document.bodies.is_empty() {
+            return Err("当前原生文档已有特征；请新建文档后创建轮廓拉伸".into());
+        }
+        let before = self.document.clone();
+        let result = (|| {
+            let body_id = BodyId::new(BODY_ID);
+            let sketch_id = FeatureId::new(SKETCH_ID);
+            let extrude_id = FeatureId::new(EXTRUDE_ID);
+            let sketch = polygon_sketch(&points)?;
+            self.document.bodies.insert(body_id.clone(), Body {
+                id: body_id.clone(),
+                name: "主体".into(),
+                tip: Some(extrude_id.clone()),
+            });
+            self.document.features.insert(sketch_id.clone(), FeatureNode {
+                id: sketch_id.clone(),
+                body: body_id.clone(),
+                name: format!("草图（{} 边轮廓）", points.len()),
+                definition: FeatureDefinition::Sketch { sketch },
+                suppressed: false,
+                state: FeatureState::UpToDate,
+                last_error: None,
+            });
+            self.document.features.insert(extrude_id.clone(), FeatureNode {
+                id: extrude_id,
+                body: body_id,
+                name: "拉伸".into(),
+                definition: FeatureDefinition::Extrude {
+                    profile: sketch_id,
+                    distance: ParameterValue::Scalar {
+                        value: depth,
+                        unit: ParameterUnit::Millimeter,
+                    },
+                    symmetric: false,
+                },
+                suppressed: false,
+                state: FeatureState::UpToDate,
+                last_error: None,
+            });
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.build_exact_profile_solid(&points, depth)
+        })();
+        match result {
+            Ok(solid) => {
+                self.undo.push(before);
+                self.redo.clear();
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                Err(error)
+            }
+        }
+    }
+
+    /// Open any supported native single-loop profile extrusion.
+    pub fn open_profile_document(path: &std::path::Path) -> Result<(Self, Solid), String> {
+        let json = std::fs::read_to_string(path)
+            .map_err(|error| format!("读取 .rai 文件失败：{error}"))?;
+        let document = CadDocument::from_json(&json).map_err(|error| error.to_string())?;
+        let session = Self { document, undo: Vec::new(), redo: Vec::new() };
+        session.validate_supported_document()?;
+        let solid = session.rebuild_current_solid()?;
+        Ok((session, solid))
     }
 
     pub fn edit_dimensions(&mut self, parameters: RectExtrudeParameters) -> Result<Solid, String> {
@@ -254,7 +331,7 @@ impl NativeModelingSession {
             return Err("主体 Body 的末端特征不是当前拉伸特征".into());
         }
         let sketch = self.document.features.get(&FeatureId::new(SKETCH_ID))
-            .ok_or("原生文档缺少矩形草图")?;
+            .ok_or("原生文档缺少草图轮廓")?;
         let extrude = self.document.features.get(&FeatureId::new(EXTRUDE_ID))
             .ok_or("原生文档缺少拉伸特征")?;
         if !matches!(&sketch.definition, FeatureDefinition::Sketch { .. })
@@ -263,6 +340,11 @@ impl NativeModelingSession {
         {
             return Err("原生文档特征类型或 Body 归属不匹配".into());
         }
+        let FeatureDefinition::Sketch { sketch } = &sketch.definition else {
+            return Err("草图特征类型不匹配".into());
+        };
+        polygon_points(sketch)?;
+        let _ = self.current_extrusion_depth()?;
         let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
         let expected_order = [FeatureId::new(SKETCH_ID), FeatureId::new(EXTRUDE_ID)];
         if plan.ordered_features.as_slice() != expected_order.as_slice() {
@@ -272,37 +354,82 @@ impl NativeModelingSession {
     }
 
     fn rebuild_current_solid(&self) -> Result<Solid, String> {
-        let parameters = self.current_parameters()?;
-        self.build_exact_solid(parameters)
+        let sketch_node = self.document.features.get(&FeatureId::new(SKETCH_ID))
+            .ok_or("文档中没有草图轮廓")?;
+        let FeatureDefinition::Sketch { sketch } = &sketch_node.definition else {
+            return Err("草图特征类型不匹配".into());
+        };
+        let points = polygon_points(sketch)?;
+        let depth = self.current_extrusion_depth()?;
+        self.build_exact_profile_solid(&points, depth)
+    }
+
+    fn current_extrusion_depth(&self) -> Result<f64, String> {
+        let extrude = self.document.features.get(&FeatureId::new(EXTRUDE_ID))
+            .ok_or("文档中没有拉伸特征")?;
+        let FeatureDefinition::Extrude { profile, distance, symmetric } = &extrude.definition else {
+            return Err("拉伸特征类型不匹配".into());
+        };
+        if profile.0 != SKETCH_ID || *symmetric {
+            return Err("当前拉伸必须引用唯一草图，并使用单向拉伸".into());
+        }
+        let depth = match distance {
+            ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } => *value,
+            _ => return Err("当前拉伸深度不是毫米数值参数".into()),
+        };
+        if !depth.is_finite() || depth <= 0.0 || depth > 1.0e6 {
+            return Err("拉伸深度必须是有效的正毫米数值".into());
+        }
+        Ok(depth)
     }
 
     fn build_exact_solid(&self, parameters: RectExtrudeParameters) -> Result<Solid, String> {
         validate_parameters(parameters)?;
-        // Build an actual closed OCCT profile wire and run BRepPrimAPI_MakePrism
-        // through cadrum::Solid::extrude. The viewport mesh is generated later.
         let x = parameters.width * 0.5;
         let y = parameters.height * 0.5;
-        let points = [
-            DVec3::new(-x, -y, 0.0),
-            DVec3::new(x, -y, 0.0),
-            DVec3::new(x, y, 0.0),
-            DVec3::new(-x, y, 0.0),
-        ];
-        let profile = Edge::polygon(&points).map_err(|error| format!("矩形草图轮廓构造失败：{error:?}"))?;
-        let solid = Solid::extrude(&profile, DVec3::Z * parameters.depth)
-            .map_err(|error| format!("OCCT 拉伸失败：{error:?}"))?
+        let points = [[-x, -y], [x, -y], [x, y], [-x, y]];
+        self.build_exact_profile_solid(&points, parameters.depth)
+    }
+
+    fn build_exact_profile_solid(
+        &self,
+        points: &[[f64; 2]],
+        depth: f64,
+    ) -> Result<Solid, String> {
+        validate_profile_extrusion(points, depth)?;
+        let area = validate_polygon(points)?.abs();
+        let vertices: Vec<DVec3> = points.iter()
+            .map(|point| DVec3::new(point[0], point[1], 0.0))
+            .collect();
+        let profile = Edge::polygon(&vertices)
+            .map_err(|error| format!("草图闭合轮廓构造失败：{error:?}"))?;
+        let solid = Solid::extrude(&profile, DVec3::Z * depth)
+            .map_err(|error| format!("OCCT 轮廓拉伸失败：{error:?}"))?
             .color("#8aa9c9");
         if !solid.is_valid() {
             return Err("OCCT 拉伸结果未通过 B-Rep 拓扑有效性检查".into());
         }
+        let expected_volume = area * depth;
         let volume = solid.volume();
-        if !volume.is_finite() || (volume - parameters.width * parameters.height * parameters.depth).abs()
-            > (parameters.width * parameters.height * parameters.depth).max(1.0) * 1.0e-8
+        if !volume.is_finite()
+            || (volume - expected_volume).abs() > expected_volume.max(1.0) * 1.0e-8
         {
-            return Err("OCCT 拉伸结果体积校验失败".into());
+            return Err(format!(
+                "OCCT 拉伸结果体积校验失败：expected={expected_volume}, actual={volume}"
+            ));
         }
         Ok(solid)
     }
+
+
+}
+
+fn validate_profile_extrusion(points: &[[f64; 2]], depth: f64) -> Result<(), String> {
+    if !depth.is_finite() || depth <= 0.0 || depth > 1.0e6 {
+        return Err("拉伸深度必须是有效的正毫米数值（0 < depth ≤ 1,000,000）".into());
+    }
+    validate_polygon(points)?;
+    Ok(())
 }
 
 fn validate_parameters(p: RectExtrudeParameters) -> Result<(), String> {
@@ -396,6 +523,48 @@ mod tests {
         assert!((solid.volume() - 154_000.0).abs() < 1.0e-6);
         assert_eq!(session.document.features.len(), 2);
         assert_eq!(session.document.revision, 1);
+    }
+
+    #[test]
+    fn concave_profile_extrudes_to_valid_exact_occt_solid() {
+        let mut session = NativeModelingSession::new();
+        let points = vec![
+            [0.0, 0.0], [40.0, 0.0], [40.0, 15.0],
+            [15.0, 15.0], [15.0, 35.0], [0.0, 35.0],
+        ];
+        let solid = session.create_profile_extrusion(points, 12.0).unwrap();
+        assert!(solid.is_valid());
+        assert!((solid.volume() - 13_500.0).abs() < 1.0e-6);
+        assert_eq!(session.document.features.len(), 2);
+        let rebuilt = session.rebuild_current_solid().unwrap();
+        assert!((rebuilt.volume() - solid.volume()).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn profile_extrusion_rejects_self_intersection_without_mutation() {
+        let mut session = NativeModelingSession::new();
+        let before = session.document.clone();
+        let bow_tie = vec![[0.0, 0.0], [20.0, 20.0], [0.0, 20.0], [20.0, 0.0]];
+        assert!(session.create_profile_extrusion(bow_tie, 10.0).is_err());
+        assert_eq!(session.document, before);
+        assert!(!session.can_undo());
+    }
+
+    #[test]
+    fn profile_document_roundtrip_and_step_export_use_general_loop() {
+        let mut session = NativeModelingSession::new();
+        let points = vec![[0.0, 0.0], [30.0, 0.0], [30.0, 10.0], [10.0, 10.0], [10.0, 25.0], [0.0, 25.0]];
+        let solid = session.create_profile_extrusion(points, 8.0).unwrap();
+        let json = session.document.to_json().unwrap();
+        let document = CadDocument::from_json(&json).unwrap();
+        let restored = NativeModelingSession { document, undo: Vec::new(), redo: Vec::new() };
+        let rebuilt = restored.rebuild_current_solid().unwrap();
+        assert!((rebuilt.volume() - solid.volume()).abs() < 1.0e-6);
+        let path = std::env::temp_dir().join(format!("rai-profile-{}.step", std::process::id()));
+        restored.export_step(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.starts_with(b"ISO-10303-21"));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
