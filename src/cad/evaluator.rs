@@ -447,8 +447,60 @@ mod tests {
     use super::super::{
         document::{Body, CadLengthUnit, FeatureState},
         feature::{AxisReference, BodyId},
+        topology::capture_edge_reference,
         sketch::{SketchEntity, SketchEntityGeometry, SketchPlane},
     };
+
+
+    #[test]
+    fn fillet_evaluator_resolves_persistent_edge_and_builds_valid_solid() {
+        let source_id = FeatureId::new("extrude-main");
+        let source_solid = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
+        let reference = capture_edge_reference(source_id.clone(), source_solid.iter_edge().next().unwrap()).unwrap();
+        let inputs = HashMap::from([(source_id.clone(), FeatureOutput::Solid(source_solid))]);
+        let feature = FeatureNode {
+            id: FeatureId::new("fillet-main"),
+            body: BodyId::new("body-main"),
+            name: "Fillet".into(),
+            definition: FeatureDefinition::Fillet {
+                source: source_id,
+                radius: ParameterValue::Scalar { value: 1.0, unit: ParameterUnit::Millimeter },
+                edges: vec![reference],
+            },
+            suppressed: false,
+            state: FeatureState::UpToDate,
+            last_error: None,
+        };
+        let output = evaluate_fillet(&feature, &inputs, &CadrumKernel).unwrap();
+        let FeatureOutput::Solid(solid) = output else { panic!("Fillet must output a solid") };
+        assert!(solid.is_valid());
+        assert!(solid.volume().is_finite() && solid.volume() > 0.0);
+    }
+
+    #[test]
+    fn chamfer_evaluator_resolves_persistent_edge_and_builds_valid_solid() {
+        let source_id = FeatureId::new("extrude-main");
+        let source_solid = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
+        let reference = capture_edge_reference(source_id.clone(), source_solid.iter_edge().next().unwrap()).unwrap();
+        let inputs = HashMap::from([(source_id.clone(), FeatureOutput::Solid(source_solid))]);
+        let feature = FeatureNode {
+            id: FeatureId::new("chamfer-main"),
+            body: BodyId::new("body-main"),
+            name: "Chamfer".into(),
+            definition: FeatureDefinition::Chamfer {
+                source: source_id,
+                distance: ParameterValue::Scalar { value: 1.0, unit: ParameterUnit::Millimeter },
+                edges: vec![reference],
+            },
+            suppressed: false,
+            state: FeatureState::UpToDate,
+            last_error: None,
+        };
+        let output = evaluate_chamfer(&feature, &inputs, &CadrumKernel).unwrap();
+        let FeatureOutput::Solid(solid) = output else { panic!("Chamfer must output a solid") };
+        assert!(solid.is_valid());
+        assert!(solid.volume().is_finite() && solid.volume() > 0.0);
+    }
 
     #[test]
     fn revolve_feature_rebuilds_through_the_registered_occt_evaluator() {
