@@ -168,6 +168,60 @@ impl NativeModelingSession {
         }
     }
 
+    /// Replace the current single-loop sketch and extrusion depth atomically.
+    /// The accepted document and undo history are unchanged if validation or
+    /// the OCCT rebuild fails.
+    pub fn edit_profile_extrusion(
+        &mut self,
+        points: Vec<[f64; 2]>,
+        depth: f64,
+    ) -> Result<Solid, String> {
+        validate_profile_extrusion(&points, depth)?;
+        if self.document.features.is_empty() && self.document.bodies.is_empty() {
+            return self.create_profile_extrusion(points, depth);
+        }
+        self.validate_supported_document()?;
+        let before = self.document.clone();
+        let result = (|| {
+            let sketch_node = self.document.features.get_mut(&FeatureId::new(SKETCH_ID))
+                .ok_or("找不到草图轮廓特征")?;
+            let FeatureDefinition::Sketch { sketch } = &mut sketch_node.definition else {
+                return Err("草图特征类型不匹配".to_string());
+            };
+            *sketch = polygon_sketch(&points)?;
+            sketch_node.name = format!("草图（{} 边轮廓）", points.len());
+            sketch_node.state = FeatureState::UpToDate;
+            sketch_node.last_error = None;
+
+            let extrude_node = self.document.features.get_mut(&FeatureId::new(EXTRUDE_ID))
+                .ok_or("找不到拉伸特征")?;
+            let FeatureDefinition::Extrude { distance, .. } = &mut extrude_node.definition else {
+                return Err("拉伸特征类型不匹配".to_string());
+            };
+            *distance = ParameterValue::Scalar {
+                value: depth,
+                unit: ParameterUnit::Millimeter,
+            };
+            extrude_node.state = FeatureState::UpToDate;
+            extrude_node.last_error = None;
+
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.build_exact_profile_solid(&points, depth)
+        })();
+        match result {
+            Ok(solid) => {
+                self.undo.push(before);
+                self.redo.clear();
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                Err(error)
+            }
+        }
+    }
+
     /// Open any supported native single-loop profile extrusion.
     pub fn open_profile_document(path: &std::path::Path) -> Result<(Self, Solid), String> {
         let json = std::fs::read_to_string(path)
@@ -548,6 +602,35 @@ mod tests {
         assert_eq!(session.document.features.len(), 2);
         let rebuilt = session.rebuild_current_solid().unwrap();
         assert!((rebuilt.volume() - solid.volume()).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn profile_edit_recompute_undo_redo_is_transactional() {
+        let mut session = NativeModelingSession::new();
+        let first = vec![[0.0, 0.0], [30.0, 0.0], [30.0, 20.0], [0.0, 20.0]];
+        let second = vec![[0.0, 0.0], [40.0, 0.0], [40.0, 10.0], [15.0, 10.0], [15.0, 30.0], [0.0, 30.0]];
+        let original = session.create_profile_extrusion(first, 10.0).unwrap();
+        let edited = session.edit_profile_extrusion(second, 5.0).unwrap();
+        assert!((original.volume() - 6_000.0).abs() < 1.0e-6);
+        assert!((edited.volume() - 2_750.0).abs() < 1.0e-6);
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - original.volume()).abs() < 1.0e-6);
+        let redone = session.redo().unwrap().unwrap();
+        assert!((redone.volume() - edited.volume()).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn failed_profile_edit_keeps_accepted_document_and_history() {
+        let mut session = NativeModelingSession::new();
+        session.create_profile_extrusion(
+            vec![[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]], 10.0
+        ).unwrap();
+        let before = session.document.clone();
+        let bad = vec![[0.0, 0.0], [20.0, 20.0], [0.0, 20.0], [20.0, 0.0]];
+        assert!(session.edit_profile_extrusion(bad, 10.0).is_err());
+        assert_eq!(session.document, before);
+        assert!(session.can_undo());
+        assert!(!session.can_redo());
     }
 
     #[test]
