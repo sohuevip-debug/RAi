@@ -160,7 +160,7 @@ impl NativeModelingSession {
             Some(candidate.rebuild_current_solid()?)
         };
         let current = std::mem::replace(&mut self.document, candidate.document);
-        self.undo.pop();
+        let _ = self.undo.pop();
         self.redo.push(current);
         Ok(rebuilt)
     }
@@ -179,7 +179,7 @@ impl NativeModelingSession {
             Some(candidate.rebuild_current_solid()?)
         };
         let current = std::mem::replace(&mut self.document, candidate.document);
-        self.redo.pop();
+        let _ = self.redo.pop();
         self.undo.push(current);
         Ok(rebuilt)
     }
