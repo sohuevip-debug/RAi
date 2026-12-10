@@ -63,3 +63,16 @@ Synced from Navifuse main at `0667f4f2a3bf07a8bb522f885bb2b416db9f224f` (2026-12
 - RAi already references the same `cadrum` revision `852e936482ebdb5f4833ff0d6b67dce9cec9818a` used by the recent Navifuse update.
 - Did not port any coordination code, restore the right-side task panel, or change `cad-IR`.
 - No build or tests were run.
+
+## Navifuse file-open baseline re-audit (2026-12-10)
+
+Re-read the current Navifuse `main` at `0667f4f2a3bf07a8bb522f885bb2b416db9f224f` and compared the file-open/import path against RAi:
+
+- `open_step` / `open_model_path`: RAi retains the same extension dispatch and background STEP/XDE loading strategy. The loader thread name is RAi-specific.
+- `open_interchange`: RAi retains the same parser-to-`cad_ir::Document` dispatch for NWD/NWC, VUE, RVM, RVT, and GLB, followed by the single RAi `cad-ir-consumer`.
+- `apply_interchange_import`: RAi retains the scene-to-model/mesh/OCCT binding path, adapted to RAi state and without Navifuse coordination state.
+- `poll_step_load`: RAi retains incremental STEP mesh batches, deferred face metrics, import-result panic isolation, and failure cleanup. Panic-log names are RAi-specific.
+- The latest Navifuse OCCT safety revision `cadrum@852e936482ebdb5f4833ff0d6b67dce9cec9818a` is already pinned in RAi.
+- The latest Navifuse display fixes (RVM parametric/display-tessellation de-duplication and source-black material visibility) are already present in RAi's consumer and viewport shader.
+
+Conclusion: the latest Navifuse file-open/import baseline is already represented in RAi; no wholesale `src/main.rs` replacement is appropriate. Keep RAi's coordination-free UI/state and RAi-specific project/AI architecture. Future Navifuse updates should be reviewed as selective upstream diffs, not copied blindly.
