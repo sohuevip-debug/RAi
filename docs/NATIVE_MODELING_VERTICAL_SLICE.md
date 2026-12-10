@@ -55,7 +55,7 @@ A mixed line/arc example can define a semicircular crown by connecting line endp
 - The UI provides an independent profile editor, XY-plane axis origin/direction controls, and a 0–360° angle control. The same command creates a new Revolve or transactionally updates the existing Revolve.
 - Successful edits are recomputed before commit and participate in undo/redo, `.rai` save/open, full recompute, and STEP export. Failed validation or kernel recompute restores the prior document and history.
 - Current scope: one closed profile on global XY, one straight 3D axis represented by an origin and direction, and a single Revolve feature. Multiple features downstream of Revolve, support-face sketch placement, sketch-plane transforms, and automatic self-intersection/axis-contact diagnostics remain future work.
-- Regression tests cover a full 360° annular cylinder, JSON rebuild, undo/redo, parameter editing, and invalid axis/angle rollback. They have not been executed.
+- Regression tests cover a full 360° annular cylinder, JSON and `.rai` save/open rebuild, partial-angle parameter editing, undo/redo, and invalid axis/angle rollback. They have not been executed.
 
 ## Native Pocket vertical slice
 
@@ -65,7 +65,7 @@ A mixed line/arc example can define a semicircular crown by connecting line endp
 - The current scope is deliberately limited to one Pocket on the existing single-body Sketch → Extrude base, with a global-XY profile and a depth no greater than the body's Z thickness.
 - The UI command changes to **创建 / 更新 Pocket** when the base extrusion exists or a Pocket is already present. Updating replaces only the Pocket sketch/depth inputs and recomputes the Boolean result; it does not rewrite the source extrusion sketch. Selecting arbitrary support faces, sketch-plane offsets/rotations, through-all/up-to-face modes, repeated Pocket chains, and multi-body targets are not implemented.
 - Pocket creation and parameter editing are transactional: failed validation or Boolean recompute restores the accepted document and does not change undo/redo history. Successful Pocket features participate in `.rai` save/open, full recompute, STEP export, undo and redo.
-- Regression tests have been authored for material removal, JSON rebuild, undo/redo, and rejection of a non-intersecting cutter. They have not been executed.
+- Regression tests have been authored for material removal, JSON and `.rai` save/open rebuild, parameter editing, undo/redo, and rejection of a non-intersecting cutter. They have not been executed.
 
 ## Topology policy and current limits
 
