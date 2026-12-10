@@ -1198,6 +1198,12 @@ impl RaiApp {
                 if let Ok(parameters) = self.native_modeling.current_parameters() {
                     self.native_parameters = parameters;
                 }
+                if let Ok(depth) = self.native_modeling.current_extrusion_depth() {
+                    self.native_parameters.depth = depth;
+                }
+                if let Ok(points) = self.native_modeling.current_profile_points() {
+                    self.native_profile_text = points.iter().map(|p| format!("{} , {}", p[0], p[1])).collect::<Vec<_>>().join("\n");
+                }
                 self.apply_native_solid(solid);
                 self.status = "已重做原生建模操作".into();
             }
