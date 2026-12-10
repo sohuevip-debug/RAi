@@ -213,7 +213,12 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
             }
             SketchConstraintKind::Coincident => {
                 let (a, b) = match (entity(&geometry, &e[0])?, entity(&geometry, &e[1])?) {
-                    (SolvedGeometry::Point(a), SolvedGeometry::Point(b)) => (*a, *b),
+                    (SolvedGeometry::Point(a), SolvedGeometry::Point(b)) => {
+                        if a.id_x() == b.id_x() && a.id_y() == b.id_y() {
+                            continue;
+                        }
+                        (*a, *b)
+                    },
                     (SolvedGeometry::Line(a), SolvedGeometry::Line(b)) => {
                         let candidates = [(a.p0, b.p0), (a.p0, b.p1), (a.p1, b.p0), (a.p1, b.p1)];
                         let position = |point: DatumPoint| {
