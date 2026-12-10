@@ -1,0 +1,10 @@
+[package]
+name = "mitcad-vec3"
+version = "0.86.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.89"
+publish = false
+
+[lib]
+name = "mitcad_vec3"
