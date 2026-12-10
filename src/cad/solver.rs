@@ -15,8 +15,11 @@ use super::sketch::{SketchConstraintKind, SketchDefinition, SketchEntityGeometry
 pub struct SketchSolveReport {
     pub degrees_of_freedom: usize,
     pub iterations: usize,
-    pub redundant_constraints: usize,
+    /// EZPZ does not currently expose a redundant-constraint count.
+    pub redundant_constraints: Option<usize>,
     pub conflicting_constraints: usize,
+    pub warnings: usize,
+    pub backend: &'static str,
 }
 
 #[derive(Clone)]
@@ -85,7 +88,7 @@ fn constraint_value(value: Option<&ParameterValue>, unit: ParameterUnit, label: 
 
 /// Solve a sketch without mutating the input. Unsupported constraint semantics
 /// fail explicitly rather than being silently ignored.
-pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, SketchSolveReport), String> {
+pub fn solve_sketch_mitcad(sketch: &SketchDefinition) -> Result<(SketchDefinition, SketchSolveReport), String> {
     sketch.validate()?;
     let mut system = System::new();
     let mut points = Vec::new();
@@ -265,8 +268,10 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
     Ok((solved, SketchSolveReport {
         degrees_of_freedom: analysis.dof,
         iterations: result.iterations,
-        redundant_constraints: analysis.redundant.len(),
+        redundant_constraints: Some(analysis.redundant.len()),
         conflicting_constraints: analysis.conflicts.len(),
+        warnings: 0,
+        backend: "MitCad",
     }))
 }
 
@@ -299,7 +304,7 @@ mod tests {
                 SketchConstraint { id: "vertical".into(), kind: SketchConstraintKind::Vertical, entities: vec!["right".into()], value: None },
             ],
         };
-        let (solved, report) = solve_sketch(&sketch).unwrap();
+        let (solved, report) = solve_sketch_mitcad(&sketch).unwrap();
         let (SketchEntityGeometry::Line { start: a, end: b }, SketchEntityGeometry::Line { start: c, end: d }) =
             (&solved.entities[0].geometry, &solved.entities[1].geometry) else { panic!("expected lines") };
         assert!((a[1] - b[1]).abs() < 1.0e-6);
@@ -343,4 +348,10 @@ mod tests {
         let SketchEntityGeometry::Circle { radius, .. } = &solved.entities[0].geometry else { panic!("expected circle") };
         assert!((scalar(radius, ParameterUnit::Millimeter, "radius").unwrap() - 12.0).abs() < 1.0e-6);
     }
+}
+
+
+/// Default RAi sketch solver: Zoo EZPZ, adapted to RAi-owned sketch entities.
+pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, SketchSolveReport), String> {
+    super::ezpz_solver::solve_sketch(sketch)
 }
