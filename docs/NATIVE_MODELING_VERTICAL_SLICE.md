@@ -22,7 +22,7 @@ The first native authoring path is wired into the RAi desktop workspace:
 - Explicit millimetre dimensions and finite/positive/range checks.
 - Sketch → Extrude dependency graph and body tip.
 - Transactional parameter edits: invalid input does not replace the last accepted document.
-- OCCT-backed exact Solid creation through the existing cadrum::Solid::cube primitive, followed by exact-volume validation.
+- OCCT-backed exact B-Rep creation through `Edge::polygon` + `Solid::extrude` / `BRepPrimAPI_MakePrism`, followed by `BRepCheck_Analyzer` validity and exact-volume validation.
 - Viewport tessellation generated from the exact solid; display mesh is not the modeling source of truth.
 - Snapshot undo/redo and versioned JSON .rai persistence.
 - Unit tests authored for exact volume, parameter edit/rebuild, rollback, JSON round-trip, undo, and redo. They have not been executed.
