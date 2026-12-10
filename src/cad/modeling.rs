@@ -167,6 +167,63 @@ impl NativeModelingSession {
         }
     }
 
+    /// Atomically edit the profile, axis and angle of an existing native Revolve.
+    pub fn edit_revolve(
+        &mut self,
+        sketch: SketchDefinition,
+        axis: AxisReference,
+        angle_degrees: f64,
+    ) -> Result<Solid, String> {
+        validate_revolve_parameters(&sketch, &axis, angle_degrees)?;
+        self.validate_supported_document()?;
+        if self.document.features.len() != 2
+            || !self.document.features.contains_key(&FeatureId::new(REVOLVE_ID))
+        {
+            return Err("当前文档不是可编辑的单级 Sketch → Revolve 模型".into());
+        }
+        let before = self.document.clone();
+        let result = (|| {
+            let sketch_node = self.document.features.get_mut(&FeatureId::new(SKETCH_ID))
+                .ok_or("找不到旋转草图")?;
+            let FeatureDefinition::Sketch { sketch: current } = &mut sketch_node.definition else {
+                return Err("旋转输入特征不是草图".to_string());
+            };
+            *current = sketch.clone();
+            sketch_node.name = format!("旋转草图（{} 个曲线实体）", sketch.entities.len());
+            sketch_node.state = FeatureState::UpToDate;
+            sketch_node.last_error = None;
+
+            let revolve_node = self.document.features.get_mut(&FeatureId::new(REVOLVE_ID))
+                .ok_or("找不到旋转特征")?;
+            let FeatureDefinition::Revolve { axis: current_axis, angle, .. } = &mut revolve_node.definition else {
+                return Err("旋转特征定义类型不匹配".to_string());
+            };
+            *current_axis = axis;
+            *angle = ParameterValue::Scalar {
+                value: angle_degrees,
+                unit: ParameterUnit::Degree,
+            };
+            revolve_node.name = format!("旋转（{angle_degrees:.3}°）");
+            revolve_node.state = FeatureState::UpToDate;
+            revolve_node.last_error = None;
+
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.rebuild_current_solid()
+        })();
+        match result {
+            Ok(solid) => {
+                self.undo.push(before);
+                self.redo.clear();
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                Err(error)
+            }
+        }
+    }
+
     /// Add one top-face Pocket to the current native Sketch → Extrude body.
     pub fn create_pocket(&mut self, sketch: SketchDefinition, depth: f64) -> Result<Solid, String> {
         validate_depth(depth)?;
@@ -654,6 +711,27 @@ mod tests {
         assert!(session.document.features.is_empty());
         let redone = session.redo().unwrap().unwrap();
         assert!((redone.volume() - solid.volume()).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn revolve_edit_is_transactional_and_undo_redo_rebuilds_geometry() {
+        let mut session = NativeModelingSession::new();
+        let profile = |outer: f64| crate::cad::parse_profile_text(&format!(
+            "L,10,0,{outer},0\nL,{outer},0,{outer},20\nL,{outer},20,10,20\nL,10,20,10,0"
+        )).unwrap();
+        let axis = AxisReference { origin: [0.0; 3], direction: [0.0, 1.0, 0.0] };
+        let first = session.create_revolve(profile(30.0), axis.clone(), 360.0).unwrap();
+        let second = session.edit_revolve(profile(40.0), axis.clone(), 180.0).unwrap();
+        assert!(second.volume() < first.volume());
+        assert_eq!(session.current_revolve_parameters().unwrap(), (axis.clone(), 180.0));
+        let before_failed_edit = session.document.clone();
+        let invalid_axis = AxisReference { origin: [0.0; 3], direction: [0.0; 3] };
+        assert!(session.edit_revolve(profile(45.0), invalid_axis, 180.0).is_err());
+        assert_eq!(session.document, before_failed_edit);
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - first.volume()).abs() < 1.0e-5);
+        let redone = session.redo().unwrap().unwrap();
+        assert!((redone.volume() - second.volume()).abs() < 1.0e-5);
     }
 
     #[test]
