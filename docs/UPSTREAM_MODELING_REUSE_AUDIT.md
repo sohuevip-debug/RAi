@@ -122,11 +122,12 @@ The user-selected priority is Zoo first, with MitCad used to fill concrete gaps.
 
 ### Next implementation order
 
-1. Audit EZPZ's complete public constraint API against RAi's current sketch constraints, then add a Zoo-first adapter without changing `SketchDefinition` or `CadDocument`. Migrate only when semantics and regression coverage are complete.
-2. Evaluate direct reuse of `kcl-syntax` as an optional source-language frontend that compiles into RAi-owned typed commands/features. Do not persist a second KCL-owned document model.
-3. Extend the evaluator registry with Pocket/Cut and Revolve using RAi's `CadKernel` seam; add persistent topology naming before Fillet/Chamfer.
-4. Add RAi-owned MCP tool schemas over the same typed command API; keep AI/MCP as clients of the native modeling system, not alternate document owners.
-5. Keep Draftwright at reference-only status unless its AGPL implications are explicitly accepted and addressed.
+1. Complete EZPZ constraint parity, especially explicit point/endpoint selectors and remaining line-distance semantics; keep the MitCad fallback until the RAi schema can represent the full intent without inference.
+2. Add the user-facing Revolve command and Pocket/Cut feature creation path on top of the now-registered evaluators; retain the existing CadDocument and CadKernel boundary.
+3. Evaluate direct reuse of `kcl-syntax` as an optional source-language frontend that compiles into RAi-owned typed commands/features. Do not persist a second KCL-owned document model.
+4. Add persistent topology naming before Fillet/Chamfer and topology-dependent selections.
+5. Add RAi-owned MCP tool schemas over the same typed command API; keep AI/MCP as clients of the native modeling system, not alternate document owners.
+6. Keep Draftwright at reference-only status unless its AGPL implications are explicitly accepted and addressed.
 
 No build, test, or workflow was run or created for this change.
 
@@ -140,3 +141,11 @@ No build, test, or workflow was run or created for this change.
 - The current RAi schema does not yet encode endpoint selectors. Coincident line endpoints therefore retain the transitional nearest-endpoint inference; ambiguous cases are routed to the MitCad fallback. Explicit endpoint selectors remain a schema-level follow-up, not a change to the persisted document architecture.
 - Diagnostics distinguish exact DOF (available from MitCad) from EZPZ's count of underconstrained variables. EZPZ does not expose a redundant-constraint count in its public API; the UI now reports that as unavailable instead of inventing a value.
 - No build or tests were run. Static source review only.
+
+
+### Additional native evaluator work
+
+- `src/cad/evaluator.rs` now registers Revolve alongside Sketch and Extrude.
+- The RAi-owned `CadKernel` seam delegates Revolve to the already-pinned cadrum/OCCT `Solid::revolve` API. This avoids copying another kernel wrapper when the current local kernel already provides the operation.
+- The evaluator validates the axis, angle, B-Rep validity and positive finite volume. A regression test is authored but not run.
+- A dedicated UI command and transactional session method for creating Revolve features remain to be implemented; this change only enables recompute of a valid persisted Revolve feature.
