@@ -679,6 +679,20 @@ impl NativeModelingSession {
         profile_to_text(sketch)
     }
 
+    pub fn current_pocket_depth(&self) -> Result<f64, String> {
+        self.validate_supported_document()?;
+        let node = self.document.features.get(&FeatureId::new(POCKET_ID))
+            .ok_or("文档中没有 Pocket 特征")?;
+        let FeatureDefinition::Pocket { depth, .. } = &node.definition else {
+            return Err("Pocket 特征定义类型不匹配".into());
+        };
+        match depth {
+            ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
+                if value.is_finite() && *value > 0.0 => Ok(*value),
+            _ => Err("Pocket 深度不是有效的毫米数值参数".into()),
+        }
+    }
+
     fn build_exact_solid(&self, _parameters: RectExtrudeParameters) -> Result<Solid, String> {
         super::evaluator::recompute_document(&self.document)
     }
