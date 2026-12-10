@@ -109,6 +109,13 @@ pub enum FeatureDefinition {
         axis: AxisReference,
         angle: ParameterValue,
     },
+    /// Removes material from the top face of the target solid along -Z.
+    /// The profile is defined on the global XY plane.
+    Pocket {
+        target: FeatureId,
+        profile: FeatureId,
+        depth: ParameterValue,
+    },
     Sweep { profile: FeatureId, path: FeatureId },
     Loft { profiles: Vec<FeatureId> },
     Boolean {
@@ -134,6 +141,8 @@ impl FeatureDefinition {
             Self::Sketch { .. } => Vec::new(),
             Self::Extrude { profile, .. } | Self::Revolve { profile, .. } =>
                 vec![profile.clone()],
+            Self::Pocket { target, profile, .. } =>
+                vec![target.clone(), profile.clone()],
             Self::Sweep { profile, path } => vec![profile.clone(), path.clone()],
             Self::Loft { profiles } => profiles.clone(),
             Self::Boolean { target, tool, .. } => vec![target.clone(), tool.clone()],
@@ -155,6 +164,7 @@ impl FeatureDefinition {
                 }
                 angle.validate_positive("revolve angle")
             }
+            Self::Pocket { depth, .. } => depth.validate_positive("pocket depth"),
             Self::Sweep { .. } => Ok(()),
             Self::Loft { profiles } if profiles.len() < 2 =>
                 Err("Loft requires at least two profile features.".into()),
