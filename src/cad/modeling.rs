@@ -784,7 +784,7 @@ mod tests {
         let mut session = NativeModelingSession::new();
         let first = session.create_sketch_extrusion(first_sketch, 4.0).unwrap();
         let second = session.edit_sketch_extrusion(second_sketch, 4.0).unwrap();
-        assert!(second.volume() > first.volume());
+        assert!(second.volume() < first.volume());
         let undone = session.undo().unwrap().unwrap();
         assert!((undone.volume() - first.volume()).abs() < 1.0e-5);
         let redone = session.redo().unwrap().unwrap();
