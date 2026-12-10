@@ -54,7 +54,7 @@ A mixed line/arc example can define a semicircular crown by connecting line endp
 - The Revolve document is a single Body with a Sketch input and a Revolve tip. Its axis origin, axis direction, and angle are persisted as native feature parameters; the angle is stored in degrees.
 - The UI provides an independent profile editor, XY-plane axis origin/direction controls, and a 0–360° angle control. The same command creates a new Revolve or transactionally updates the existing Revolve.
 - Successful edits are recomputed before commit and participate in undo/redo, `.rai` save/open, full recompute, and STEP export. Failed validation or kernel recompute restores the prior document and history.
-- Current scope: one closed profile on global XY, one straight 3D axis represented by an origin and direction, and a single Revolve feature. Multiple features downstream of Revolve, support-face sketch placement, sketch-plane transforms, and automatic self-intersection/axis-contact diagnostics remain future work.
+- Current scope: one closed profile on global XY, one straight axis lying in the XY sketch plane (persisted as a 3D origin and direction), and a single Revolve feature. Multiple features downstream of Revolve, support-face sketch placement, sketch-plane transforms, and automatic self-intersection/axis-contact diagnostics remain future work.
 - Regression tests cover a full 360° annular cylinder, JSON and `.rai` save/open rebuild, partial-angle parameter editing, undo/redo, and invalid axis/angle rollback. They have not been executed.
 
 ## Native Pocket vertical slice
