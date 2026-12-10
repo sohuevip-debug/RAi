@@ -141,18 +141,18 @@ impl NativeModelingSession {
         }
     }
 
-    pub fn undo(&mut self) -> Result<Solid, String> {
+    pub fn undo(&mut self) -> Result<Option<Solid>, String> {
         let previous = self.undo.pop().ok_or("没有可撤销的建模操作")?;
         let current = std::mem::replace(&mut self.document, previous);
         self.redo.push(current);
-        self.rebuild_current_solid()
+        if self.document.features.is_empty() { Ok(None) } else { self.rebuild_current_solid().map(Some) }
     }
 
-    pub fn redo(&mut self) -> Result<Solid, String> {
+    pub fn redo(&mut self) -> Result<Option<Solid>, String> {
         let next = self.redo.pop().ok_or("没有可重做的建模操作")?;
         let current = std::mem::replace(&mut self.document, next);
         self.undo.push(current);
-        self.rebuild_current_solid()
+        if self.document.features.is_empty() { Ok(None) } else { self.rebuild_current_solid().map(Some) }
     }
 
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
@@ -245,13 +245,27 @@ fn rectangle_dimensions(sketch: &SketchDefinition) -> Result<(f64, f64), String>
         return Err("当前闭环仅支持四边矩形草图".into());
     }
     let mut points = Vec::with_capacity(4);
+    let mut lines = Vec::with_capacity(4);
     for entity in &sketch.entities {
         let SketchEntityGeometry::Line { start, end } = &entity.geometry else {
             return Err("矩形轮廓包含非直线实体".into());
         };
-        points.push(*start);
-        if !end.iter().all(|value| value.is_finite()) {
+        if !start.iter().chain(end.iter()).all(|value| value.is_finite()) {
             return Err("矩形草图包含无效坐标".into());
+        }
+        lines.push((*start, *end));
+        points.push(*start);
+    }
+    for index in 0..4 {
+        let (start, end) = lines[index];
+        let (next_start, _) = lines[(index + 1) % 4];
+        if end != next_start {
+            return Err("矩形草图边线未按顺序首尾闭合".into());
+        }
+        let dx = end[0] - start[0];
+        let dy = end[1] - start[1];
+        if (dx.abs() <= f64::EPSILON) == (dy.abs() <= f64::EPSILON) {
+            return Err("矩形草图必须由水平线和垂直线组成".into());
         }
     }
     let min_x = points.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
