@@ -20,7 +20,7 @@ Useful parts:
 - `core/sketch`: geometry, constraints, region construction and sketch editing below the document model.
 
 Direct reuse decision:
-- The solver is pulled as a pinned MIT Cargo dependency, not copied.
+- The solver and its small vector helper are vendored from the pinned MIT upstream revision because MitCad's Cargo workspace is nested under `core/` and is not a root-level Git dependency. Original SPDX headers are retained.
 - RAi's solver adapter translates stable RAi entity IDs and geometry into MitCad solver handles and translates solved geometry back.
 - Unsupported semantics are rejected explicitly. Current RAi mappings cover horizontal, vertical, parallel, perpendicular, equal, tangent, concentric, fixed, radius, diameter, line-line distance, line-line angle, and line-endpoint coincidence (nearest unambiguous endpoint pair).
 - Constraint values are stored in RAi's document and the solver never owns document state or OCCT shapes.
@@ -44,7 +44,7 @@ Direct reuse decision:
 
 ## Changes made in RAi
 
-- Added a pinned `mitcad-solver` Git dependency (MIT).
+- Added vendored `mitcad-solver` and `mitcad-vec3` crates from MitCad revision `0aac068e57630ff8189792266a720de7d63dc0e8` (MIT).
 - Added `src/cad/solver.rs` to map RAi sketches to/from the solver.
 - Added `NativeModelingSession::solve_and_update_sketch`: successful solving feeds the existing transactional Sketch → Extrude → OCCT recompute; failures leave the accepted model untouched.
 - Added `K,...` constraint records to the native profile editor. Geometry records may include explicit stable IDs (`L,id,...`, `A,id,...`, `C,id,...`), and constraint records refer to those IDs.
