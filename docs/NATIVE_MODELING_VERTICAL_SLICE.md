@@ -1,38 +1,62 @@
-# Native profile modeling vertical slice
+# RAi native contour modeling vertical slice
 
 Status: implemented in source; build/runtime verification has not been run.
 
-## Working path
+## Current modeling path
 
-1. Open the AI建模 ribbon tab and choose 原生参数化建模.
-2. Enter one 2D vertex per line in `x,y` millimetres. The order defines the loop; RAi closes the final edge back to the first vertex.
-3. Choose a positive extrusion depth and create the profile solid.
-4. RAi creates a native Sketch feature and an Extrude feature in its own `CadDocument`.
-5. The profile evaluator validates the ordered line loop, checks finite/range-bounded coordinates, rejects zero-length edges, zero-area loops, and non-adjacent segment intersections, then builds an OCCT-backed exact solid through `Edge::polygon` + `Solid::extrude` (OCCT prism operation).
-6. B-Rep validity and polygon-area × extrusion-depth volume are checked before the new document is accepted. The viewport mesh is tessellated from the exact solid.
-7. Undo/redo rebuild candidate document snapshots before changing history. Save/open `.rai` and STEP export rebuild the generic profile, not a rectangle-specific proxy.
+1. Open **AI建模 → 原生参数化建模**.
+2. Define one or more closed wires on the global XY sketch plane.
+3. RAi builds an independent native Sketch feature and Extrude feature in its own `CadDocument`.
+4. The profile evaluator groups unordered line/arc entities into closed wires by endpoint connectivity, recognizes standalone circles as closed wires, samples curves for planar containment/intersection classification, and computes exact analytic signed area for lines, arcs and circles.
+5. Topology classification requires exactly one outer boundary and supports any number of direct inner holes. Outer wire orientation is normalized counter-clockwise; hole wires clockwise.
+6. RAi sends exact OCCT line, three-point arc and circle edges to the pinned cadrum/OCCT `Solid::extrude` path. The resulting B-Rep is checked for validity and its volume is compared with analytic net profile area × extrusion depth.
+7. Undo/redo, `.rai` save/open and STEP export all rebuild from the persisted Sketch geometry; failed edits restore the accepted document and leave history unchanged.
 
-## Implemented scope
+## Profile editor syntax
 
-- One native Body with a Sketch → Extrude dependency chain and body tip.
-- One global-XY, single-loop, straight-segment closed profile.
-- Convex and concave simple polygons; either clockwise or counter-clockwise winding.
-- UI coordinate editor: one `x,y` vertex per line, with extrusion depth in millimetres.
-- Input checks: at least 3 vertices, at most 4096 vertices, finite coordinates bounded to ±1,000,000 mm, non-zero edges, non-zero area, closed ordered chain, and self-intersection/touching checks.
-- Exact OCCT B-Rep prism generation and B-Rep validity/volume validation.
-- Transactional profile create/edit (failed edits preserve the accepted document), rectangle compatibility entry, snapshot undo/redo, versioned JSON `.rai` persistence, and exact STEP export.
-- Tests authored for concave polygon validation, both windings, zero-area/self-intersection rejection, exact extrusion volume, document round-trip, STEP export, and transactional rollback. Tests have not been executed.
+All dimensions are millimetres. The editor accepts legacy polyline input and explicit curve records:
 
-## Deliberate limits
+- Legacy: one `x,y` vertex per line; RAi closes the final segment.
+- Line: `L,x1,y1,x2,y2`
+- Circular arc: `A,cx,cy,r,start_degrees,end_degrees` (signed angular sweep; endpoints must connect to adjacent entities).
+- Full circle: `C,cx,cy,r` (standalone closed wire, suitable for a circular hole).
 
-This is the first general straight-line contour slice, not a finished FreeCAD-equivalent Sketcher:
+Example: a 100 × 100 square with a Ø20 through-hole:
 
-- One closed outer loop only. Multiple disconnected profiles and inner loops/holes are not yet supported.
-- Circles, arcs, splines, tangent continuity and mixed curve wires are not yet supported by the profile evaluator.
-- Sketch constraints are stored in the document model but no geometric constraint solver is connected to this contour editor yet.
-- The editor currently accepts ordered coordinates rather than interactive point/line drawing, snapping, dimensional constraints, or a full sketch canvas.
-- The native feature editor is still a small feature-history view, not a complete editable Feature Tree.
-- Persistent topological naming, multi-body features, and AI-generated feature plans are not implemented.
-- Imported cad-IR source models remain separate from the native authoring document. Creating a native solid replaces the active viewport model set; it does not mutate cad-IR source data.
+```text
+L,0,0,100,0
+L,100,0,100,100
+L,100,100,0,100
+L,0,100,0,0
+C,50,50,10
+```
+
+A mixed line/arc example can define a semicircular crown by connecting line endpoints to the arc's angular endpoints.
+
+## Implemented topology and geometry
+
+- One native Body, one Sketch and one Extrude feature.
+- Multiple disconnected closed wires in one sketch, with automatic endpoint-based loop assembly.
+- Mixed straight-line and circular-arc loops; standalone full-circle loops.
+- One outer material boundary plus multiple direct inner holes.
+- Clockwise and counter-clockwise input are both accepted; output wire orientation is normalized for OCCT face construction.
+- Detects open chains, zero-length edges, zero-area loops, self-intersections, sampled wire-to-wire crossings/touching, holes outside the outer boundary, and multiple disjoint outer boundaries.
+- Rejects nested islands (a material island inside a hole) for now; these should become separate Bodies/solids.
+- Finite coordinates/radii bounded by the current 1,000,000 mm model range; positive finite extrusion depth.
+- Exact OCCT B-Rep extrusion, B-Rep validity check, analytic area/volume check, transactional edits, undo/redo, versioned JSON `.rai` persistence, STEP export.
+- Tests authored for mixed arc loops, one and multiple circular holes, topology rejection, persistence and transactional behavior. Tests have not been executed.
+
+## Topology policy and current limits
+
+- Curve-wire assembly is based on endpoint matching with a fixed geometric tolerance. Circular arcs are evaluated exactly for area and constructed as exact OCCT arc edges.
+- Wire-to-wire intersection/containment prechecks use curve sampling; OCCT B-Rep validity and volume checks remain the final acceptance gate. Tangential or near-tolerance cases may be conservatively rejected and should be covered by later kernel-level topology predicates.
+- No spline/ellipse support yet.
+- Multiple disjoint outer contours are rejected because the current feature returns one `Solid`; multi-body/multi-solid authoring is a later feature.
+- Nested islands are rejected rather than silently converted into an incorrect single solid.
+- Sketch constraints are persisted but no geometric constraint solver is connected yet.
+- The editor is a typed coordinate/curve text editor, not an interactive Sketcher canvas with snapping, dimensions or tangent constraints.
+- The feature panel is still a compact history view, not a complete editable Feature Tree.
+- Persistent topological naming, multi-body operations, and AI-generated feature plans remain future work.
+- Imported cad-IR source models remain separate from the native authoring document. Native modeling does not mutate cad-IR source data.
 
 No build, test, or GitHub Actions workflow was run or created.
