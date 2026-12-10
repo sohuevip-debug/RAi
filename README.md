@@ -15,7 +15,7 @@ RAi is the foundation for an AI-assisted CAD platform, derived from the native d
 - `cad-IR` remains an independent repository. It owns the format-neutral IR contract and parser adapters; it does not own OCCT or frontend integration.
 - RAi owns the single format-neutral consumer and OCCT/frontend integration.
 - AI workflows will be added as RAi-side modules, not embedded in cad-IR.
-- Coordination/review workflows are out of product scope for RAi. The first UI extraction has removed the right task panel and coordination ribbon. Remaining legacy coordination code and its crate dependency are still being separated; do not treat this migration as complete yet.
+- Coordination/review workflows are out of product scope for RAi. The coordination extraction has removed the right task panel, coordination workflows, state, viewport overlays, crate dependency, and the entire `coordination/` directory. This cleanup was source-reviewed but not compiled, by request.
 - STEP remains on the standalone OCCT path until a suitable IR adapter exists.
 - No GitHub Actions build workflow is created or copied. Builds and tests are only run when explicitly requested.
 
