@@ -6,7 +6,7 @@
 - Component: `core/solver` (`mitcad-solver`)
 - Pinned revision: `0aac068e57630ff8189792266a720de7d63dc0e8`
 - License: MIT
-- Use in RAi: external Cargo dependency; RAi stores its own sketch/document types and adapts them to the solver. No MitCad model, UI, OCCT bridge, or geometry facade is copied into RAi.
+- Use in RAi: the `core/solver` and minimal `core/vec3` source crates are vendored under `vendor/` from the pinned revision, with original SPDX headers retained. RAi stores its own sketch/document types and adapts them to the solver. No MitCad model, UI, OCCT bridge, or geometry facade is copied into RAi.
 - Required license text: [licenses/MITCAD-SOLVER-MIT.txt](licenses/MITCAD-SOLVER-MIT.txt)
 
 ## FerroCAD
