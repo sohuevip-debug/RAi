@@ -114,7 +114,7 @@ fn main() -> eframe::Result<()> {
     startup_log("RAi process started; initializing eframe/wgpu window.");
 
     let viewport = egui::ViewportBuilder::default()
-        .with_title("RAi — RAi AI Assistant")
+        .with_title("RAi — Navifuse AI Assistant")
         .with_inner_size([1500.0, 920.0])
         .with_min_inner_size([1100.0, 700.0])
         .with_visible(true);
@@ -162,14 +162,6 @@ struct ModelItem {
     bounds: [DVec3; 2],
     volume: f64,
     area: f64,
-}
-
-#[derive(Clone)]
-struct ModelSnapshot {
-    name: String,
-    hierarchy_keys: Vec<String>,
-    bounds: [DVec3; 2],
-    mesh: Mesh,
 }
 
 
