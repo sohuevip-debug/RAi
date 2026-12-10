@@ -20,7 +20,7 @@ Status: implemented in source; build/runtime verification has not been run.
 - UI coordinate editor: one `x,y` vertex per line, with extrusion depth in millimetres.
 - Input checks: at least 3 vertices, at most 4096 vertices, finite coordinates bounded to ±1,000,000 mm, non-zero edges, non-zero area, closed ordered chain, and self-intersection/touching checks.
 - Exact OCCT B-Rep prism generation and B-Rep validity/volume validation.
-- Transactional create, rectangle compatibility entry, snapshot undo/redo, versioned JSON `.rai` persistence, and exact STEP export.
+- Transactional profile create/edit (failed edits preserve the accepted document), rectangle compatibility entry, snapshot undo/redo, versioned JSON `.rai` persistence, and exact STEP export.
 - Tests authored for concave polygon validation, both windings, zero-area/self-intersection rejection, exact extrusion volume, document round-trip, STEP export, and transactional rollback. Tests have not been executed.
 
 ## Deliberate limits
