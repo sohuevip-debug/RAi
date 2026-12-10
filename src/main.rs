@@ -1147,7 +1147,12 @@ impl RaiApp {
             };
             points.push([x, y]);
         }
-        match self.native_modeling.create_profile_extrusion(points.clone(), self.native_parameters.depth) {
+        let result = if self.native_modeling.document.features.is_empty() {
+            self.native_modeling.create_profile_extrusion(points.clone(), self.native_parameters.depth)
+        } else {
+            self.native_modeling.edit_profile_extrusion(points.clone(), self.native_parameters.depth)
+        };
+        match result {
             Ok(solid) => {
                 self.apply_native_solid(solid);
                 self.current_file = None;
@@ -3325,7 +3330,7 @@ impl eframe::App for RaiApp {
                         });
                     ui.separator();
                     ui.horizontal_wrapped(|ui| {
-                        if ui.button("按轮廓创建实体").clicked() { action = 7; }
+                        if ui.button("创建 / 更新轮廓实体").clicked() { action = 7; }
                         if ui.button("创建矩形").clicked() { action = 1; }
                         if ui.add_enabled(self.native_modeling.can_undo(), egui::Button::new("撤销")).clicked() { action = 2; }
                         if ui.add_enabled(self.native_modeling.can_redo(), egui::Button::new("重做")).clicked() { action = 3; }
