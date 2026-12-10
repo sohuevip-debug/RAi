@@ -2,7 +2,7 @@
 
 pub mod cad;
 use cad::modeling::{NativeModelingSession, RectExtrudeParameters};
-use cad::feature::AxisReference;
+use cad::AxisReference;
 use cadrum::{DVec3, Mesh, Solid};
 use eframe::egui::{self, Color32, PaintCallbackInfo, Pos2, Rect, Sense, Vec2};
 use egui_wgpu::{Callback, CallbackResources, CallbackTrait};
@@ -1246,7 +1246,12 @@ impl RaiApp {
             origin: [self.native_revolve_axis_x, self.native_revolve_axis_y, 0.0],
             direction: [self.native_revolve_direction_x, self.native_revolve_direction_y, 0.0],
         };
-        match self.native_modeling.create_revolve(sketch, axis, self.native_revolve_angle) {
+        let result = if self.native_modeling.document.features.is_empty() {
+            self.native_modeling.create_revolve(sketch, axis, self.native_revolve_angle)
+        } else {
+            self.native_modeling.edit_revolve(sketch, axis, self.native_revolve_angle)
+        };
+        match result {
             Ok(solid) => {
                 self.apply_native_solid(solid);
                 self.current_file = None;
@@ -3498,9 +3503,14 @@ impl eframe::App for RaiApp {
                             ui.label("旋转角度");
                             ui.add(egui::DragValue::new(&mut self.native_revolve_angle)
                                 .speed(1.0).range(0.001..=360.0).suffix("°"));
+                            let can_create_or_edit_revolve =
+                                self.native_modeling.document.features.is_empty()
+                                || self.native_modeling.document.features.contains_key(
+                                    &cad::FeatureId::new("revolve-main")
+                                );
                             if ui.add_enabled(
-                                self.native_modeling.document.features.is_empty(),
-                                egui::Button::new("创建 Revolve")
+                                can_create_or_edit_revolve,
+                                egui::Button::new("创建 / 更新 Revolve")
                             ).clicked() { action = 10; }
                         });
                     });
