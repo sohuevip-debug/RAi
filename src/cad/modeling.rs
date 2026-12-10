@@ -662,6 +662,9 @@ fn validate_revolve_parameters(sketch: &SketchDefinition, axis: &AxisReference, 
     if sketch.plane != SketchPlane::GlobalXy { return Err("当前旋转草图只支持全局 XY 平面".into()); }
     evaluate_profile(sketch)?;
     if axis.origin.iter().chain(axis.direction.iter()).any(|v| !v.is_finite()) { return Err("旋转轴原点和方向必须是有限数值".into()); }
+    if axis.origin[2].abs() > 1.0e-9 || axis.direction[2].abs() > 1.0e-9 {
+        return Err("当前全局 XY 草图只支持位于 XY 平面内的旋转轴".into());
+    }
     let length = axis.direction.iter().map(|v| v * v).sum::<f64>().sqrt();
     if !length.is_finite() || length <= 1.0e-10 { return Err("旋转轴方向不能为零向量".into()); }
     if !angle_degrees.is_finite() || angle_degrees <= 0.0 || angle_degrees > 360.0 { return Err("旋转角度必须在 (0, 360°] 范围内".into()); }
@@ -802,7 +805,9 @@ mod tests {
         let invalid_axis = AxisReference { origin: [0.0; 3], direction: [0.0; 3] };
         assert!(session.create_revolve(sketch.clone(), invalid_axis, 360.0).is_err());
         let axis = AxisReference { origin: [0.0; 3], direction: [0.0, 1.0, 0.0] };
-        assert!(session.create_revolve(sketch, axis, 361.0).is_err());
+        assert!(session.create_revolve(sketch.clone(), axis, 361.0).is_err());
+        let off_plane_axis = AxisReference { origin: [0.0; 3], direction: [0.0, 0.0, 1.0] };
+        assert!(session.create_revolve(sketch, off_plane_axis, 180.0).is_err());
         assert_eq!(session.document, before);
         assert!(!session.can_undo());
     }
