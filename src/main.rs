@@ -13,24 +13,6 @@ use cad_ir::{Document, PropertyValue, UnitSystem};
 use cad_ir_consumer::{
     consume as consume_ir_document, ConsumedExactGeometry, ConsumedModelRef, ConsumedScene,
 };
-use coordination::{
-    ModelGeometry, ClashPairSummary, ClashResult, summarize_clash_pairs,
-    Aabb, Ray, SectionPlane, SpatialIndex, Vec3, section_models, DiffKind,
-    bcf::{BcfCamera, BcfTopic, export_bcf21},
-    export::{export_glb, export_html, export_obj},
-    ifc::export_ifc4,
-    measure::measure_mesh,
-    timeliner::{TimeLinerSchedule, TimeLinerTask},
-    timeliner_exchange::{read_ms_project_xml, write_ms_project_xml, write_primavera_xer, write_timeliner_csv},
-};
-use coordination::grids::GridSystem;
-use coordination::appearance::{AppearanceProfiler, AppearanceRule, RgbaColor};
-use coordination::sets::{SetItem, SearchCondition, SearchOperator, SearchNode};
-use coordination::viewpoints::{SavedViewpoint, SavedCamera, Projection};
-use coordination::clash::{ClashOptions, ClashTestType, ClashElementMetadata, ClashRule, detect_clashes};
-use coordination::clash_workflow::{ClashDiscipline, ClashMatrix, ClashGrouping, ClashGroup, group_clashes, export_html_clash_report};
-use coordination::clash_xml::{serialize_navisworks_clash_report_xml, parse_navisworks_clash_report_xml};
-
 
 /// Apply an IR placed-instance transform to a local OCCT solid for STEP export.
 /// STEP output is millimetre-based here; unsupported affine transforms are rejected
@@ -908,30 +890,10 @@ struct RaiApp {
     selected_model: Option<usize>,
     selected_face: Option<u64>,
     selected_edge: Option<usize>,
-    clash_pairs: Vec<ClashPairSummary>,
-    clash_contacts: Vec<ClashResult>,
-    selected_clash_pair: Option<usize>,
-    clash_test_type: ClashTestType,
-    clash_tolerance_mm: f64,
-    clash_group_radius_mm: f64,
-    clash_selected_only: bool,
-    clash_ignore_same_layer: bool,
-    clash_ignore_same_group: bool,
-    clash_ignore_same_model: bool,
-    clash_matrix: Option<ClashMatrix>,
-    clash_groups: Vec<ClashGroup>,
-    revision_baseline: Option<Vec<ModelSnapshot>>,
-    timeliner_schedule: TimeLinerSchedule,
     /// Coordination work domains migrated from NwcIO Compatibility.
-    grid_system: GridSystem,
-    appearance_profiler: AppearanceProfiler,
-    selection_sets: Vec<SetItem>,
     /// Points picked in the viewport for the advanced measurement workflow.
-    measure_points: Vec<Vec3>,
     /// When true, viewport clicks append raycast points for advanced measurement.
-    measure_pick_mode: bool,
     /// Per-model color overrides from the migrated Appearance Profiler: (model index, 0xAARRGGBB).
-    model_color_overrides: Vec<(usize, u32)>,
     edge_selection_mode: bool,
     current_file: Option<PathBuf>,
     log: Vec<String>,
@@ -955,72 +917,17 @@ struct RaiApp {
     show_about_dialog: bool,
     saved_view_name: String,
     saved_views: Vec<(String, Camera)>,
-    review_category: usize,
-    review_target: String,
-    review_content: String,
-    review_remark: String,
-    review_items: Vec<String>,
     ribbon_tab: usize,
     theme: usize,
     walk_mode: bool,
     walk_speed: f32,
     /// Clash test selection sides captured from the current selection (A 选择 / B 选择).
-    clash_selection_a: std::collections::BTreeSet<usize>,
-    clash_selection_b: std::collections::BTreeSet<usize>,
     /// In-flight background clash detection; kept so the UI stays responsive and 停止 works.
-    clash_job: Option<ClashJob>,
     /// Per-result review workflow keyed by clash pair index.
-    clash_pair_status: std::collections::BTreeMap<usize, String>,
-    clash_pair_owner: std::collections::BTreeMap<usize, String>,
-    clash_pair_reviewer: std::collections::BTreeMap<usize, String>,
-    clash_pair_comment: std::collections::BTreeMap<usize, String>,
-    clash_pair_viewpoint: std::collections::BTreeMap<usize, String>,
     /// Grid location label per clash pair, aligned with `clash_pairs`.
-    clash_pair_grid: Vec<String>,
     /// Stored baseline/revision diff so the task panel can filter Added/Deleted/Modified/Unchanged.
-    revision_diff_report: Option<coordination::revision_diff::RevisionDiffReport>,
     /// 0 = 全部, 1 = 新增, 2 = 删除, 3 = 修改, 4 = 未变.
-    revision_diff_view: usize,
-    diff_tolerance_mm: f64,
-    diff_compare_properties: bool,
-    diff_compare_transforms: bool,
-    diff_name_filter: String,
     /// Editor state for building one appearance profiler rule in the task panel.
-    appearance_edit: AppearanceRuleEditor,
-}
-
-/// Background clash detection job: results arrive on a channel and are applied
-/// in `poll_clash_job` unless the 停止 button cancelled the job first.
-struct ClashJob {
-    receiver: std::sync::mpsc::Receiver<Vec<ClashResult>>,
-    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    tolerance_mm: f64,
-}
-
-/// Task-panel editor state for one appearance profiler rule.
-struct AppearanceRuleEditor {
-    name: String,
-    category: String,
-    property: String,
-    /// Index into the operator list shown in the combo box.
-    operator: usize,
-    value: String,
-    color: [f32; 3],
-    transparency: f32,
-}
-
-impl Default for AppearanceRuleEditor {
-    fn default() -> Self {
-        Self {
-            name: String::new(),
-            category: "Item".into(),
-            property: "Name".into(),
-            operator: 2, // contains
-            value: String::new(),
-            color: [0.85, 0.25, 0.25],
-            transparency: 0.0,
-        }
-    }
 }
 
 impl RaiApp {
@@ -1060,26 +967,6 @@ impl RaiApp {
             selected_model: None,
             selected_face: None,
             selected_edge: None,
-            clash_pairs: Vec::new(),
-            clash_contacts: Vec::new(),
-            selected_clash_pair: None,
-            clash_test_type: ClashTestType::Hard,
-            clash_tolerance_mm: 0.1,
-            clash_group_radius_mm: 100.0,
-            clash_selected_only: false,
-            clash_ignore_same_layer: false,
-            clash_ignore_same_group: false,
-            clash_ignore_same_model: false,
-            clash_matrix: None,
-            clash_groups: Vec::new(),
-            revision_baseline: None,
-            timeliner_schedule: TimeLinerSchedule::default(),
-            grid_system: GridSystem::new("Grids"),
-            appearance_profiler: AppearanceProfiler::new(),
-            selection_sets: Vec::new(),
-            measure_points: Vec::new(),
-            measure_pick_mode: false,
-            model_color_overrides: Vec::new(),
             edge_selection_mode: false,
             current_file: None,
             log: vec!["RAi Rust CAD application started.".into()],
@@ -1101,31 +988,10 @@ impl RaiApp {
             show_about_dialog: false,
             saved_view_name: String::new(),
             saved_views: Vec::new(),
-            review_category: 0,
-            review_target: String::new(),
-            review_content: String::new(),
-            review_remark: String::new(),
-            review_items: Vec::new(),
             ribbon_tab: 0,
             theme: 0,
             walk_mode: false,
             walk_speed: 1800.0,
-            clash_selection_a: Default::default(),
-            clash_selection_b: Default::default(),
-            clash_job: None,
-            clash_pair_status: Default::default(),
-            clash_pair_owner: Default::default(),
-            clash_pair_reviewer: Default::default(),
-            clash_pair_comment: Default::default(),
-            clash_pair_viewpoint: Default::default(),
-            clash_pair_grid: Vec::new(),
-            revision_diff_report: None,
-            revision_diff_view: 0,
-            diff_tolerance_mm: 0.005,
-            diff_compare_properties: true,
-            diff_compare_transforms: true,
-            diff_name_filter: String::new(),
-            appearance_edit: AppearanceRuleEditor::default(),
         };
         startup_log("GPU pipelines initialized; empty CAD workspace is ready.");
         app.status = "就绪：请打开模型文件".into();
@@ -1158,110 +1024,12 @@ impl RaiApp {
     // ---- Migrated Coordination capabilities (NwcIO Compatibility) ----------
 
     /// Builds SavedViewpoint values from the application's orbit-camera state.
-    fn saved_viewpoints(&self) -> Vec<SavedViewpoint> {
-        self.saved_views.iter().map(|(name, cam)| {
-            let dir = cam.direction();
-            // Matches Camera::eye(): eye = target + direction * distance.
-            let eye = cam.target + dir * cam.distance;
-            let (cy, sy) = ((cam.yaw * 0.5).cos(), (cam.yaw * 0.5).sin());
-            let (cx, sx) = ((cam.pitch * 0.5).cos(), (cam.pitch * 0.5).sin());
-            // q = qz * qx (z axis then x axis)
-            let q = [sy * cx, sy * sx, cy * sx, cy * cx];
-            let mut vp = SavedViewpoint::new(name.clone(), SavedCamera {
-                projection: if cam.orthographic { Projection::Orthographic } else { Projection::Perspective },
-                field_of_view: 60.0, aspect_ratio: self.last_aspect as f64,
-                near_distance: 1.0, far_distance: 1.0e7,
-                // Approximate ortho view height from the orbit distance (2*distance*tan(fov/2), fov=60°).
-                view_to_world_scale: 1.1547 * cam.distance,
-                position: Vec3::new(eye.x, eye.y, eye.z), rotation: q,
-            });
-            vp.guid = Some(coordination::sets::SetItem::new_guid());
-            vp
-        }).collect()
-    }
 
-    fn export_viewpoints_xml(&mut self) {
-        if self.saved_views.is_empty() {
-            self.status = "没有已保存的视点，无法导出视点 XML".into();
-            self.log(self.status.clone());
-            return;
-        }
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("Navisworks Viewpoints XML", &["xml"])
-            .set_file_name("viewpoints.xml").save_file() else { return; };
-        let xml = coordination::viewpoints::serialize_xml(&self.saved_viewpoints(), "mm");
-        match std::fs::write(&path, xml) {
-            Ok(_) => { self.status = format!("视点 XML 已导出：{}（{} 个视点）", path.display(), self.saved_views.len()); }
-            Err(e) => { self.status = format!("视点 XML 导出失败：{e}"); }
-        }
-        self.log(self.status.clone());
-    }
 
-    fn export_viewpoints_bcf(&mut self) {
-        if self.saved_views.is_empty() {
-            self.status = "没有已保存的视点，无法导出视点 BCF".into();
-            self.log(self.status.clone());
-            return;
-        }
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("BCF 2.1", &["bcfzip", "bcf"])
-            .set_file_name("viewpoints.bcf").save_file() else { return; };
-        let project = self.current_file.as_ref()
-            .and_then(|p| p.file_stem()).and_then(|s| s.to_str()).unwrap_or("RAi");
-        match coordination::viewpoints::export_viewpoints_bcf(&self.saved_viewpoints(), project, 0.001) {
-            Ok(bytes) => match std::fs::write(&path, bytes) {
-                Ok(_) => { self.status = format!("视点 BCF 已导出：{}（{} 个视点）", path.display(), self.saved_views.len()); }
-                Err(e) => { self.status = format!("视点 BCF 写入失败：{e}"); }
-            },
-            Err(e) => { self.status = format!("视点 BCF 生成失败：{e}"); }
-        }
-        self.log(self.status.clone());
-    }
 
     /// Extracts grid lines from loaded models whose name/class contains "Grid",
     /// using each model's world bounds as an axis line.
-    fn extract_grid_system(&mut self) {
-        use coordination::grids::GridSourceNode;
-        let nodes: Vec<GridSourceNode> = self.models.iter().map(|item| {
-            let b = item.bounds;
-            GridSourceNode {
-                name: item.name.clone(),
-                class: item.hierarchy_keys.first().cloned().unwrap_or_default(),
-                line_endpoints: None,
-                bounds: Some((
-                    Vec3::new(b[0].x, b[0].y, b[0].z),
-                    Vec3::new(b[1].x, b[1].y, b[1].z),
-                )),
-            }
-        }).collect();
-        let system = GridSystem::extract_from_nodes(&nodes);
-        let count = system.lines.len();
-        self.grid_system = system;
-        self.status = format!("轴网提取完成：{} 条轴网线（匹配名称/类别含 Grid 的构件）", count);
-        self.log(self.status.clone());
-    }
 
-    fn assign_grid_locations(&mut self) {
-        if self.grid_system.lines.is_empty() {
-            self.status = "轴网为空：请先点击“提取轴网”或导入轴网 XML".into();
-            self.log(self.status.clone());
-            return;
-        }
-        let points: Vec<Vec3> = self.clash_pairs.iter().map(|p| p.centroid).collect();
-        if points.is_empty() {
-            self.status = "没有碰撞结果可标注：请先运行碰撞检测".into();
-            self.log(self.status.clone());
-            return;
-        }
-        let labels = self.grid_system.assign_grid_locations(&points);
-        let non_empty = labels.iter().filter(|s| !s.is_empty()).count();
-        self.clash_pair_grid = labels;
-        let mut preview: Vec<String> = self.clash_pair_grid.iter().filter(|s| !s.is_empty()).take(5).cloned().collect();
-        preview.dedup();
-        self.status = format!("网格位置标注：{} / {} 条碰撞结果命中轴网；示例：{}",
-            non_empty, points.len(), preview.join("、"));
-        self.log(self.status.clone());
-    }
 
     /// Add one appearance profiler rule from the task-panel editor (条件/颜色/透明度).
     fn add_appearance_rule_from_editor(&mut self) {
@@ -1318,18 +1086,6 @@ impl RaiApp {
         self.log(self.status.clone());
     }
 
-    fn load_grid_xml(&mut self) {
-        let Some(path) = rfd::FileDialog::new().add_filter("Grid XML", &["xml"]).pick_file() else { return; };
-        match std::fs::read_to_string(&path).map_err(|e| e.to_string())
-            .and_then(|xml| GridSystem::from_xml(&xml)) {
-            Ok(system) => {
-                self.status = format!("轴网 XML 已导入：{}（{} 条轴网）", path.display(), system.lines.len());
-                self.grid_system = system;
-            }
-            Err(e) => { self.status = format!("轴网 XML 导入失败：{e}"); }
-        }
-        self.log(self.status.clone());
-    }
 
     /// Projects the loaded models into search nodes for set/appearance evaluation.
     fn search_nodes(&self) -> Vec<SearchNode> {
@@ -1345,88 +1101,11 @@ impl RaiApp {
         }).collect()
     }
 
-    fn create_selection_set(&mut self) {
-        if self.models.is_empty() {
-            self.status = "没有已加载构件，无法创建选择集".into();
-            self.log(self.status.clone());
-            return;
-        }
-        let name = if self.selected_model.is_some() {
-            format!("选择集 {}", self.selection_sets.len() + 1)
-        } else {
-            format!("全部构件 {}", self.selection_sets.len() + 1)
-        };
-        let ids = match self.selected_model {
-            Some(idx) => vec![idx as i64],
-            None => (0..self.models.len() as i64).collect(),
-        };
-        let set = SetItem::selection(name, ids);
-        self.status = format!("已创建选择集“{}”（{} 个构件）；可导出为 Navisworks XML",
-            set.name(), self.selected_model.map_or(self.models.len(), |_| 1));
-        self.log(self.status.clone());
-        self.selection_sets.push(set);
-    }
 
-    fn create_search_set(&mut self) {
-        let cond = SearchCondition::new("Item", "Name", SearchOperator::Contains, "");
-        let set = SetItem::search(format!("搜索集 {}", self.selection_sets.len() + 1), vec![cond], true);
-        self.selection_sets.push(set);
-        self.status = "已创建搜索集（条件：名称包含，值为空请在 XML 中编辑或导入现成规则）".into();
-        self.log(self.status.clone());
-    }
 
-    fn save_sets_xml(&mut self) {
-        if self.selection_sets.is_empty() {
-            self.status = "没有选择集/搜索集，无法导出".into();
-            self.log(self.status.clone());
-            return;
-        }
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("Navisworks Selection Sets XML", &["xml"])
-            .set_file_name("selection_sets.xml").save_file() else { return; };
-        match std::fs::write(&path, coordination::sets::to_xml(&self.selection_sets)) {
-            Ok(_) => { self.status = format!("选择集 XML 已导出：{}（{} 个集）", path.display(), self.selection_sets.len()); }
-            Err(e) => { self.status = format!("选择集 XML 导出失败：{e}"); }
-        }
-        self.log(self.status.clone());
-    }
 
-    fn load_sets_xml(&mut self) {
-        let Some(path) = rfd::FileDialog::new().add_filter("Navisworks Selection Sets XML", &["xml"]).pick_file() else { return; };
-        match std::fs::read_to_string(&path).map_err(|e| e.to_string())
-            .and_then(|xml| coordination::sets::from_xml(&xml)) {
-            Ok(sets) => {
-                self.status = format!("选择集 XML 已导入：{}（{} 个集）", path.display(), sets.len());
-                self.selection_sets = sets;
-            }
-            Err(e) => { self.status = format!("选择集 XML 导入失败：{e}"); }
-        }
-        self.log(self.status.clone());
-    }
 
-    fn save_appearance_xml(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("Appearance Profiler XML", &["xml"])
-            .set_file_name("appearance.xml").save_file() else { return; };
-        match std::fs::write(&path, coordination::appearance::to_xml(&self.appearance_profiler)) {
-            Ok(_) => { self.status = format!("外观规则 XML 已导出：{}（{} 条规则）", path.display(), self.appearance_profiler.rules.len()); }
-            Err(e) => { self.status = format!("外观规则 XML 导出失败：{e}"); }
-        }
-        self.log(self.status.clone());
-    }
 
-    fn load_appearance_xml(&mut self) {
-        let Some(path) = rfd::FileDialog::new().add_filter("Appearance Profiler XML", &["xml"]).pick_file() else { return; };
-        match std::fs::read_to_string(&path).map_err(|e| e.to_string())
-            .and_then(|xml| coordination::appearance::from_xml(&xml)) {
-            Ok(profiler) => {
-                self.status = format!("外观规则 XML 已导入：{}（{} 条规则）", path.display(), profiler.rules.len());
-                self.appearance_profiler = profiler;
-            }
-            Err(e) => { self.status = format!("外观规则 XML 导入失败：{e}"); }
-        }
-        self.log(self.status.clone());
-    }
 
     fn apply_appearance_profiler(&mut self) {
         if self.appearance_profiler.rules.is_empty() {
@@ -1463,99 +1142,10 @@ impl RaiApp {
         self.log(self.status.clone());
     }
 
-    fn measure_distance_points(&mut self) {
-        use coordination::measure::measure_distance;
-        if self.measure_points.len() < 2 {
-            self.status = "距离测量需要至少 2 个取点：请先点击“取点”并在视口采集".into();
-            self.log(self.status.clone());
-            return;
-        }
-        let d = measure_distance(self.measure_points[0], self.measure_points[1]);
-        self.status = format!("距离 {:.3} mm（水平 {:.3} / 垂直 {:.3}，俯仰 {:.1}°，方位 {:.1}°）",
-            d.distance, d.horizontal_distance, d.vertical_distance, d.pitch_degrees, d.azimuth_degrees);
-        self.log(self.status.clone());
-    }
 
-    fn measure_angle_points(&mut self) {
-        use coordination::measure::measure_angle_at;
-        if self.measure_points.len() < 3 {
-            self.status = "角度测量需要 3 个取点（起点-顶点-终点）".into();
-            self.log(self.status.clone());
-            return;
-        }
-        let angle = measure_angle_at(self.measure_points[0], self.measure_points[1], self.measure_points[2]);
-        self.status = format!("夹角 {angle:.2}°");
-        self.log(self.status.clone());
-    }
 
-    fn measure_path_points(&mut self) {
-        use coordination::measure::measure_path;
-        if self.measure_points.len() < 2 {
-            self.status = "路径测量需要至少 2 个取点".into();
-            self.log(self.status.clone());
-            return;
-        }
-        let path = measure_path(&self.measure_points);
-        self.status = format!("路径总长 {:.3} mm（{} 段）", path.total_length, path.segment_lengths.len());
-        self.log(self.status.clone());
-    }
 
-    fn measure_point_to_mesh(&mut self) {
-        use coordination::measure::measure_point_to_mesh;
-        let Some(point) = self.measure_points.last().copied().or_else(|| self.selected_model.map(|i| {
-            let b = self.models[i].bounds;
-            Vec3::new((b[0].x + b[1].x) * 0.5, (b[0].y + b[1].y) * 0.5, (b[0].z + b[1].z) * 0.5)
-        })) else {
-            self.status = "点到网格测量需要选点或选中构件".into();
-            self.log(self.status.clone());
-            return;
-        };
-        let views: Vec<ModelGeometry<'_>> = self.models.iter().zip(self.meshes.iter())
-            .map(|(item, mesh)| ModelGeometry::from_parts(&item.name, &item.hierarchy_keys, item.bounds, mesh))
-            .collect();
-        let mut best: Option<(f64, String, Vec3)> = None;
-        for view in &views {
-            let m = measure_point_to_mesh(point, view);
-            if best.as_ref().map_or(true, |(d, _, _)| m.distance < *d) {
-                best = Some((m.distance, view.name.to_string(), m.closest_point));
-            }
-        }
-        match best {
-            Some((d, name, cp)) => {
-                self.status = format!("点到网格最短距离 {:.3} mm（构件：{}，最近点 {:.1},{:.1},{:.1}）",
-                    d, name, cp.x, cp.y, cp.z);
-            }
-            None => { self.status = "没有可测量的网格".into(); }
-        }
-        self.log(self.status.clone());
-    }
 
-    fn measure_mesh_to_mesh(&mut self) {
-        use coordination::measure::measure_mesh_to_mesh;
-        let views: Vec<ModelGeometry<'_>> = self.models.iter().zip(self.meshes.iter())
-            .map(|(item, mesh)| ModelGeometry::from_parts(&item.name, &item.hierarchy_keys, item.bounds, mesh))
-            .collect();
-        if views.len() < 2 {
-            self.status = "网格到网格测量需要至少 2 个构件".into();
-            self.log(self.status.clone());
-            return;
-        }
-        // Compare the selected model against the nearest other model by bbox gap.
-        let base = self.selected_model.unwrap_or(0).min(views.len() - 1);
-        let mut best: Option<(f64, usize)> = None;
-        for (i, view) in views.iter().enumerate() {
-            if i == base { continue; }
-            let m = measure_mesh_to_mesh(&views[base], view);
-            if best.as_ref().map_or(true, |(d, _)| m.distance < *d) { best = Some((m.distance, i)); }
-        }
-        match best {
-            Some((d, i)) if d.is_finite() => {
-                self.status = format!("网格最短净距 {:.3} mm（{} ↔ {}）", d, views[base].name, views[i].name);
-            }
-            _ => { self.status = "没有有效的网格净距测量结果".into(); }
-        }
-        self.log(self.status.clone());
-    }
 
     /// Unit-calibrated coordination tools must not silently treat unknown
     /// source coordinates as millimeters.
@@ -2253,419 +1843,36 @@ impl RaiApp {
     /// selected NwcIO-compatible test type (Hard / Clearance / Duplicates /
     /// Conservative) and the configured rules. Results arrive via `poll_clash_job`;
     /// 停止 cancels the job so results are never applied.
-    fn run_clash_test(&mut self) {
-        if self.clash_job.is_some() {
-            self.status = "碰撞检测正在运行；可点击“停止”取消".into();
-            return;
-        }
-        if !self.require_known_ir_units("碰撞检测") { return; }
-        if self.pending_load.is_some() {
-            self.status = "模型仍在加载，请等待加载完成后再进行碰撞分析".into();
-            return;
-        }
-        if self.models.len() < 2 || self.meshes.len() != self.models.len() {
-            self.status = "碰撞分析至少需要两个已加载的网格模型".into();
-            return;
-        }
-        // Owned snapshots move into the worker thread; the UI stays responsive.
-        let snapshots: Vec<ModelSnapshot> = self.models.iter().zip(self.meshes.iter()).map(|(item, mesh)| ModelSnapshot {
-            name: item.name.clone(),
-            hierarchy_keys: item.hierarchy_keys.clone(),
-            bounds: item.bounds,
-            mesh: Mesh { vertices: mesh.vertices.clone(), normals: mesh.normals.clone(), indices: mesh.indices.clone(), face_ids: mesh.face_ids.clone(), colormap: mesh.colormap.clone(), edges: mesh.edges.clone() },
-        }).collect();
-        let metadata = self.current_clash_metadata();
-        let mut selection_a = None;
-        let mut selection_b = None;
-        if self.clash_selected_only {
-            if !self.clash_selection_a.is_empty() || !self.clash_selection_b.is_empty() {
-                if !self.clash_selection_a.is_empty() { selection_a = Some(self.clash_selection_a.clone()); }
-                if !self.clash_selection_b.is_empty() { selection_b = Some(self.clash_selection_b.clone()); }
-            } else {
-                match self.selected_model {
-                    Some(index) => selection_a = Some(std::collections::BTreeSet::from([index])),
-                    None => {
-                        self.status = "请先用“A 选择/B 选择”或视口选择构件，再执行所选检测".into();
-                        return;
-                    }
-                }
-            }
-        }
-        // Mirror NwcIO Compatibility NwcClashTest: test type + tolerance + rule set.
-        let mut rules = Vec::new();
-        if self.clash_ignore_same_layer { rules.push(ClashRule::IgnoreSameLayer); }
-        if self.clash_ignore_same_group { rules.push(ClashRule::IgnoreSameGroup); }
-        if self.clash_ignore_same_model { rules.push(ClashRule::IgnoreSameModel); }
-        let test_type = self.clash_test_type;
-        let tolerance_mm = self.clash_tolerance_mm.max(0.0);
-        let options = ClashOptions {
-            test_type,
-            tolerance: tolerance_mm,
-            selection_a,
-            selection_b,
-            rules,
-        };
-        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let (sender, receiver) = std::sync::mpsc::channel::<Vec<ClashResult>>();
-        let cancel_thread = cancel.clone();
-        let spawn = std::thread::Builder::new().name("clash-detect".into()).spawn(move || {
-            let views: Vec<ModelGeometry<'_>> = snapshots.iter()
-                .map(|item| ModelGeometry::from_parts(&item.name, &item.hierarchy_keys, item.bounds, &item.mesh))
-                .collect();
-            let detected = detect_clashes(&views, &metadata, &options);
-            // Sentinel usize::MAX marks results without an exact triangle pair
-            // (Clearance / Duplicates / Conservative). It is skipped during highlight
-            // lookup, so these results stay reportable without producing a false highlight.
-            let clashes: Vec<ClashResult> = detected.into_iter().map(|clash| ClashResult {
-                model_a: clash.model_a,
-                model_b: clash.model_b,
-                triangle_a: clash.triangle_a.unwrap_or(usize::MAX),
-                triangle_b: clash.triangle_b.unwrap_or(usize::MAX),
-                point: clash.point,
-            }).collect();
-            if !cancel_thread.load(std::sync::atomic::Ordering::Relaxed) {
-                let _ = sender.send(clashes);
-            }
-        });
-        if let Err(error) = spawn {
-            self.status = format!("无法启动碰撞检测线程：{error}");
-            self.log(self.status.clone());
-            return;
-        }
-        self.clash_job = Some(ClashJob { receiver, cancel, tolerance_mm });
-        self.clash_pair_grid.clear();
-        self.status = format!("碰撞检测运行中（{test_type:?}，容差 {tolerance_mm:.3} mm）……可点击“停止”取消");
-        self.log(self.status.clone());
-    }
 
     /// Apply finished background clash results; keep the UI responsive meanwhile.
-    fn poll_clash_job(&mut self) {
-        let Some(job) = self.clash_job.as_ref() else { return; };
-        match job.receiver.try_recv() {
-            Ok(clashes) => {
-                let job = self.clash_job.take().expect("clash job checked above");
-                if job.cancel.load(std::sync::atomic::Ordering::Relaxed) {
-                    self.status = "碰撞检测已停止，结果未保留".into();
-                    self.log(self.status.clone());
-                    return;
-                }
-                self.clash_pairs = summarize_clash_pairs(&clashes);
-                self.clash_contacts = clashes;
-                self.selected_clash_pair = None;
-                self.clash_pair_grid.clear();
-                self.mark_all_models_dirty();
-                self.geometry_dirty = true;
-                self.render_dirty = true;
-                let tolerance_mm = job.tolerance_mm;
-                self.status = format!(
-                    "碰撞分析完成：{} 个三角面接触，{} 对构件，容差 {:.3} mm",
-                    self.clash_contacts.len(), self.clash_pairs.len(), tolerance_mm
-                );
-                self.log(self.status.clone());
-                let pair_log_lines: Vec<String> = self.clash_pairs.iter().take(30).map(|pair| {
-                    let a = self.models.get(pair.model_a).map_or("<构件已失效>", |m| m.name.as_str());
-                    let b = self.models.get(pair.model_b).map_or("<构件已失效>", |m| m.name.as_str());
-                    format!("  {} ↔ {}：{} 个接触点，{} 组唯一三角面", a, b, pair.contact_count, pair.unique_triangle_pair_count)
-                }).collect();
-                for line in pair_log_lines {
-                    self.log(line);
-                }
-                if self.clash_pairs.len() > 30 {
-                    self.log(format!("  另有 {} 对构件未展开", self.clash_pairs.len() - 30));
-                }
-            }
-            Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                let cancelled = self.clash_job.as_ref()
-                    .is_some_and(|job| job.cancel.load(std::sync::atomic::Ordering::Relaxed));
-                self.clash_job = None;
-                self.status = if cancelled {
-                    "碰撞检测已停止，结果未保留".into()
-                } else {
-                    "碰撞检测线程异常退出，未产生结果".into()
-                };
-                self.log(self.status.clone());
-            }
-        }
-    }
 
     /// 停止: cancel the running clash job; results are discarded on arrival.
-    fn stop_clash_test(&mut self) {
-        if let Some(job) = &self.clash_job {
-            job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
-            self.status = "已请求停止碰撞检测；结果将被丢弃".into();
-        } else {
-            self.status = "当前没有正在运行的碰撞检测".into();
-        }
-        self.log(self.status.clone());
-    }
 
     /// Capture the current selection into clash test side A or B (A 选择 / B 选择).
-    fn capture_clash_selection(&mut self, side: char) {
-        match self.selected_model {
-            Some(index) => {
-                let target = match side { 'A' => &mut self.clash_selection_a, _ => &mut self.clash_selection_b };
-                target.clear();
-                target.insert(index);
-                let name = self.models.get(index).map_or("构件", |m| m.name.as_str());
-                self.status = format!("{side} 选择 = {name}（{index}）");
-            }
-            None => self.status = "请先在模型树或视口中选择一个构件，再设置选择集".into(),
-        }
-        self.log(self.status.clone());
-    }
 
     /// Build the standard discipline matrix without executing it (生成标准矩阵).
-    fn generate_clash_matrix(&mut self) {
-        if self.pending_load.is_some() || self.models.len() < 2 || self.meshes.len() != self.models.len() {
-            self.status = "碰撞矩阵需要至少两个已加载的网格构件".into();
-            return;
-        }
-        let metadata = self.current_clash_metadata();
-        let discipline_names: std::collections::BTreeSet<String> = metadata.iter()
-            .filter_map(|item| item.discipline.clone()).collect();
-        let mut matrix = ClashMatrix::new("RAi Clash Matrix");
-        for name in discipline_names {
-            matrix.add_discipline(ClashDiscipline {
-                name: name.clone(),
-                model_name_contains: None,
-                hierarchy_contains: None,
-                discipline_contains: Some(name),
-            });
-        }
-        matrix.populate_standard(self.clash_tolerance_mm.max(0.0), ClashTestType::Hard, true);
-        if self.clash_ignore_same_layer { matrix.global_rules.push(ClashRule::IgnoreSameLayer); }
-        if self.clash_ignore_same_group { matrix.global_rules.push(ClashRule::IgnoreSameGroup); }
-        if self.clash_ignore_same_model { matrix.global_rules.push(ClashRule::IgnoreSameModel); }
-        let tests = matrix.cells.len();
-        self.clash_matrix = Some(matrix);
-        self.clash_groups.clear();
-        self.status = format!("标准碰撞矩阵已生成：{tests} 个检测单元；点击“执行矩阵”开始检测");
-        self.log(self.status.clone());
-    }
 
     /// Execute the stored matrix (执行) with the current views and metadata.
-    fn execute_clash_matrix(&mut self) {
-        if !self.require_known_ir_units("碰撞矩阵执行") { return; }
-        if self.pending_load.is_some() || self.models.len() < 2 || self.meshes.len() != self.models.len() {
-            self.status = "碰撞矩阵执行需要至少两个已加载的网格构件".into();
-            return;
-        }
-        let mut matrix = match self.clash_matrix.take() {
-            Some(matrix) => matrix,
-            None => {
-                self.status = "尚未生成或导入碰撞矩阵；请先点击“生成标准矩阵”".into();
-                return;
-            }
-        };
-        let views = self.current_model_views();
-        let metadata = self.current_clash_metadata();
-        matrix.execute(&views, &metadata);
-        let total = matrix.total_clashes();
-        let tests = matrix.cells.len();
-        self.clash_matrix = Some(matrix);
-        self.clash_groups.clear();
-        self.status = format!("碰撞矩阵执行完成：{tests} 个检测单元，{total} 条构件碰撞结果");
-        self.log(self.status.clone());
-    }
 
     /// Clear the stored matrix and groups (清空).
-    fn clear_clash_matrix(&mut self) {
-        self.clash_matrix = None;
-        self.clash_groups.clear();
-        self.status = "已清空碰撞矩阵与分组".into();
-        self.log(self.status.clone());
-    }
 
     /// Proximity / primary-element grouping over the enabled matrix results.
-    fn group_clash_matrix_results_as(&mut self, grouping: ClashGrouping) {
-        if !self.require_known_ir_units("碰撞分组") { return; }
-        let Some(matrix) = self.clash_matrix.as_ref() else {
-            self.status = "请先执行碰撞矩阵".into();
-            return;
-        };
-        let results: Vec<_> = matrix.cells.iter().filter(|cell| cell.enabled)
-            .flat_map(|cell| cell.results.iter().cloned()).collect();
-        let metadata = self.current_clash_metadata();
-        let radius = self.clash_group_radius_mm.max(0.0);
-        let groups = group_clashes(&results, &metadata, grouping, radius, 2);
-        let count = groups.len();
-        self.clash_groups = groups;
-        let label = match grouping { ClashGrouping::Proximity => "邻近", ClashGrouping::PrimaryElement => "主构件", ClashGrouping::ModelPair => "模型对" };
-        self.status = format!("碰撞分组完成（{label}）：{count} 个分组，{} 条原始结果", results.len());
-        self.log(self.status.clone());
-    }
 
     /// Group enabled matrix results by the layer metadata of their A-side element.
-    fn group_clash_results_by_layer(&mut self) {
-        let Some(matrix) = self.clash_matrix.as_ref() else {
-            self.status = "请先执行碰撞矩阵".into();
-            return;
-        };
-        let metadata = self.current_clash_metadata();
-        let mut by_layer: std::collections::BTreeMap<String, Vec<(usize, Vec3)>> = Default::default();
-        let mut result_index = 0usize;
-        for cell in &matrix.cells {
-            if !cell.enabled { continue; }
-            for result in &cell.results {
-                let layer = metadata.get(result.model_a).and_then(|m| m.layer.clone()).unwrap_or_default();
-                let layer = if layer.is_empty() { "（无图层）".to_string() } else { layer };
-                by_layer.entry(layer).or_default().push((result_index, result.point));
-                result_index += 1;
-            }
-        }
-        self.clash_groups = by_layer.into_iter().map(|(layer, members)| {
-            let count = members.len() as f64;
-            let center = members.iter().map(|(_, p)| *p).fold(Vec3::ZERO, |acc, p| acc + p) / count;
-            ClashGroup {
-                name: format!("图层 {layer}"),
-                grouping: ClashGrouping::Proximity,
-                result_indices: members.into_iter().map(|(index, _)| index).collect(),
-                representative_point: center,
-            }
-        }).collect();
-        let count = self.clash_groups.len();
-        self.status = format!("碰撞分组完成（图层）：{count} 个图层分组");
-        self.log(self.status.clone());
-    }
 
     /// AABB query against a freshly built spatial index (盒查询).
-    fn spatial_box_query(&mut self) {
-        if self.pending_load.is_some() || self.models.is_empty() || self.meshes.len() != self.models.len() {
-            self.status = "请先完成模型加载，再执行盒查询".into();
-            return;
-        }
-        let views = self.current_model_views();
-        let index = SpatialIndex::build(&views);
-        let query = match self.selected_model.and_then(|index| views.get(index)) {
-            Some(model) => match Aabb::from_model(model) {
-                Some(b) => b,
-                None => return,
-            },
-            None => {
-                let mut bounds: Option<(Vec3, Vec3)> = None;
-                for model in &views {
-                    let Some(b) = Aabb::from_model(model) else { continue };
-                    bounds = Some(match bounds {
-                        None => (b.min, b.max),
-                        Some((amin, amax)) => (
-                            Vec3::new(amin.x.min(b.min.x), amin.y.min(b.min.y), amin.z.min(b.min.z)),
-                            Vec3::new(amax.x.max(b.max.x), amax.y.max(b.max.y), amax.z.max(b.max.z)),
-                        ),
-                    });
-                }
-                match bounds { Some((min, max)) => Aabb { min, max }, None => return }
-            }
-        };
-        let hits = index.query_aabb(query);
-        self.status = match self.selected_model {
-            Some(_) => format!(
-                "盒查询：所选构件包围盒命中 {} 个模型（{}）",
-                hits.len(),
-                hits.iter().take(6).map(|hit| self.models.get(*hit).map_or("?", |m| m.name.as_str())).collect::<Vec<_>>().join("、")
-            ),
-            None => format!("盒查询：全场景包围盒命中 {} / {} 个模型", hits.len(), views.len()),
-        };
-        self.log(self.status.clone());
-    }
 
     /// Spatial index statistics (索引统计).
-    fn spatial_index_stats(&mut self) {
-        if self.pending_load.is_some() || self.models.is_empty() || self.meshes.len() != self.models.len() {
-            self.status = "请先完成模型加载，再统计空间索引".into();
-            return;
-        }
-        let views = self.current_model_views();
-        let index = SpatialIndex::build(&views);
-        let triangles: usize = self.meshes.iter().map(|mesh| mesh.indices.len() / 3).sum();
-        self.status = format!(
-            "空间索引统计：{} 个模型网格，{} 个三角面，全部包围盒查询可用",
-            index.mesh_count(), triangles
-        );
-        self.log(self.status.clone());
-    }
 
     /// Every ray hit from the current camera (射线全部).
-    fn raycast_all_from_camera(&mut self) {
-        if self.pending_load.is_some() || self.models.is_empty() || self.meshes.len() != self.models.len() {
-            self.status = "请先完成模型加载，再执行射线检测".into();
-            return;
-        }
-        let views = self.current_model_views();
-        let direction = self.camera.direction();
-        let eye = self.camera.target + direction * self.camera.distance;
-        let ray = Ray {
-            origin: Vec3::new(eye.x, eye.y, eye.z),
-            direction: Vec3::new(-direction.x, -direction.y, -direction.z),
-        };
-        let index = SpatialIndex::build(&views);
-        let hits = index.raycast_all(ray, 1.0e12);
-        if hits.is_empty() {
-            self.status = "当前视线未命中任何模型".into();
-        } else {
-            self.selected_model = Some(hits[0].model_index);
-            let listing: Vec<String> = hits.iter().take(20).map(|hit| format!(
-                "{} @ {:.3} mm（三角面 {}）",
-                self.models.get(hit.model_index).map_or("未知构件", |m| m.name.as_str()), hit.distance, hit.triangle_index
-            )).collect();
-            self.status = format!("射线命中 {} 个模型：{}", hits.len(), listing.join("；"));
-            if hits.len() > 20 { self.log(format!("  另有 {} 个命中未展开", hits.len() - 20)); }
-        }
-        self.log(self.status.clone());
-    }
 
     /// Link TimeLiner tasks to imported geometry by name/hierarchy (自动关联).
-    fn auto_link_timeliner(&mut self) {
-        if self.models.is_empty() {
-            self.status = "请先加载模型，再执行计划自动关联".into();
-            return;
-        }
-        let snapshots: Vec<ModelSnapshot> = self.models.iter().zip(self.meshes.iter()).map(|(item, mesh)| ModelSnapshot {
-            name: item.name.clone(),
-            hierarchy_keys: item.hierarchy_keys.clone(),
-            bounds: item.bounds,
-            mesh: Mesh { vertices: mesh.vertices.clone(), normals: mesh.normals.clone(), indices: mesh.indices.clone(), face_ids: mesh.face_ids.clone(), colormap: mesh.colormap.clone(), edges: mesh.edges.clone() },
-        }).collect();
-        let views: Vec<ModelGeometry<'_>> = snapshots.iter()
-            .map(|item| ModelGeometry::from_parts(&item.name, &item.hierarchy_keys, item.bounds, &item.mesh))
-            .collect();
-        let count = self.timeliner_schedule.auto_link_by_model_name(&views);
-        self.status = format!("计划自动关联完成：{count} 个任务按名称/层级绑定了构件");
-        self.log(self.status.clone());
-    }
 
     /// Clear every TimeLiner task attachment (清空关联).
-    fn clear_timeliner_links(&mut self) {
-        fn visit(tasks: &mut [TimeLinerTask]) {
-            for task in tasks {
-                task.attached_element_keys.clear();
-                visit(&mut task.children);
-            }
-        }
-        visit(&mut self.timeliner_schedule.tasks);
-        self.status = "已清空全部任务的构件绑定".into();
-        self.log(self.status.clone());
-    }
-
-    /// Store the current camera as a quick saved viewpoint (保存视点 on the ribbon).
-    fn save_current_viewpoint(&mut self) {
-        let name = format!("视点 {}", self.saved_views.len() + 1);
-        self.saved_views.push((name.clone(), self.camera));
-        self.status = format!("已保存 {name}");
         self.log(self.status.clone());
     }
 
     /// Own diff options built from the task panel parameters.
-    fn revision_diff_options(&self) -> coordination::revision_diff::RevisionDiffOptions {
-        let filter = self.diff_name_filter.trim();
-        coordination::revision_diff::RevisionDiffOptions {
-            geometric_tolerance: self.diff_tolerance_mm.max(0.0),
-            transform_tolerance: 1.0e-6,
-            compare_properties: self.diff_compare_properties,
-            compare_transforms: self.diff_compare_transforms,
-            name_filter: if filter.is_empty() { None } else { Some(filter.to_string()) },
-        }
-    }
 
     /// Log a one-line summary of the stored diff report (差异摘要).
     fn summarize_revision_diff(&mut self) {
@@ -2684,207 +1891,11 @@ impl RaiApp {
 
     /// Export the currently selected clash pair as a focused BCF viewpoint.
     /// Component GUIDs are intentionally omitted until importers provide stable identities.
-    fn export_selected_clash_bcf(&mut self) {
-        if !self.require_known_ir_units("BCF 问题导出") { return; }
-        let Some(pair_index) = self.selected_clash_pair else {
-            self.status = "请先选择一条碰撞结果".into();
-            return;
-        };
-        let Some(pair) = self.clash_pairs.get(pair_index).cloned() else {
-            self.status = "所选碰撞结果已失效，请重新分析".into();
-            return;
-        };
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("BCF 2.1 问题包", &["bcf"])
-            .set_file_name("clash-issue.bcf")
-            .save_file()
-        else { return; };
-        let name_a = self.models.get(pair.model_a).map_or("构件 A", |m| m.name.as_str());
-        let name_b = self.models.get(pair.model_b).map_or("构件 B", |m| m.name.as_str());
-        let mut triangle_pairs = self.clash_contacts.iter()
-            .filter(|contact| contact.model_a == pair.model_a && contact.model_b == pair.model_b
-                && contact.triangle_a != usize::MAX && contact.triangle_b != usize::MAX)
-            .map(|contact| (contact.triangle_a, contact.triangle_b))
-            .collect::<Vec<_>>();
-        triangle_pairs.sort_unstable();
-        triangle_pairs.dedup();
-        let description = format!(
-            "RAi hard-clash review. Components: {} <-> {}. Reported triangle contacts: {}. Unique triangle pairs: {}. Contact-point centroid: ({:.3}, {:.3}, {:.3}) mm. Contact bounds are not a penetration-volume measurement. Stable component GUIDs are not available from the current importer, so component selection is not serialized.",
-            name_a, name_b, pair.contact_count, pair.unique_triangle_pair_count,
-            pair.centroid.x, pair.centroid.y, pair.centroid.z
-        );
-        let direction = self.camera.direction();
-        let eye = self.camera.target + direction * self.camera.distance;
-        let forward = -direction.normalize_or_zero();
-        let up_axis = if forward.dot(DVec3::Z).abs() > 0.985 { DVec3::Y } else { DVec3::Z };
-        let right = forward.cross(up_axis).normalize_or_zero();
-        let camera_up = right.cross(forward).normalize_or_zero();
-        let mut topic = BcfTopic::issue(
-            format!("Hard clash: {} / {}", name_a, name_b),
-            description,
-        );
-        let triangle_pair_sample = triangle_pairs.iter().take(200)
-            .map(|(a, b)| format!("{a}:{b}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let omitted_pairs = triangle_pairs.len().saturating_sub(200);
-        topic.comment = Some(if omitted_pairs > 0 {
-            format!(
-                "Triangle-pair indices (zero-based; A/B order follows the topic components): {triangle_pair_sample}. {omitted_pairs} additional unique pairs omitted from this comment; the issue description retains the total count."
-            )
-        } else {
-            format!(
-                "Triangle-pair indices (zero-based; A/B order follows the topic components): {triangle_pair_sample}"
-            )
-        });
-        topic.camera = BcfCamera {
-            viewpoint: [eye.x, eye.y, eye.z],
-            direction: [forward.x, forward.y, forward.z],
-            up: [camera_up.x, camera_up.y, camera_up.z],
-            field_of_view: 45.0,
-            aspect_ratio: if self.last_aspect.is_finite() && self.last_aspect > 0.01 { self.last_aspect as f64 } else { 16.0 / 9.0 },
-            metres_per_unit: 0.001,
-            orthographic: self.camera.orthographic,
-            view_to_world_scale: 1.1547 * self.camera.distance,
-        };
-        let result = export_bcf21(&[topic], "RAi").and_then(|bytes| {
-            let mut file = File::create(&path).map_err(|e| format!("无法创建 BCF 文件：{e}"))?;
-            file.write_all(&bytes).map_err(|e| format!("写入 BCF 文件失败：{e}"))?;
-            Ok(bytes.len())
-        });
-        match result {
-            Ok(size) => {
-                self.status = format!("碰撞 BCF 已导出：{} bytes", size);
-                self.log(format!("碰撞问题包导出：{}（{} bytes）", path.display(), size));
-            }
-            Err(error) => {
-                self.status = format!("碰撞 BCF 导出失败：{error}");
-                self.log(self.status.clone());
-            }
-        }
-    }
 
 
-    fn classify_clash_discipline(hierarchy: &[String], name: &str) -> String {
-        let labels = hierarchy.iter().map(String::as_str).chain(std::iter::once(name)).collect::<Vec<_>>();
-        let text = labels.join(" ").to_ascii_lowercase();
-        let categories: [(&str, &[&str]); 5] = [
-            ("建筑", &["architecture", "architectural", "wall", "door", "window", "room", "facade", "建筑", "墙", "门窗", "房间"]),
-            ("结构", &["structural", "structure", "steel", "beam", "column", "slab", "foundation", "frame", "结构", "钢结构", "梁", "柱", "基础"]),
-            ("机电", &["mep", "mechanical", "hvac", "duct", "pipe", "plumbing", "electrical", "cable", "tray", "fire protection", "暖通", "风管", "管道", "电气", "电缆", "消防"]),
-            ("土建", &["civil", "road", "terrain", "site", "earthwork", "infrastructure", "道路", "场地", "土方", "地形"]),
-            ("工艺设备", &["process", "equipment", "vessel", "pump", "compressor", "工艺", "设备", "泵", "容器"]),
-        ];
-        for (category, tokens) in categories {
-            if tokens.iter().any(|token| text.contains(*token)) {
-                return category.to_string();
-            }
-        }
-        let root = hierarchy.first().map(String::as_str).filter(|value| !value.trim().is_empty());
-        root.map(|value| format!("模型：{value}")).unwrap_or_else(|| "未分类模型".to_string())
-    }
 
-    fn current_clash_metadata(&self) -> Vec<ClashElementMetadata> {
-        if let Some(document) = self.ir_document.as_deref() {
-            let node_ids: Option<Vec<_>> = self.ir_model_refs.iter().map(|identity| match identity {
-                ConsumedModelRef::Node { node_id, .. } => Some(*node_id),
-                ConsumedModelRef::Occurrence { .. } => None,
-            }).collect();
-            if let Some(node_ids) = node_ids {
-                return coordination::ir_adapter::clash_metadata_for_nodes(document, &node_ids);
-            }
 
-            let occurrence_ids: Option<Vec<_>> = self.ir_model_refs.iter().map(|identity| match identity {
-                ConsumedModelRef::Occurrence { occurrence_id, .. } => Some(*occurrence_id),
-                ConsumedModelRef::Node { .. } => None,
-            }).collect();
-            if let Some(occurrence_ids) = occurrence_ids {
-                return coordination::ir_adapter::clash_metadata_for_occurrences(document, &occurrence_ids);
-            }
-        }
 
-        self.models.iter().map(|item| ClashElementMetadata {
-            model_name: Some(item.hierarchy.first().cloned().unwrap_or_else(|| item.name.clone())),
-            discipline: Some(Self::classify_clash_discipline(&item.hierarchy, &item.name)),
-            layer: item.hierarchy.get(item.hierarchy.len().saturating_sub(2)).cloned(),
-            group_key: if item.hierarchy_keys.len() > 1 {
-                Some(item.hierarchy_keys[..item.hierarchy_keys.len()-1].join("/"))
-            } else { None },
-            element_key: if item.hierarchy_keys.is_empty() { None } else { Some(item.hierarchy_keys.join("/")) },
-            ..Default::default()
-        }).collect()
-    }
-
-    fn import_clash_matrix_xml(&mut self) {
-        if self.models.len() < 2 || self.meshes.len() != self.models.len() {
-            self.status = "导入碰撞报告前请先加载对应的模型".into();
-            return;
-        }
-        let Some(path) = rfd::FileDialog::new().add_filter("Navisworks Clash Report XML", &["xml"]).pick_file() else { return; };
-        let xml = match std::fs::read_to_string(&path) {
-            Ok(value) => value,
-            Err(error) => {
-                self.status = format!("读取碰撞 XML 失败：{error}");
-                self.log(self.status.clone());
-                return;
-            }
-        };
-        let views = self.current_model_views();
-        let metadata = self.current_clash_metadata();
-        match parse_navisworks_clash_report_xml(&xml, &views, &metadata) {
-            Ok(matrix) => {
-                let total = matrix.total_clashes();
-                let tests = matrix.cells.len();
-                self.clash_matrix = Some(matrix);
-                self.clash_groups.clear();
-                self.status = format!("已导入 Navisworks 碰撞报告：{tests} 个检测单元，{total} 条结果");
-                self.log(format!("{}：{}", self.status, path.display()));
-            }
-            Err(error) => {
-                self.status = format!("Navisworks 碰撞 XML 解析失败：{error}");
-                self.log(self.status.clone());
-            }
-        }
-    }
-
-    fn export_clash_matrix_report(&mut self, format: &str) {
-        if format == "BCF 2.1" && !self.require_known_ir_units("BCF 碰撞报告导出") { return; }
-        let Some(matrix) = self.clash_matrix.as_ref() else {
-            self.status = "请先执行碰撞矩阵，再导出报告".into();
-            return;
-        };
-        let (extension, filename) = match format {
-            "HTML" => ("html", "clash-report.html"),
-            "Navisworks XML" => ("xml", "clash-report.xml"),
-            "Collision XML" => ("xml", "collision-report.xml"),
-            "BCF 2.1" => ("bcfzip", "clash-report.bcfzip"),
-            _ => ("json", "clash-report.json"),
-        };
-        let Some(path) = rfd::FileDialog::new().add_filter(format!("{format} 报告"), &[extension])
-            .set_file_name(filename).save_file() else { return; };
-        let views = self.current_model_views();
-        let metadata = self.current_clash_metadata();
-        let content: Result<Vec<u8>, String> = match format {
-            "HTML" => Ok(export_html_clash_report(matrix, &views).into_bytes()),
-            "Navisworks XML" | "Collision XML" => Ok(serialize_navisworks_clash_report_xml(matrix, &views, &metadata).into_bytes()),
-            "BCF 2.1" => matrix.export_bcf21_with_metadata(&views, &metadata),
-            _ => Ok(matrix.to_json(&views).into_bytes()),
-        };
-        let result = content.and_then(|bytes| {
-            std::fs::write(&path, &bytes).map_err(|error| format!("写入碰撞报告失败：{error}"))?;
-            Ok(bytes.len())
-        });
-        match result {
-            Ok(size) => {
-                self.status = format!("{format} 碰撞报告已导出：{} bytes", size);
-                self.log(format!("{}：{}", self.status, path.display()));
-            }
-            Err(error) => {
-                self.status = format!("碰撞报告导出失败：{error}");
-                self.log(self.status.clone());
-            }
-        }
-    }
 
     fn current_model_views(&self) -> Vec<ModelGeometry<'_>> {
         self.models.iter().zip(self.meshes.iter())
@@ -2892,56 +1903,8 @@ impl RaiApp {
             .collect()
     }
 
-    fn analyze_section(&mut self) {
-        if !self.require_known_ir_units("剖切分析") { return; }
-        if self.pending_load.is_some() || self.models.is_empty() || self.meshes.len() != self.models.len() {
-            self.status = "请先完成模型加载，再执行剖切分析".into();
-            return;
-        }
-        let views = self.current_model_views();
-        let z = views.iter().map(|m| (m.bounds.min.z + m.bounds.max.z) * 0.5).sum::<f64>() / views.len() as f64;
-        let Some(plane) = SectionPlane::new(Vec3::new(0.0, 0.0, 1.0), z) else { return; };
-        let results = section_models(&views, plane, 0.01);
-        let contours: usize = results.iter().map(|r| r.contours.polylines.len()).sum();
-        let points: usize = results.iter().map(|r| r.contours.polylines.iter().map(Vec::len).sum::<usize>()).sum();
-        self.status = format!("剖切分析完成：{} 个构件，{} 条截面轮廓，{} 个轮廓点（Z={:.3} mm）", results.len(), contours, points, z);
-        self.log(self.status.clone());
-    }
 
-    fn analyze_spatial_index(&mut self) {
-        if self.pending_load.is_some() || self.models.is_empty() || self.meshes.len() != self.models.len() {
-            self.status = "请先完成模型加载，再建立空间索引".into();
-            return;
-        }
-        let views = self.current_model_views();
-        let index = SpatialIndex::build(&views);
-        let hits = views.first().and_then(|model| Aabb::from_model(model)).map(|query| index.query_aabb(query).len()).unwrap_or(0);
-        self.status = format!("空间索引已建立：{} 个模型，首个构件包围盒查询命中 {} 个模型", index.mesh_count(), hits);
-        self.log(self.status.clone());
-    }
 
-    fn raycast_from_camera(&mut self) {
-        if self.pending_load.is_some() || self.models.is_empty() || self.meshes.len() != self.models.len() {
-            self.status = "请先完成模型加载，再执行射线拾取".into();
-            return;
-        }
-        let views = self.current_model_views();
-        let direction = self.camera.direction();
-        let eye = self.camera.target + direction * self.camera.distance;
-        let ray = Ray {
-            origin: Vec3::new(eye.x, eye.y, eye.z),
-            direction: Vec3::new(-direction.x, -direction.y, -direction.z),
-        };
-        let index = SpatialIndex::build(&views);
-        match index.raycast(ray, 1.0e12) {
-            Some(hit) => {
-                self.selected_model = Some(hit.model_index);
-                self.status = format!("射线命中：{}，三角面 {}，距离 {:.3} mm", self.models.get(hit.model_index).map_or("未知构件", |m| m.name.as_str()), hit.triangle_index, hit.distance);
-            }
-            None => self.status = "当前视线未命中模型".into(),
-        }
-        self.log(self.status.clone());
-    }
 
     fn measure_selected_model(&mut self) {
         if !self.require_known_ir_units("尺寸/面积/体积测量") { return; }
@@ -2971,114 +1934,12 @@ impl RaiApp {
         self.log(self.status.clone());
     }
 
-    fn compare_revision(&mut self) {
-        let Some(baseline) = self.revision_baseline.as_ref() else {
-            self.status = "尚未建立版本基线，请先点击“设为基线”".into();
-            return;
-        };
-        if self.pending_load.is_some() || self.models.is_empty() || self.meshes.len() != self.models.len() {
-            self.status = "请先加载待比较的新版本模型".into();
-            return;
-        }
-        let old: Vec<ModelGeometry<'_>> = baseline.iter().map(|m| ModelGeometry::from_parts(&m.name, &m.hierarchy_keys, m.bounds, &m.mesh)).collect();
-        let new = self.current_model_views();
-        let options = self.revision_diff_options();
-        let report = coordination::revision_diff::diff_models_with_metadata(
-            &old, &[], &new, &[], &options, "基线", "当前版本");
-        let added = report.added();
-        let removed = report.removed();
-        let modified = report.modified();
-        let unchanged = report.unchanged();
-        self.revision_diff_report = Some(report);
-        self.revision_diff_view = 0;
-        self.status = format!("版本比较完成：新增 {added}，删除 {removed}，修改 {modified}，未变化 {unchanged}");
-        self.log(self.status.clone());
-    }
 
     /// Export the baseline/revision difference report, mirroring NwcIO Compatibility's
     /// NwcDiffReport.SaveJson / SaveBcf. Uses the property/transform-aware diff so the
     /// exported report carries geometry, transform and property changes.
-    fn export_revision_diff(&mut self, format: &str) {
-        let Some(baseline) = self.revision_baseline.clone() else {
-            self.status = "尚未建立版本基线，请先点击“设为基线”".into();
-            return;
-        };
-        if self.pending_load.is_some() || self.models.is_empty() || self.meshes.len() != self.models.len() {
-            self.status = "请先加载待比较的新版本模型".into();
-            return;
-        }
-        let old_views: Vec<ModelGeometry<'_>> = baseline.iter()
-            .map(|m| ModelGeometry::from_parts(&m.name, &m.hierarchy_keys, m.bounds, &m.mesh))
-            .collect();
-        let new_views = self.current_model_views();
-        let diff_options = self.revision_diff_options();
-        let report = coordination::revision_diff::diff_models_with_metadata(
-            &old_views, &[], &new_views, &[], &diff_options, "基线", "当前版本");
-        let (extension, filter, filename) = match format {
-            "BCF" => ("bcfzip", "BCF 2.1 差异问题包", "revision-diff.bcfzip"),
-            _ => ("json", "差异报告 JSON", "revision-diff.json"),
-        };
-        let Some(path) = rfd::FileDialog::new().add_filter(filter, &[extension])
-            .set_file_name(filename).save_file() else { return; };
-        let content: Result<Vec<u8>, String> = match format {
-            "BCF" => report.export_bcf21(&old_views, &new_views),
-            _ => Ok(report.to_json().into_bytes()),
-        };
-        let result = content.and_then(|bytes| {
-            std::fs::write(&path, &bytes).map_err(|e| format!("写入差异报告失败：{e}"))?;
-            Ok(bytes.len())
-        });
-        self.status = match result {
-            Ok(size) => format!("差异报告（{format}）已导出：{} bytes", size),
-            Err(error) => format!("差异报告导出失败：{error}"),
-        };
-        self.log(self.status.clone());
-    }
 
-    fn import_timeliner(&mut self) {
-        let Some(path) = rfd::FileDialog::new().add_filter("TimeLiner / Project schedule", &["xml", "xer", "csv"]).pick_file() else { return; };
-        let result = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|data| {
-            match path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
-                "xer" => coordination::timeliner_exchange::read_primavera_xer(&data),
-                "csv" => coordination::timeliner_exchange::read_timeliner_csv(&data),
-                // Both Navisworks and MS Project schedules use .xml; sniff the root element
-                // so an MS Project XML import is not misparsed as a Navisworks schedule.
-                _ => {
-                    let trimmed = data.trim_start();
-                    if trimmed.contains("<Project") && trimmed.contains("schemas.microsoft.com/project") {
-                        read_ms_project_xml(&data)
-                    } else {
-                        TimeLinerSchedule::read_navisworks_xml(&data)
-                    }
-                }
-            }
-        });
-        match result {
-            Ok(schedule) => {
-                let count = schedule.flatten().len();
-                self.timeliner_schedule = schedule;
-                self.status = format!("TimeLiner 导入完成：{} 个任务", count);
-            }
-            Err(error) => self.status = format!("TimeLiner 导入失败：{error}"),
-        }
-        self.log(self.status.clone());
-    }
 
-    fn export_timeliner(&mut self, format: &str) {
-        let (extension, filter, content) = match format {
-            "MS Project XML" => ("xml", "MS Project XML", write_ms_project_xml(&self.timeliner_schedule)),
-            "Primavera XER" => ("xer", "Primavera XER", write_primavera_xer(&self.timeliner_schedule)),
-            "CSV" => ("csv", "TimeLiner CSV", write_timeliner_csv(&self.timeliner_schedule)),
-            _ => ("xml", "Navisworks TimeLiner XML", self.timeliner_schedule.write_navisworks_xml()),
-        };
-        let Some(path) = rfd::FileDialog::new().add_filter(filter, &[extension]).set_file_name(format!("timeliner.{extension}")).save_file() else { return; };
-        let result = std::fs::write(&path, content.as_bytes());
-        self.status = match result {
-            Ok(()) => format!("TimeLiner {} 导出完成：{}", format, path.display()),
-            Err(error) => format!("TimeLiner 导出失败：{error}"),
-        };
-        self.log(self.status.clone());
-    }
 
     fn save_project(&mut self) {
         let Some(source) = self.current_file.as_ref() else {
@@ -3307,21 +2168,6 @@ impl RaiApp {
 
     /// Center the camera on a reported clash cluster without implying that its
     /// contact-point bounds are a physical penetration volume.
-    fn fit_clash_pair(&mut self, index: usize) {
-        let Some(pair) = self.clash_pairs.get(index) else { return; };
-        let center = DVec3::new(pair.centroid.x, pair.centroid.y, pair.centroid.z);
-        let cluster_size = pair.bounds.map_or(0.0, |bounds| {
-            DVec3::new(bounds.max.x - bounds.min.x,
-                bounds.max.y - bounds.min.y,
-                bounds.max.z - bounds.min.z).length()
-        });
-        let model_scale = self.model_bounds().map_or(1.0, |(min, max)| (max - min).length());
-        self.camera.target = center;
-        self.camera.distance = (cluster_size * 4.0).max(model_scale * 0.04).max(1.0);
-        self.grid_dirty = true;
-        self.geometry_dirty = true;
-        self.render_dirty = true;
-    }
 
     fn set_standard_view(&mut self, view: &str) {
         match view {
@@ -4891,16 +3737,8 @@ mod model_tree_tests {
     }
 
     #[test]
-    fn clash_discipline_classifier_recognizes_common_model_labels() {
-        assert_eq!(RaiApp::classify_clash_discipline(&["project.rvt".into(), "Structural Framing".into()], "Beam 01"), "结构");
-        assert_eq!(RaiApp::classify_clash_discipline(&["project.rvt".into(), "HVAC Ducts".into()], "Duct 01"), "机电");
-        assert_eq!(RaiApp::classify_clash_discipline(&["project.rvt".into(), "Architectural Walls".into()], "Wall 01"), "建筑");
-    }
 
     #[test]
-    fn clash_discipline_classifier_falls_back_to_source_model_not_fake_discipline() {
-        assert_eq!(RaiApp::classify_clash_discipline(&["plant.rvm".into(), "Unit A".into()], "Geometry 01"), "模型：plant.rvm");
-    }
 
     #[test]
     fn same_parent_duplicate_names_keep_distinct_source_nodes() {
