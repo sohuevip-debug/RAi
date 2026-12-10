@@ -26,6 +26,14 @@ pub enum FeatureOutput {
 /// changing CadDocument, FeatureDefinition, or the .rai persistence schema.
 pub trait CadKernel {
     fn extrude_sketch(&self, sketch: &SketchDefinition, depth_mm: f64) -> Result<Solid, String>;
+
+    fn revolve_sketch(
+        &self,
+        sketch: &SketchDefinition,
+        axis_origin: [f64; 3],
+        axis_direction: [f64; 3],
+        angle_radians: f64,
+    ) -> Result<Solid, String>;
 }
 
 /// Current local OCCT adapter, implemented through RAi's cadrum dependency.
@@ -56,12 +64,43 @@ impl CadKernel for CadrumKernel {
         }
         Ok(solid)
     }
+
+    fn revolve_sketch(
+        &self,
+        sketch: &SketchDefinition,
+        axis_origin: [f64; 3],
+        axis_direction: [f64; 3],
+        angle_radians: f64,
+    ) -> Result<Solid, String> {
+        if !angle_radians.is_finite() || angle_radians <= 0.0 || angle_radians > std::f64::consts::TAU + 1.0e-9 {
+            return Err("旋转角度必须在 (0, 360°] 范围内。".into());
+        }
+        let origin = DVec3::from_array(axis_origin);
+        let direction = DVec3::from_array(axis_direction);
+        if !origin.is_finite() || !direction.is_finite() || direction.length_squared() <= 1.0e-20 {
+            return Err("旋转轴必须具有有限原点和非零方向。".into());
+        }
+        let profile = evaluate_profile(sketch)?;
+        let edges = build_profile_edges(&profile)?;
+        let solid = Solid::revolve(&edges, origin, direction.normalize(), angle_radians)
+            .map_err(|error| format!("OCCT 旋转失败：{error:?}"))?
+            .color("#8aa9c9");
+        if !solid.is_valid() {
+            return Err("OCCT 旋转结果未通过 B-Rep 拓扑有效性检查".into());
+        }
+        let volume = solid.volume();
+        if !volume.is_finite() || volume <= 0.0 {
+            return Err(format!("OCCT 旋转结果体积无效：{volume}"));
+        }
+        Ok(solid)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum FeatureEvaluatorKind {
     Sketch,
     Extrude,
+    Revolve,
 }
 
 type Evaluator = fn(
@@ -87,6 +126,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
         };
         registry.register(FeatureEvaluatorKind::Sketch, evaluate_sketch);
         registry.register(FeatureEvaluatorKind::Extrude, evaluate_extrude);
+        registry.register(FeatureEvaluatorKind::Revolve, evaluate_revolve);
         registry
     }
 
@@ -104,6 +144,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
             let kind = match &feature.definition {
                 FeatureDefinition::Sketch { .. } => FeatureEvaluatorKind::Sketch,
                 FeatureDefinition::Extrude { .. } => FeatureEvaluatorKind::Extrude,
+                FeatureDefinition::Revolve { .. } => FeatureEvaluatorKind::Revolve,
                 _ => return Err(format!(
                     "Feature '{}' has no registered native evaluator yet.", feature.id.0
                 )),
@@ -191,4 +232,33 @@ pub fn recompute_document(document: &CadDocument) -> Result<Solid, String> {
     document.validate().map_err(|error| error.to_string())?;
     let kernel = CadrumKernel;
     FeatureEvaluatorRegistry::new(&kernel).evaluate_document(document)
+}
+
+
+fn evaluate_revolve(
+    feature: &FeatureNode,
+    inputs: &HashMap<FeatureId, FeatureOutput>,
+    kernel: &dyn CadKernel,
+) -> Result<FeatureOutput, String> {
+    let FeatureDefinition::Revolve { profile, axis, angle } = &feature.definition else {
+        return Err(format!("Feature '{}' is not a Revolve.", feature.id.0));
+    };
+    let angle_radians = match angle {
+        ParameterValue::Scalar { value, unit: ParameterUnit::Degree }
+            if value.is_finite() && *value > 0.0 => value.to_radians(),
+        ParameterValue::Scalar { value, unit: ParameterUnit::Radian }
+            if value.is_finite() && *value > 0.0 => *value,
+        ParameterValue::Expression(_) => {
+            return Err("旋转角度表达式必须先由参数表达式系统求值。".into());
+        }
+        _ => return Err("旋转角度必须是有效的正角度参数。".into()),
+    };
+    let sketch = match inputs.get(profile) {
+        Some(FeatureOutput::Sketch(sketch)) => sketch,
+        Some(FeatureOutput::Solid(_)) => return Err("旋转输入必须是草图。".into()),
+        None => return Err(format!("旋转引用的草图 '{}' 尚未求值。", profile.0)),
+    };
+    Ok(FeatureOutput::Solid(kernel.revolve_sketch(
+        sketch, axis.origin, axis.direction, angle_radians,
+    )?))
 }
