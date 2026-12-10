@@ -3530,8 +3530,14 @@ impl eframe::App for RaiApp {
                             ui.add(egui::DragValue::new(&mut self.native_pocket_depth)
                                 .speed(0.5).range(0.001..=1_000_000.0).suffix(" mm"));
                             let can_create_or_edit_pocket =
-                                self.native_modeling.document.features.len() == 2
-                                || self.native_modeling.document.features.len() == 4;
+                                (self.native_modeling.document.features.len() == 2
+                                    && self.native_modeling.document.features.contains_key(
+                                        &cad::FeatureId::new("extrude-main")
+                                    ))
+                                || (self.native_modeling.document.features.len() == 4
+                                    && self.native_modeling.document.features.contains_key(
+                                        &cad::FeatureId::new("pocket-main")
+                                    ));
                             if ui.add_enabled(
                                 can_create_or_edit_pocket,
                                 egui::Button::new("创建 / 更新 Pocket")
