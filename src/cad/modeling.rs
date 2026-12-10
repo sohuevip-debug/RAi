@@ -13,6 +13,8 @@ const EXTRUDE_ID: &str = "extrude-main";
 const REVOLVE_ID: &str = "revolve-main";
 const POCKET_SKETCH_ID: &str = "z-pocket-sketch";
 const POCKET_ID: &str = "pocket-main";
+const FILLET_ID: &str = "fillet-main";
+const CHAMFER_ID: &str = "chamfer-main";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RectExtrudeParameters {
@@ -317,6 +319,73 @@ impl NativeModelingSession {
         }
     }
 
+    /// Append a native OCCT Fillet to the current Body tip using transient edge indices.
+    /// The indices are immediately converted to persistent RAi geometric references.
+    pub fn create_fillet(&mut self, edge_indices: &[usize], radius_mm: f64) -> Result<Solid, String> {
+        validate_depth(radius_mm)?;
+        self.validate_supported_document()?;
+        if self.document.features.contains_key(&FeatureId::new(FILLET_ID)) {
+            return Err("当前原生文档已有 Fillet；请先撤销该特征再重新创建。".into());
+        }
+        let before = self.document.clone();
+        let result = (|| {
+            let body_id = BodyId::new(BODY_ID);
+            let source = self.document.bodies.get(&body_id)
+                .and_then(|body| body.tip.clone()).ok_or("原生主体没有末端实体特征")?;
+            let edges = self.capture_current_edge_references(edge_indices)?;
+            let id = FeatureId::new(FILLET_ID);
+            self.document.features.insert(id.clone(), FeatureNode {
+                id: id.clone(), body: body_id.clone(), name: format!("圆角（R {radius_mm:.3} mm）"),
+                definition: FeatureDefinition::Fillet {
+                    source, radius: ParameterValue::Scalar { value: radius_mm, unit: ParameterUnit::Millimeter }, edges,
+                },
+                suppressed: false, state: FeatureState::UpToDate, last_error: None,
+            });
+            self.document.bodies.get_mut(&body_id).ok_or("原生文档缺少主体 Body")?.tip = Some(id);
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.validate_supported_document()?;
+            self.rebuild_current_solid()
+        })();
+        match result {
+            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
+            Err(error) => { self.document = before; Err(error) }
+        }
+    }
+
+    /// Append a native OCCT Chamfer to the current Body tip.
+    pub fn create_chamfer(&mut self, edge_indices: &[usize], distance_mm: f64) -> Result<Solid, String> {
+        validate_depth(distance_mm)?;
+        self.validate_supported_document()?;
+        if self.document.features.contains_key(&FeatureId::new(CHAMFER_ID)) {
+            return Err("当前原生文档已有 Chamfer；请先撤销该特征再重新创建。".into());
+        }
+        let before = self.document.clone();
+        let result = (|| {
+            let body_id = BodyId::new(BODY_ID);
+            let source = self.document.bodies.get(&body_id)
+                .and_then(|body| body.tip.clone()).ok_or("原生主体没有末端实体特征")?;
+            let edges = self.capture_current_edge_references(edge_indices)?;
+            let id = FeatureId::new(CHAMFER_ID);
+            self.document.features.insert(id.clone(), FeatureNode {
+                id: id.clone(), body: body_id.clone(), name: format!("倒角（{distance_mm:.3} mm）"),
+                definition: FeatureDefinition::Chamfer {
+                    source, distance: ParameterValue::Scalar { value: distance_mm, unit: ParameterUnit::Millimeter }, edges,
+                },
+                suppressed: false, state: FeatureState::UpToDate, last_error: None,
+            });
+            self.document.bodies.get_mut(&body_id).ok_or("原生文档缺少主体 Body")?.tip = Some(id);
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.validate_supported_document()?;
+            self.rebuild_current_solid()
+        })();
+        match result {
+            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
+            Err(error) => { self.document = before; Err(error) }
+        }
+    }
+
     pub fn solve_and_update_sketch(
         &mut self, sketch: SketchDefinition, depth: f64,
     ) -> Result<(Solid, super::solver::SketchSolveReport), String> {
@@ -605,14 +674,42 @@ impl NativeModelingSession {
     fn validate_supported_document(&self) -> Result<(), String> {
         self.document.validate().map_err(|error| error.to_string())?;
         if self.document.features.is_empty() && self.document.bodies.is_empty() { return Ok(()); }
-        let has_pocket = self.document.features.len() == 4;
-        let has_revolve = self.document.features.len() == 2 && self.document.features.contains_key(&FeatureId::new(REVOLVE_ID));
-        if self.document.bodies.len() != 1 || (self.document.features.len() != 2 && !has_pocket) {
-            return Err("当前建模闭环支持单主体 Sketch → Extrude / Revolve，以及可选的一个 Pocket 特征".into());
+        if self.document.bodies.len() != 1 {
+            return Err("当前建模闭环仅支持一个原生 Body。".into());
         }
         let body = self.document.bodies.get(&BodyId::new(BODY_ID)).ok_or("原生文档缺少主体 Body")?;
-        let expected_tip = if has_pocket { POCKET_ID } else if has_revolve { REVOLVE_ID } else { EXTRUDE_ID };
-        if body.tip.as_ref().map_or(true, |tip| tip.0 != expected_tip) { return Err("主体 Body 的末端特征与当前建模链不匹配".into()); }
+        let has_revolve = self.document.features.contains_key(&FeatureId::new(REVOLVE_ID));
+        let has_pocket = self.document.features.contains_key(&FeatureId::new(POCKET_ID));
+        let base_order = if has_pocket {
+            vec![FeatureId::new(SKETCH_ID), FeatureId::new(EXTRUDE_ID), FeatureId::new(POCKET_SKETCH_ID), FeatureId::new(POCKET_ID)]
+        } else if has_revolve {
+            vec![FeatureId::new(SKETCH_ID), FeatureId::new(REVOLVE_ID)]
+        } else {
+            vec![FeatureId::new(SKETCH_ID), FeatureId::new(EXTRUDE_ID)]
+        };
+        let mut expected_order = base_order;
+        let base_tip = expected_order.last().cloned().ok_or("基础特征链为空")?;
+        let mut modifier_tip = base_tip;
+        for (id, kind) in [(FILLET_ID, 0_u8), (CHAMFER_ID, 1_u8)] {
+            if let Some(node) = self.document.features.get(&FeatureId::new(id)) {
+                let source = match &node.definition {
+                    FeatureDefinition::Fillet { source, .. } if kind == 0 => source,
+                    FeatureDefinition::Chamfer { source, .. } if kind == 1 => source,
+                    _ => return Err(format!("特征 {id} 的定义类型不匹配")),
+                };
+                if source != &modifier_tip || node.body != body.id {
+                    return Err(format!("特征 {id} 必须引用当前末端实体特征"));
+                }
+                modifier_tip = node.id.clone();
+                expected_order.push(node.id.clone());
+            }
+        }
+        if self.document.features.len() != expected_order.len() {
+            return Err("当前原生文档包含尚未支持的特征类型或特征链结构。".into());
+        }
+        if body.tip.as_ref() != Some(&modifier_tip) {
+            return Err("主体 Body 的末端特征与当前建模链不匹配".into());
+        }
         let sketch_node = self.document.features.get(&FeatureId::new(SKETCH_ID)).ok_or("原生文档缺少草图轮廓")?;
         if sketch_node.body != body.id { return Err("草图特征的 Body 归属不匹配".into()); }
         let FeatureDefinition::Sketch { sketch } = &sketch_node.definition else { return Err("草图特征类型不匹配".into()); };
@@ -632,6 +729,7 @@ impl NativeModelingSession {
             let _ = self.current_extrusion_depth()?;
         }
         if has_pocket {
+            if has_revolve { return Err("当前版本不支持在 Revolve 后直接添加 Pocket。".into()); }
             let pocket_sketch_node = self.document.features.get(&FeatureId::new(POCKET_SKETCH_ID)).ok_or("原生文档缺少 Pocket 草图")?;
             let pocket_node = self.document.features.get(&FeatureId::new(POCKET_ID)).ok_or("原生文档缺少 Pocket 特征")?;
             if pocket_sketch_node.body != body.id || pocket_node.body != body.id { return Err("Pocket 特征的 Body 归属不匹配".into()); }
@@ -645,14 +743,9 @@ impl NativeModelingSession {
             }
         }
         let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
-        let expected_order = if has_pocket {
-            vec![FeatureId::new(SKETCH_ID), FeatureId::new(EXTRUDE_ID), FeatureId::new(POCKET_SKETCH_ID), FeatureId::new(POCKET_ID)]
-        } else if has_revolve {
-            vec![FeatureId::new(SKETCH_ID), FeatureId::new(REVOLVE_ID)]
-        } else {
-            vec![FeatureId::new(SKETCH_ID), FeatureId::new(EXTRUDE_ID)]
-        };
-        if plan.ordered_features != expected_order { return Err("原生文档特征依赖顺序不符合当前建模链".into()); }
+        if plan.ordered_features != expected_order {
+            return Err("原生文档特征依赖顺序不符合当前建模链".into());
+        }
         Ok(())
     }
 
