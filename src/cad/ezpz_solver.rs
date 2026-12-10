@@ -351,7 +351,7 @@ mod tests {
             }],
         };
         let (solved, report) = solve_sketch(&sketch).unwrap();
-        let SketchEntityGeometry::Line { start, end } = solved.entities[0].geometry else { panic!("expected line") };
+        let SketchEntityGeometry::Line { start, end } = &solved.entities[0].geometry else { panic!("expected line") };
         assert!((start[1] - end[1]).abs() < 1.0e-6);
         assert_eq!(report.backend, "Zoo EZPZ");
         assert!(report.degrees_of_freedom.is_none());
