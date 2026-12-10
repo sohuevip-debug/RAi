@@ -2,6 +2,7 @@
 
 pub mod cad;
 use cad::modeling::{NativeModelingSession, RectExtrudeParameters};
+use cad::feature::TopologyReference;
 use cad::AxisReference;
 use cadrum::{DVec3, Mesh, Solid};
 use eframe::egui::{self, Color32, PaintCallbackInfo, Pos2, Rect, Sense, Vec2};
@@ -887,6 +888,9 @@ struct RaiApp {
     selected_model: Option<usize>,
     selected_face: Option<u64>,
     selected_edge: Option<usize>,
+    /// Captured persistent reference for the currently selected native B-Rep edge.
+    /// The explorer index is transient and is never persisted into the .rai document.
+    native_selected_edge_reference: Option<TopologyReference>,
     edge_selection_mode: bool,
     current_file: Option<PathBuf>,
     log: Vec<String>,
@@ -966,6 +970,7 @@ impl RaiApp {
             selected_model: None,
             selected_face: None,
             selected_edge: None,
+            native_selected_edge_reference: None,
             edge_selection_mode: false,
             current_file: None,
             log: vec!["RAi Rust CAD application started.".into()],
@@ -1114,6 +1119,7 @@ impl RaiApp {
         self.selected_model = Some(0);
         self.selected_face = None;
         self.selected_edge = None;
+        self.native_selected_edge_reference = None;
         self.rebuild_mesh();
         self.fit_all();
     }
@@ -2552,8 +2558,12 @@ impl RaiApp {
 
     fn pick_edge(&self, rect: Rect, screen_pos: Pos2) -> Option<usize> {
         let model_index = self.selected_model?;
-        if !self.models.get(model_index)?.visible { return None; }
-        let mesh = self.meshes.get(model_index)?;
+        let model = self.models.get(model_index)?;
+        if !model.visible { return None; }
+        // Pick against the actual OCCT edge explorer, not Mesh.edges. The latter
+        // is a flattened display polyline stream and cannot reliably preserve an
+        // edge index when a degenerate edge has no tessellation points.
+        let solid = model.solid.as_ref()?;
         let aspect = (rect.width() / rect.height().max(1.0)).max(0.01);
         let radius = self.model_bounds()
             .map(|(min, max)| (max - min).length() * 0.5)
@@ -2569,30 +2579,36 @@ impl RaiApp {
                 rect.top() + ((1.0 - ndc.y as f32) * 0.5) * rect.height(),
             ))
         };
-        let mut previous: Option<DVec3> = None;
-        let mut edge_index = 0usize;
+        let tessellation = cadrum::Tessellation {
+            deflection_linear: 0.0008,
+            deflection_angular: 0.15,
+            relative_linear: true,
+        };
         let mut nearest = 9.0f32;
         let mut selected = None;
-        for point in &mesh.edges {
-            if !point.is_finite() { previous = None; continue; }
-            if let Some(last) = previous {
-                if let (Some(a), Some(b)) = (project(last), project(*point)) {
-                    let segment = b - a;
-                    let length_sq = segment.length_sq();
-                    let t = if length_sq > 1.0e-6 {
-                        ((screen_pos - a).dot(segment) / length_sq).clamp(0.0, 1.0)
-                    } else { 0.0 };
-                    let distance = screen_pos.distance(a + segment * t);
-                    if distance < nearest {
-                        nearest = distance;
-                        selected = Some(edge_index);
-                    }
+        for (edge_index, edge) in solid.iter_edge().enumerate() {
+            let points = edge.approximation_segments(tessellation);
+            for pair in points.windows(2) {
+                let (Some(a), Some(b)) = (project(pair[0]), project(pair[1])) else { continue };
+                let segment = b - a;
+                let length_sq = segment.length_sq();
+                let t = if length_sq > 1.0e-6 {
+                    ((screen_pos - a).dot(segment) / length_sq).clamp(0.0, 1.0)
+                } else { 0.0 };
+                let distance = screen_pos.distance(a + segment * t);
+                if distance < nearest {
+                    nearest = distance;
+                    selected = Some(edge_index);
                 }
-                edge_index += 1;
             }
-            previous = Some(*point);
         }
         selected
+    }
+
+    fn is_native_model_active(&self) -> bool {
+        !self.native_modeling.document.features.is_empty()
+            && self.ir_document.is_none()
+            && self.source_brep.is_none()
     }
 
     fn draw_viewport(&mut self, ui: &mut egui::Ui) {
@@ -2604,6 +2620,7 @@ impl RaiApp {
                 if ui.small_button("清除选择").clicked() {
                     self.selected_face = None;
                     self.selected_edge = None;
+                    self.native_selected_edge_reference = None;
                     if let Some(index) = self.selected_model { self.mark_model_dirty(index); }
                     self.geometry_dirty = true;
                     self.render_dirty = true;
@@ -2737,9 +2754,22 @@ impl RaiApp {
                 if self.edge_selection_mode {
                     self.selected_edge = self.pick_edge(rect, pos);
                     self.selected_face = None;
-                    self.status = self.selected_edge
-                        .map(|edge| format!("已选择 Edge #{edge}"))
-                        .unwrap_or_else(|| "未选中拓扑边".into());
+                    self.native_selected_edge_reference = None;
+                    self.status = if let Some(edge_index) = self.selected_edge {
+                        if self.is_native_model_active() {
+                            match self.native_modeling.capture_current_edge_references(&[edge_index]) {
+                                Ok(mut references) => {
+                                    self.native_selected_edge_reference = references.pop();
+                                    format!("已选择原生 B-Rep Edge #{edge_index}；持久拓扑引用已捕获")
+                                }
+                                Err(error) => format!("已命中 Edge #{edge_index}，但持久引用捕获失败：{error}"),
+                            }
+                        } else {
+                            format!("已选择 B-Rep Edge #{edge_index}（导入模型，不写入原生特征历史）")
+                        }
+                    } else {
+                        "未选中拓扑边".into()
+                    };
                 } else {
                     self.selected_face = self.pick_face(rect, pos);
                     self.selected_edge = None;
