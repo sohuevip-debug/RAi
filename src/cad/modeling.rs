@@ -156,6 +156,7 @@ impl NativeModelingSession {
     }
 
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
+        self.validate_supported_document()?;
         let json = self.document.to_json().map_err(|error| error.to_string())?;
         std::fs::write(path, json).map_err(|error| format!("保存 .rai 文件失败：{error}"))
     }
@@ -164,12 +165,14 @@ impl NativeModelingSession {
         let json = std::fs::read_to_string(path).map_err(|error| format!("读取 .rai 文件失败：{error}"))?;
         let document = CadDocument::from_json(&json).map_err(|error| error.to_string())?;
         let mut session = Self { document, undo: Vec::new(), redo: Vec::new() };
+        session.validate_supported_document()?;
         let parameters = session.current_parameters()?;
         let solid = session.rebuild_current_solid()?;
         Ok((session, solid, parameters))
     }
 
     pub fn current_parameters(&self) -> Result<RectExtrudeParameters, String> {
+        self.validate_supported_document()?;
         let sketch = self.document.features.get(&FeatureId::new(SKETCH_ID))
             .ok_or("文档中没有矩形草图")?;
         let FeatureDefinition::Sketch { sketch } = &sketch.definition else {
@@ -178,9 +181,12 @@ impl NativeModelingSession {
         let (width, height) = rectangle_dimensions(sketch)?;
         let extrude = self.document.features.get(&FeatureId::new(EXTRUDE_ID))
             .ok_or("文档中没有拉伸特征")?;
-        let FeatureDefinition::Extrude { distance, .. } = &extrude.definition else {
+        let FeatureDefinition::Extrude { profile, distance, symmetric } = &extrude.definition else {
             return Err("拉伸特征类型不匹配".into());
         };
+        if profile.0 != SKETCH_ID || *symmetric {
+            return Err("当前拉伸必须引用唯一矩形草图，并使用单向拉伸".into());
+        }
         let depth = match distance {
             ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } => *value,
             _ => return Err("当前拉伸深度不是毫米数值参数".into()),
@@ -188,6 +194,36 @@ impl NativeModelingSession {
         let parameters = RectExtrudeParameters { width, height, depth };
         validate_parameters(parameters)?;
         Ok(parameters)
+    }
+
+    fn validate_supported_document(&self) -> Result<(), String> {
+        self.document.validate().map_err(|error| error.to_string())?;
+        if self.document.features.is_empty() && self.document.bodies.is_empty() {
+            return Ok(());
+        }
+        if self.document.bodies.len() != 1 || self.document.features.len() != 2 {
+            return Err("当前建模闭环仅支持一个实体、一个矩形草图和一个拉伸特征".into());
+        }
+        let body = self.document.bodies.get(&BodyId::new(BODY_ID))
+            .ok_or("原生文档缺少主体 Body")?;
+        if body.tip.as_ref().is_none_or(|tip| tip.0 != EXTRUDE_ID) {
+            return Err("主体 Body 的末端特征不是当前拉伸特征".into());
+        }
+        let sketch = self.document.features.get(&FeatureId::new(SKETCH_ID))
+            .ok_or("原生文档缺少矩形草图")?;
+        let extrude = self.document.features.get(&FeatureId::new(EXTRUDE_ID))
+            .ok_or("原生文档缺少拉伸特征")?;
+        if !matches!(sketch.definition, FeatureDefinition::Sketch { .. })
+            || !matches!(extrude.definition, FeatureDefinition::Extrude { .. })
+            || sketch.body != body.id || extrude.body != body.id
+        {
+            return Err("原生文档特征类型或 Body 归属不匹配".into());
+        }
+        let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
+        if plan.ordered_features != [FeatureId::new(SKETCH_ID), FeatureId::new(EXTRUDE_ID)] {
+            return Err("原生文档特征依赖顺序不符合 Sketch → Extrude".into());
+        }
+        Ok(())
     }
 
     fn rebuild_current_solid(&mut self) -> Result<Solid, String> {
@@ -283,4 +319,67 @@ fn rectangle_dimensions(sketch: &SketchDefinition) -> Result<(f64, f64), String>
         return Err("草图不是有效的轴对齐矩形轮廓".into());
     }
     Ok((width, height))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rectangle_extrusion_builds_exact_solid_with_expected_volume() {
+        let mut session = NativeModelingSession::new();
+        let parameters = RectExtrudeParameters { width: 80.0, height: 55.0, depth: 35.0 };
+        let solid = session.create_rectangle_extrusion(parameters).unwrap();
+        assert!((solid.volume() - 154_000.0).abs() < 1.0e-6);
+        assert_eq!(session.document.features.len(), 2);
+        assert_eq!(session.document.revision, 1);
+    }
+
+    #[test]
+    fn dimension_edit_recompute_undo_and_redo_restore_exact_geometry() {
+        let mut session = NativeModelingSession::new();
+        let first = RectExtrudeParameters { width: 80.0, height: 55.0, depth: 35.0 };
+        let second = RectExtrudeParameters { width: 100.0, height: 60.0, depth: 20.0 };
+        let original = session.create_rectangle_extrusion(first).unwrap();
+        let edited = session.edit_dimensions(second).unwrap();
+        assert!((edited.volume() - 120_000.0).abs() < 1.0e-6);
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - original.volume()).abs() < 1.0e-6);
+        let redone = session.redo().unwrap().unwrap();
+        assert!((redone.volume() - edited.volume()).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn failed_parameter_edit_does_not_mutate_document_or_history() {
+        let mut session = NativeModelingSession::new();
+        let initial = RectExtrudeParameters::default();
+        session.create_rectangle_extrusion(initial).unwrap();
+        let before = session.document.clone();
+        let invalid = RectExtrudeParameters { width: f64::NAN, ..initial };
+        assert!(session.edit_dimensions(invalid).is_err());
+        assert_eq!(session.document, before);
+        assert!(session.can_undo());
+        assert!(!session.can_redo());
+    }
+
+    #[test]
+    fn native_document_json_roundtrip_rebuilds_the_same_parameters() {
+        let mut session = NativeModelingSession::new();
+        let parameters = RectExtrudeParameters { width: 123.0, height: 45.0, depth: 67.0 };
+        session.create_rectangle_extrusion(parameters).unwrap();
+        let json = session.document.to_json().unwrap();
+        let document = CadDocument::from_json(&json).unwrap();
+        let restored = NativeModelingSession { document, undo: Vec::new(), redo: Vec::new() };
+        assert_eq!(restored.current_parameters().unwrap(), parameters);
+        assert!((restored.rebuild_current_solid().unwrap().volume() - 370_305.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn undoing_first_feature_returns_empty_document_and_redo_restores_it() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        assert!(session.undo().unwrap().is_none());
+        assert!(session.document.features.is_empty());
+        assert!(session.redo().unwrap().is_some());
+    }
 }
