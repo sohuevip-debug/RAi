@@ -94,7 +94,7 @@ The original domain foundation has since been connected to the first native mode
 
 - Added RAi-side NativeModelingSession in src/cad/modeling.rs.
 - Added a working desktop entry under AI建模 → 矩形拉伸 with width/height/depth inputs, create/update, undo/redo, and .rai save/open.
-- The session creates a native Sketch → Extrude feature graph, validates the rectangular profile and document dependencies, and creates an OCCT-backed exact rectangular prism through the existing cadrum Solid::cube API.
+- The session creates a native Sketch → Extrude feature graph, validates the rectangular profile and document dependencies, and creates an OCCT `BRepPrimAPI_MakePrism` exact rectangular prism through the existing cadrum Solid::cube API.
 - The exact solid is volume-checked, then tessellated for the existing viewport. The display mesh is not persisted as the source of truth.
 - Parameter edits are transactional. Undo/redo restore document snapshots and regenerate the exact solid. .rai reopen validates the native document and rebuilds geometry from feature parameters.
 - Added unit tests for volume, edit/rebuild, failed-edit rollback, JSON round-trip, undo and redo. Tests were authored but not run.
