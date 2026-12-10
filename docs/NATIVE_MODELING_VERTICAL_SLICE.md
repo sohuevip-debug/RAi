@@ -60,3 +60,26 @@ A mixed line/arc example can define a semicircular crown by connecting line endp
 - Imported cad-IR source models remain separate from the native authoring document. Native modeling does not mutate cad-IR source data.
 
 No build, test, or GitHub Actions workflow was run or created.
+
+
+## Sketch constraints (MitCad solver integration)
+
+RAi now uses the pinned MIT-licensed `mitcad-solver` crate as a numerical solver, while retaining RAi-owned sketch geometry, stable entity IDs, constraints, feature document, and OCCT rebuild. The solver is called through `src/cad/solver.rs`; it receives transient solver handles and returns updated RAi geometry. It never stores native document state or OCCT shapes.
+
+The profile editor accepts stable entity IDs and typed constraint records:
+
+```text
+L,base,0,0,80,0
+L,right,80,0,80,55
+L,top,80,55,0,55
+L,left,0,55,0,0
+K,horizontal,base
+K,vertical,right
+K,fixed,base
+```
+
+Press **约束求解并更新** to solve and rebuild the current solid transactionally. The status reports remaining degrees of freedom, iteration count and redundant constraints. A failed or conflicting solve does not replace the accepted model.
+
+Current mapped constraints: horizontal, vertical, parallel, perpendicular, equal, tangent, concentric, fixed, radius, diameter, line-line distance, line-line angle, and line endpoint coincidence. Coincident currently infers the nearest unambiguous endpoint pair from two line entities; explicit endpoint references are still needed for a production Sketcher interaction model. Expressions are not evaluated by the solver adapter yet. The adapter rejects unsupported geometry/constraint combinations rather than silently dropping them.
+
+The MitCad solver is pinned at `0aac068e57630ff8189792266a720de7d63dc0e8`; its MIT license is retained in `licenses/MITCAD-SOLVER-MIT.txt`. See [UPSTREAM_MODELING_REUSE_AUDIT.md](UPSTREAM_MODELING_REUSE_AUDIT.md) for the MitCad/FerroCAD component and licensing decisions.
