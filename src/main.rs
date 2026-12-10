@@ -1,6 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 pub mod cad;
+use cad::modeling::{NativeModelingSession, RectExtrudeParameters};
 use cadrum::{DVec3, Mesh, Solid};
 use eframe::egui::{self, Color32, PaintCallbackInfo, Pos2, Rect, Sense, Vec2};
 use egui_wgpu::{Callback, CallbackResources, CallbackTrait};
@@ -913,6 +914,9 @@ struct RaiApp {
     walk_mode: bool,
     walk_speed: f32,
     show_ai_workspace: bool,
+    show_native_modeler: bool,
+    native_modeling: NativeModelingSession,
+    native_parameters: RectExtrudeParameters,
 }
 
 impl RaiApp {
@@ -978,6 +982,9 @@ impl RaiApp {
             walk_mode: false,
             walk_speed: 1800.0,
             show_ai_workspace: false,
+            show_native_modeler: false,
+            native_modeling: NativeModelingSession::new(),
+            native_parameters: RectExtrudeParameters::default(),
         };
         startup_log("GPU pipelines initialized; empty CAD workspace is ready.");
         app.status = "就绪：请打开模型文件".into();
@@ -1057,6 +1064,126 @@ impl RaiApp {
         self.rebuild_mesh();
         self.fit_all();
         self.log("已创建示例实体。打开 STEP 文件可载入实际模型。");
+    }
+
+    fn apply_native_solid(&mut self, solid: Solid) {
+        let bounds = solid.bounding_box();
+        let volume = solid.volume();
+        let area = solid.area();
+        self.models.clear();
+        self.models.push(ModelItem {
+            hierarchy: vec!["RAi 原生零件".into()],
+            hierarchy_keys: vec!["rai-native-document".into()],
+            name: "矩形拉伸实体".into(),
+            solid: Some(solid.clone()),
+            visible: true,
+            suppressed: false,
+            bounds,
+            volume,
+            area,
+        });
+        self.face_details_by_model = vec![solid.iter_face().map(|face| (face.id(), FaceInfo {
+            area: face.area(), center: face.center(), ambiguous: false,
+        })).collect()];
+        self.source_brep = None;
+        self.ir_document = None;
+        self.ir_model_refs.clear();
+        self.ir_model_solids.clear();
+        self.ir_solids_by_geometry.clear();
+        self.ir_exact_geometries.clear();
+        self.model_tree_cache = None;
+        self.selected_model = Some(0);
+        self.selected_face = None;
+        self.selected_edge = None;
+        self.rebuild_mesh();
+        self.fit_all();
+    }
+
+    fn commit_native_extrusion(&mut self) {
+        let result = if self.native_modeling.document.features.is_empty() {
+            self.native_modeling.create_rectangle_extrusion(self.native_parameters)
+        } else {
+            self.native_modeling.edit_dimensions(self.native_parameters)
+        };
+        match result {
+            Ok(solid) => {
+                self.apply_native_solid(solid);
+                self.status = format!(
+                    "原生建模已提交：矩形 {:.3} × {:.3} mm，拉伸 {:.3} mm；OCCT 体积 {:.3} mm³",
+                    self.native_parameters.width, self.native_parameters.height,
+                    self.native_parameters.depth,
+                    self.models.first().map_or(0.0, |model| model.volume)
+                );
+                self.log(self.status.clone());
+            }
+            Err(error) => {
+                self.status = format!("建模失败，文档未提交：{error}");
+                self.log(self.status.clone());
+            }
+        }
+    }
+
+    fn undo_native_modeling(&mut self) {
+        match self.native_modeling.undo() {
+            Ok(solid) => {
+                if let Ok(parameters) = self.native_modeling.current_parameters() {
+                    self.native_parameters = parameters;
+                }
+                self.apply_native_solid(solid);
+                self.status = "已撤销上一步原生建模操作".into();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    fn redo_native_modeling(&mut self) {
+        match self.native_modeling.redo() {
+            Ok(solid) => {
+                if let Ok(parameters) = self.native_modeling.current_parameters() {
+                    self.native_parameters = parameters;
+                }
+                self.apply_native_solid(solid);
+                self.status = "已重做原生建模操作".into();
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    fn save_native_modeling(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("RAi 原生模型", &["rai"])
+            .set_file_name("part.rai")
+            .save_file()
+        else { return; };
+        match self.native_modeling.save(&path) {
+            Ok(()) => {
+                self.current_file = Some(path.clone());
+                self.status = format!("原生参数化文档已保存：{}", path.display());
+                self.log(self.status.clone());
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    fn open_native_modeling(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("RAi 原生模型", &["rai"])
+            .pick_file()
+        else { return; };
+        match NativeModelingSession::open(&path) {
+            Ok((session, solid, parameters)) => {
+                self.native_modeling = session;
+                self.native_parameters = parameters;
+                self.apply_native_solid(solid);
+                self.current_file = Some(path.clone());
+                self.status = format!("参数化文档已重建：{}", path.display());
+                self.log(self.status.clone());
+            }
+            Err(error) => {
+                self.status = format!("打开原生文档失败：{error}");
+                self.log(self.status.clone());
+            }
+        }
     }
 
     fn rebuild_mesh(&mut self) {
@@ -2992,6 +3119,9 @@ impl eframe::App for RaiApp {
                             3 => {
                                 ribbon_group(ui, "AI 建模", |ui| {
                                     ui.horizontal(|ui| {
+                                        if ribbon_button(ui, "▱\n矩形拉伸", "打开原生参数化矩形拉伸建模器") {
+                                            self.show_native_modeler = true;
+                                        }
                                         if ribbon_button(ui, "✦\nAI 工作台", "打开 AI 建模入口规划预览") {
                                             self.show_ai_workspace = true;
                                         }
@@ -3067,6 +3197,62 @@ impl eframe::App for RaiApp {
                         ui.label(egui::RichText::new(format!("RAi V{}", env!("CARGO_PKG_VERSION"))).strong());
                     });
                 });
+        }
+
+        if self.show_native_modeler {
+            let mut parameters = self.native_parameters;
+            let mut action = 0u8;
+            egui::Window::new("原生参数化建模 · 矩形草图 / 拉伸")
+                .open(&mut self.show_native_modeler)
+                .default_size([430.0, 330.0])
+                .resizable(false)
+                .show(ui.ctx(), |ui| {
+                    ui.label("草图平面：全局 XY · 闭合矩形轮廓");
+                    ui.label("长度单位：mm");
+                    ui.separator();
+                    egui::Grid::new("rai_native_extrude_parameters")
+                        .num_columns(2)
+                        .spacing([16.0, 10.0])
+                        .show(ui, |ui| {
+                            ui.label("宽度");
+                            ui.add(egui::DragValue::new(&mut parameters.width).speed(0.5).range(0.001..=1_000_000.0).suffix(" mm"));
+                            ui.end_row();
+                            ui.label("高度");
+                            ui.add(egui::DragValue::new(&mut parameters.height).speed(0.5).range(0.001..=1_000_000.0).suffix(" mm"));
+                            ui.end_row();
+                            ui.label("拉伸深度");
+                            ui.add(egui::DragValue::new(&mut parameters.depth).speed(0.5).range(0.001..=1_000_000.0).suffix(" mm"));
+                            ui.end_row();
+                        });
+                    ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("创建 / 更新实体").clicked() { action = 1; }
+                        if ui.add_enabled(self.native_modeling.can_undo(), egui::Button::new("撤销")).clicked() { action = 2; }
+                        if ui.add_enabled(self.native_modeling.can_redo(), egui::Button::new("重做")).clicked() { action = 3; }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("保存 .rai").clicked() { action = 4; }
+                        if ui.button("打开 .rai").clicked() { action = 5; }
+                    });
+                    ui.separator();
+                    if self.native_modeling.document.features.is_empty() {
+                        ui.label("尚未创建原生特征。创建后会生成 Sketch → Extrude 两级特征历史。");
+                    } else {
+                        ui.label(format!("文档修订：{}", self.native_modeling.document.revision));
+                        ui.label("特征树：草图（矩形） → 拉伸");
+                        ui.label(format!("当前实体体积：{:.3} mm³", self.models.first().map_or(0.0, |model| model.volume)));
+                    }
+                    ui.label(egui::RichText::new("当前闭环范围：轴对齐矩形草图；参数编辑后重建 OCCT 精确实体。").weak().size(11.0));
+                });
+            self.native_parameters = parameters;
+            match action {
+                1 => self.commit_native_extrusion(),
+                2 => self.undo_native_modeling(),
+                3 => self.redo_native_modeling(),
+                4 => self.save_native_modeling(),
+                5 => self.open_native_modeling(),
+                _ => {}
+            }
         }
 
         if self.show_ai_workspace {
