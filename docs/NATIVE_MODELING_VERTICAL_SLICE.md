@@ -35,7 +35,7 @@ A mixed line/arc example can define a semicircular crown by connecting line endp
 
 ## Implemented topology and geometry
 
-- The current UI creation path produces one native Body, one Sketch and one Extrude feature. The document evaluator additionally supports persisted Revolve features; a dedicated Revolve creation command/UI is still pending.
+- The current base creation path produces one native Body, one Sketch and one Extrude feature. The evaluator also supports Revolve and one top-face Pocket feature; Revolve creation UI and repeated/multi-stage Pocket operations are still pending.
 - Multiple disconnected closed wires in one sketch, with automatic endpoint-based loop assembly.
 - Mixed straight-line and circular-arc loops; standalone full-circle loops.
 - One outer material boundary plus multiple direct inner holes.
@@ -45,6 +45,16 @@ A mixed line/arc example can define a semicircular crown by connecting line endp
 - Finite coordinates/radii bounded by the current 1,000,000 mm model range; positive finite extrusion depth.
 - Exact OCCT B-Rep extrusion, B-Rep validity check, analytic area/volume check, transactional edits, undo/redo, versioned JSON `.rai` persistence, STEP export.
 - Tests authored for mixed arc loops, one and multiple circular holes, topology rejection, persistence and transactional behavior. Tests have not been executed.
+
+
+## Native Pocket vertical slice
+
+- The native modeling window now exposes a separate Pocket profile editor and cut-depth parameter.
+- A Pocket is persisted as its own typed `FeatureDefinition::Pocket`, referencing the base solid feature and an independent Sketch feature. It does not overwrite the base Sketch or mutate imported cad-IR data.
+- The current kernel adapter builds an exact OCCT cutter from the Pocket sketch, positions it at the target solid's maximum Z plane, extrudes it along -Z, and applies a Boolean difference. The result must be a valid B-Rep with a strictly reduced positive volume.
+- The current scope is deliberately limited to one Pocket on the existing single-body Sketch → Extrude base, with a global-XY profile and a depth no greater than the body's Z thickness. Selecting arbitrary support faces, sketch-plane offsets/rotations, through-all/up-to-face modes, repeated Pocket chains, and multi-body targets are not implemented.
+- Pocket creation is transactional: failed validation or Boolean recompute restores the accepted document and does not change undo/redo history. Successful Pocket features participate in `.rai` save/open, full recompute, STEP export, undo and redo.
+- Regression tests have been authored for material removal, JSON rebuild, undo/redo, and rejection of a non-intersecting cutter. They have not been executed.
 
 ## Topology policy and current limits
 
