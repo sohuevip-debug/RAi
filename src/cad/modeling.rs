@@ -146,17 +146,42 @@ impl NativeModelingSession {
     }
 
     pub fn undo(&mut self) -> Result<Option<Solid>, String> {
-        let previous = self.undo.pop().ok_or("没有可撤销的建模操作")?;
-        let current = std::mem::replace(&mut self.document, previous);
+        // Rebuild the candidate snapshot before changing either history stack.
+        // A failed kernel rebuild must leave the current document and history intact.
+        let previous = self.undo.last().cloned().ok_or("没有可撤销的建模操作")?;
+        let mut candidate = Self {
+            document: previous,
+            undo: Vec::new(),
+            redo: Vec::new(),
+        };
+        let rebuilt = if candidate.document.features.is_empty() {
+            None
+        } else {
+            Some(candidate.rebuild_current_solid()?)
+        };
+        let current = std::mem::replace(&mut self.document, candidate.document);
+        self.undo.pop();
         self.redo.push(current);
-        if self.document.features.is_empty() { Ok(None) } else { self.rebuild_current_solid().map(Some) }
+        Ok(rebuilt)
     }
 
     pub fn redo(&mut self) -> Result<Option<Solid>, String> {
-        let next = self.redo.pop().ok_or("没有可重做的建模操作")?;
-        let current = std::mem::replace(&mut self.document, next);
+        // As with undo, do not consume the redo entry until recompute succeeds.
+        let next = self.redo.last().cloned().ok_or("没有可重做的建模操作")?;
+        let mut candidate = Self {
+            document: next,
+            undo: Vec::new(),
+            redo: Vec::new(),
+        };
+        let rebuilt = if candidate.document.features.is_empty() {
+            None
+        } else {
+            Some(candidate.rebuild_current_solid()?)
+        };
+        let current = std::mem::replace(&mut self.document, candidate.document);
+        self.redo.pop();
         self.undo.push(current);
-        if self.document.features.is_empty() { Ok(None) } else { self.rebuild_current_solid().map(Some) }
+        Ok(rebuilt)
     }
 
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
