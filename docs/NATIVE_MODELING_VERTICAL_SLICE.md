@@ -34,7 +34,7 @@ This is a narrow first vertical slice, not a claim that the general sketcher is 
 
 - The supported profile is a centred, axis-aligned rectangle on global XY only.
 - The kernel adapter currently constructs the equivalent exact rectangular prism using the existing OCCT-backed Solid::cube API. It does not yet call a general arbitrary-profile BRepPrimAPI_MakePrism path.
-- General closed-wire face construction, arbitrary polygon/circle extrusion, sketch constraint solving, persistent topology naming, multi-body features, and the full native Feature Tree editor are not yet implemented.
+- General arbitrary polygon/circle sketch authoring, sketch constraint solving, persistent topology naming, multi-body features, and the full native Feature Tree editor are not yet implemented.
 - Imported cad-IR source models remain a separate domain. Creating a native model currently replaces the active viewport model set; it does not mutate cad-IR source data.
 - AI planning remains separate and does not issue modeling commands yet.
 
