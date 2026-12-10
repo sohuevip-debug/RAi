@@ -800,6 +800,11 @@ mod tests {
         assert!(cut.is_valid());
         assert!((base.volume() - cut.volume() - 4_000.0).abs() < 1.0e-5);
         assert_eq!(session.document.features.len(), 4);
+        assert_eq!(
+            session.document.recompute_plan().unwrap().ordered_features
+                .iter().map(|id| id.0.clone()).collect::<Vec<_>>(),
+            vec![SKETCH_ID, EXTRUDE_ID, POCKET_SKETCH_ID, POCKET_ID]
+        );
         assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref().unwrap().0, POCKET_ID);
         assert!(session.current_pocket_profile_text().unwrap().contains("L,10"));
         let json = session.document.to_json().unwrap();
