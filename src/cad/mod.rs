@@ -6,6 +6,7 @@
 mod document;
 mod feature;
 mod sketch;
+pub mod modeling;
 
 pub use document::{
     Body, BodyId, CadDocument, CadDocumentError, CadLengthUnit, FeatureId,
