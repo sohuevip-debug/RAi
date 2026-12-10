@@ -2,6 +2,8 @@
 
 ## Product intent
 
+The complete platform architecture, including Feature Tree, sketch solver, unified CAD Command API, AI/MCP boundary, and associative drawings, is specified in [ARCHITECTURE.md](ARCHITECTURE.md).
+
 AI should help create editable CAD geometry from engineering intent, not merely produce a mesh or an image. The AI workflow must remain subordinate to the CAD document, geometry kernel, validation, and user approval.
 
 The current ribbon entry and desktop window are a planning preview only. There is no connected model provider, prompt submission, model generation, or automatic document modification.
