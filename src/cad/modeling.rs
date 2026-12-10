@@ -759,6 +759,12 @@ mod tests {
         };
         let rebuilt = restored.rebuild_current_solid().unwrap();
         assert!((rebuilt.volume() - solid.volume()).abs() < 1.0e-5);
+        let path = std::env::temp_dir().join(format!("rai-revolve-{}.rai", std::process::id()));
+        session.save(&path).unwrap();
+        let (opened, opened_solid) = NativeModelingSession::open_profile_document(&path).unwrap();
+        assert!((opened_solid.volume() - solid.volume()).abs() < 1.0e-5);
+        assert_eq!(opened.current_revolve_parameters().unwrap(), (axis.clone(), 360.0));
+        std::fs::remove_file(path).unwrap();
         assert!(session.undo().unwrap().is_none());
         assert!(session.document.features.is_empty());
         let redone = session.redo().unwrap().unwrap();
@@ -831,6 +837,12 @@ mod tests {
         let rebuilt = restored.rebuild_current_solid().unwrap();
         assert!((rebuilt.volume() - cut.volume()).abs() < 1.0e-5);
         assert!((restored.current_pocket_depth().unwrap() - 10.0).abs() < 1.0e-9);
+        let path = std::env::temp_dir().join(format!("rai-pocket-{}.rai", std::process::id()));
+        session.save(&path).unwrap();
+        let (opened, opened_solid) = NativeModelingSession::open_profile_document(&path).unwrap();
+        assert!((opened_solid.volume() - cut.volume()).abs() < 1.0e-5);
+        assert!((opened.current_pocket_depth().unwrap() - 10.0).abs() < 1.0e-9);
+        std::fs::remove_file(path).unwrap();
         let undone = session.undo().unwrap().unwrap();
         assert!((undone.volume() - base.volume()).abs() < 1.0e-5);
         let redone = session.redo().unwrap().unwrap();
