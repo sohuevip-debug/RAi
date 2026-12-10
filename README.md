@@ -12,6 +12,8 @@ RAi is the foundation for an AI-assisted CAD platform, derived from the native d
 
 ## Architecture boundaries
 
+The project-wide architecture, document model, module boundaries, API contracts, and delivery phases are defined in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 - `cad-IR` remains an independent repository. It owns the format-neutral IR contract and parser adapters; it does not own OCCT or frontend integration.
 - RAi owns the single format-neutral consumer and OCCT/frontend integration.
 - AI workflows will be added as RAi-side modules, not embedded in cad-IR.
