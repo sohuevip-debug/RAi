@@ -1,0 +1,11 @@
+[package]
+name = "cad-ir-consumer"
+version = "0.1.0"
+edition = "2024"
+license = "PolyForm-Noncommercial-1.0.0"
+description = "The single format-neutral cad-IR consumer for Navifuse"
+
+[dependencies]
+cadrum = { workspace = true }
+cad-ir = { workspace = true }
+rvm-rs = { git = "https://github.com/sohuevip-debug/rvm-rs", rev = "5e3f660d74dd19eadf4b313c045b3f665d8a4ece" }
