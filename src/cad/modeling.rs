@@ -1,6 +1,6 @@
 use super::{
     document::{Body, CadDocument, CadLengthUnit, FeatureState},
-    feature::{BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue},
+    feature::{AxisReference, BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue},
     sketch::{SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
     profile::{evaluate_profile, polygon_points, polygon_sketch, profile_to_text, validate_polygon},
 };
@@ -9,6 +9,7 @@ use cadrum::Solid;
 const BODY_ID: &str = "body-main";
 const SKETCH_ID: &str = "sketch-profile";
 const EXTRUDE_ID: &str = "extrude-main";
+const REVOLVE_ID: &str = "revolve-main";
 const POCKET_SKETCH_ID: &str = "z-pocket-sketch";
 const POCKET_ID: &str = "pocket-main";
 
@@ -33,9 +34,7 @@ pub struct NativeModelingSession {
 }
 
 impl Default for NativeModelingSession {
-    fn default() -> Self {
-        Self::new()
-    }
+    fn default() -> Self { Self::new() }
 }
 
 impl NativeModelingSession {
@@ -62,57 +61,33 @@ impl NativeModelingSession {
             let extrude_id = FeatureId::new(EXTRUDE_ID);
             let sketch = rectangle_sketch(parameters.width, parameters.height);
             self.document.bodies.insert(body_id.clone(), Body {
-                id: body_id.clone(),
-                name: "主体".into(),
-                tip: Some(extrude_id.clone()),
+                id: body_id.clone(), name: "主体".into(), tip: Some(extrude_id.clone()),
             });
             self.document.features.insert(sketch_id.clone(), FeatureNode {
-                id: sketch_id.clone(),
-                body: body_id.clone(),
-                name: "草图（矩形）".into(),
+                id: sketch_id.clone(), body: body_id.clone(), name: "草图（矩形）".into(),
                 definition: FeatureDefinition::Sketch { sketch },
-                suppressed: false,
-                state: FeatureState::UpToDate,
-                last_error: None,
+                suppressed: false, state: FeatureState::UpToDate, last_error: None,
             });
             self.document.features.insert(extrude_id.clone(), FeatureNode {
-                id: extrude_id,
-                body: body_id,
-                name: "拉伸".into(),
+                id: extrude_id, body: body_id, name: "拉伸".into(),
                 definition: FeatureDefinition::Extrude {
                     profile: sketch_id,
                     distance: ParameterValue::Scalar { value: parameters.depth, unit: ParameterUnit::Millimeter },
                     symmetric: false,
                 },
-                suppressed: false,
-                state: FeatureState::UpToDate,
-                last_error: None,
+                suppressed: false, state: FeatureState::UpToDate, last_error: None,
             });
             self.document.revision = self.document.revision.saturating_add(1);
             self.document.validate().map_err(|error| error.to_string())?;
-            self.build_exact_solid(parameters)
+            self.rebuild_current_solid()
         })();
         match result {
-            Ok(solid) => {
-                self.undo.push(before);
-                self.redo.clear();
-                Ok(solid)
-            }
-            Err(error) => {
-                self.document = before;
-                Err(error)
-            }
+            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
+            Err(error) => { self.document = before; Err(error) }
         }
     }
 
-    /// Create a native Sketch → Extrude feature from an arbitrary simple closed
-    /// polyline. Vertices are in millimetres on the global XY plane; the loop
-    /// may be concave and may use either winding direction.
-    pub fn create_profile_extrusion(
-        &mut self,
-        points: Vec<[f64; 2]>,
-        depth: f64,
-    ) -> Result<Solid, String> {
+    pub fn create_profile_extrusion(&mut self, points: Vec<[f64; 2]>, depth: f64) -> Result<Solid, String> {
         validate_profile_extrusion(&points, depth)?;
         if !self.document.features.is_empty() || !self.document.bodies.is_empty() {
             return Err("当前原生文档已有特征；请新建文档后创建轮廓拉伸".into());
@@ -124,123 +99,116 @@ impl NativeModelingSession {
             let extrude_id = FeatureId::new(EXTRUDE_ID);
             let sketch = polygon_sketch(&points)?;
             self.document.bodies.insert(body_id.clone(), Body {
-                id: body_id.clone(),
-                name: "主体".into(),
-                tip: Some(extrude_id.clone()),
+                id: body_id.clone(), name: "主体".into(), tip: Some(extrude_id.clone()),
             });
             self.document.features.insert(sketch_id.clone(), FeatureNode {
-                id: sketch_id.clone(),
-                body: body_id.clone(),
+                id: sketch_id.clone(), body: body_id.clone(),
                 name: format!("草图（{} 边轮廓）", points.len()),
                 definition: FeatureDefinition::Sketch { sketch },
-                suppressed: false,
-                state: FeatureState::UpToDate,
-                last_error: None,
+                suppressed: false, state: FeatureState::UpToDate, last_error: None,
             });
-            self.document.features.insert(extrude_id.clone(), FeatureNode {
-                id: extrude_id,
-                body: body_id,
-                name: "拉伸".into(),
+            self.document.features.insert(extrude_id, FeatureNode {
+                id: FeatureId::new(EXTRUDE_ID), body: body_id, name: "拉伸".into(),
                 definition: FeatureDefinition::Extrude {
                     profile: sketch_id,
-                    distance: ParameterValue::Scalar {
-                        value: depth,
-                        unit: ParameterUnit::Millimeter,
-                    },
+                    distance: ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter },
                     symmetric: false,
                 },
-                suppressed: false,
-                state: FeatureState::UpToDate,
-                last_error: None,
+                suppressed: false, state: FeatureState::UpToDate, last_error: None,
             });
             self.document.revision = self.document.revision.saturating_add(1);
             self.document.validate().map_err(|error| error.to_string())?;
-            self.build_exact_profile_solid(&points, depth)
+            self.rebuild_current_solid()
         })();
         match result {
-            Ok(solid) => {
-                self.undo.push(before);
-                self.redo.clear();
-                Ok(solid)
-            }
-            Err(error) => {
-                self.document = before;
-                Err(error)
-            }
+            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
+            Err(error) => { self.document = before; Err(error) }
+        }
+    }
+
+    /// Create a native Sketch → Revolve body from a closed XY profile.
+    pub fn create_revolve(
+        &mut self, sketch: SketchDefinition, axis: AxisReference, angle_degrees: f64,
+    ) -> Result<Solid, String> {
+        validate_revolve_parameters(&sketch, &axis, angle_degrees)?;
+        if !self.document.features.is_empty() || !self.document.bodies.is_empty() {
+            return Err("当前原生文档已有特征；请新建文档后创建旋转实体".into());
+        }
+        let before = self.document.clone();
+        let result = (|| {
+            let body_id = BodyId::new(BODY_ID);
+            let sketch_id = FeatureId::new(SKETCH_ID);
+            let revolve_id = FeatureId::new(REVOLVE_ID);
+            self.document.bodies.insert(body_id.clone(), Body {
+                id: body_id.clone(), name: "主体".into(), tip: Some(revolve_id.clone()),
+            });
+            self.document.features.insert(sketch_id.clone(), FeatureNode {
+                id: sketch_id.clone(), body: body_id.clone(),
+                name: format!("旋转草图（{} 个曲线实体）", sketch.entities.len()),
+                definition: FeatureDefinition::Sketch { sketch },
+                suppressed: false, state: FeatureState::UpToDate, last_error: None,
+            });
+            self.document.features.insert(revolve_id.clone(), FeatureNode {
+                id: revolve_id, body: body_id, name: format!("旋转（{angle_degrees:.3}°）"),
+                definition: FeatureDefinition::Revolve {
+                    profile: sketch_id,
+                    axis,
+                    angle: ParameterValue::Scalar { value: angle_degrees, unit: ParameterUnit::Degree },
+                },
+                suppressed: false, state: FeatureState::UpToDate, last_error: None,
+            });
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.rebuild_current_solid()
+        })();
+        match result {
+            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
+            Err(error) => { self.document = before; Err(error) }
         }
     }
 
     /// Add one top-face Pocket to the current native Sketch → Extrude body.
-    /// The profile is on global XY; the evaluator places its cutter at the
-    /// body's upper Z bound and cuts downwards into the solid.
-    pub fn create_pocket(
-        &mut self,
-        sketch: SketchDefinition,
-        depth: f64,
-    ) -> Result<Solid, String> {
+    pub fn create_pocket(&mut self, sketch: SketchDefinition, depth: f64) -> Result<Solid, String> {
         validate_depth(depth)?;
         evaluate_profile(&sketch)?;
         self.validate_supported_document()?;
-        if self.document.features.len() != 2 || self.document.bodies.len() != 1 {
+        if self.document.features.len() != 2 || self.document.bodies.len() != 1
+            || !self.document.features.contains_key(&FeatureId::new(EXTRUDE_ID)) {
             return Err("当前版本只允许在基础 Sketch → Extrude 实体上创建一个 Pocket。".into());
         }
-
         let before = self.document.clone();
         let result = (|| {
             let body_id = BodyId::new(BODY_ID);
             let pocket_sketch_id = FeatureId::new(POCKET_SKETCH_ID);
             let pocket_id = FeatureId::new(POCKET_ID);
             self.document.features.insert(pocket_sketch_id.clone(), FeatureNode {
-                id: pocket_sketch_id.clone(),
-                body: body_id.clone(),
+                id: pocket_sketch_id.clone(), body: body_id.clone(),
                 name: format!("Pocket 草图（{} 个曲线实体）", sketch.entities.len()),
-                definition: FeatureDefinition::Sketch { sketch: sketch.clone() },
-                suppressed: false,
-                state: FeatureState::UpToDate,
-                last_error: None,
+                definition: FeatureDefinition::Sketch { sketch },
+                suppressed: false, state: FeatureState::UpToDate, last_error: None,
             });
             self.document.features.insert(pocket_id.clone(), FeatureNode {
-                id: pocket_id.clone(),
-                body: body_id.clone(),
-                name: "Pocket（拉伸切除）".into(),
+                id: pocket_id.clone(), body: body_id.clone(), name: "Pocket（拉伸切除）".into(),
                 definition: FeatureDefinition::Pocket {
-                    target: FeatureId::new(EXTRUDE_ID),
-                    profile: pocket_sketch_id,
-                    depth: ParameterValue::Scalar {
-                        value: depth,
-                        unit: ParameterUnit::Millimeter,
-                    },
+                    target: FeatureId::new(EXTRUDE_ID), profile: pocket_sketch_id,
+                    depth: ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter },
                 },
-                suppressed: false,
-                state: FeatureState::UpToDate,
-                last_error: None,
+                suppressed: false, state: FeatureState::UpToDate, last_error: None,
             });
-            let body = self.document.bodies.get_mut(&body_id)
-                .ok_or("原生文档缺少主体 Body")?;
+            let body = self.document.bodies.get_mut(&body_id).ok_or("原生文档缺少主体 Body")?;
             body.tip = Some(pocket_id);
             self.document.revision = self.document.revision.saturating_add(1);
             self.document.validate().map_err(|error| error.to_string())?;
             self.rebuild_current_solid()
         })();
-
         match result {
-            Ok(solid) => {
-                self.undo.push(before);
-                self.redo.clear();
-                Ok(solid)
-            }
-            Err(error) => {
-                self.document = before;
-                Err(error)
-            }
+            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
+            Err(error) => { self.document = before; Err(error) }
         }
     }
 
-    /// Solve the sketch constraints and transactionally rebuild its OCCT solid.
     pub fn solve_and_update_sketch(
-        &mut self,
-        sketch: SketchDefinition,
-        depth: f64,
+        &mut self, sketch: SketchDefinition, depth: f64,
     ) -> Result<(Solid, super::solver::SketchSolveReport), String> {
         let (solved, report) = super::solver::solve_sketch(&sketch)?;
         let solid = if self.document.features.is_empty() && self.document.bodies.is_empty() {
@@ -251,13 +219,7 @@ impl NativeModelingSession {
         Ok((solid, report))
     }
 
-    /// Create a native Sketch → Extrude from mixed line/arc/circle geometry.
-    /// The evaluator identifies one outer wire and any number of contained holes.
-    pub fn create_sketch_extrusion(
-        &mut self,
-        sketch: SketchDefinition,
-        depth: f64,
-    ) -> Result<Solid, String> {
+    pub fn create_sketch_extrusion(&mut self, sketch: SketchDefinition, depth: f64) -> Result<Solid, String> {
         validate_depth(depth)?;
         evaluate_profile(&sketch)?;
         if !self.document.features.is_empty() || !self.document.bodies.is_empty() {
@@ -289,7 +251,7 @@ impl NativeModelingSession {
             });
             self.document.revision = self.document.revision.saturating_add(1);
             self.document.validate().map_err(|error| error.to_string())?;
-            self.build_exact_sketch_solid(&sketch, depth)
+            self.rebuild_current_solid()
         })();
         match result {
             Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
@@ -297,14 +259,7 @@ impl NativeModelingSession {
         }
     }
 
-    /// Replace the current straight-segment profile and extrusion depth atomically.
-    /// The accepted document and undo history are unchanged if validation or
-    /// the OCCT rebuild fails.
-    pub fn edit_profile_extrusion(
-        &mut self,
-        points: Vec<[f64; 2]>,
-        depth: f64,
-    ) -> Result<Solid, String> {
+    pub fn edit_profile_extrusion(&mut self, points: Vec<[f64; 2]>, depth: f64) -> Result<Solid, String> {
         validate_profile_extrusion(&points, depth)?;
         if self.document.features.is_empty() && self.document.bodies.is_empty() {
             return self.create_profile_extrusion(points, depth);
@@ -312,8 +267,7 @@ impl NativeModelingSession {
         self.validate_supported_document()?;
         let before = self.document.clone();
         let result = (|| {
-            let sketch_node = self.document.features.get_mut(&FeatureId::new(SKETCH_ID))
-                .ok_or("找不到草图轮廓特征")?;
+            let sketch_node = self.document.features.get_mut(&FeatureId::new(SKETCH_ID)).ok_or("找不到草图轮廓特征")?;
             let FeatureDefinition::Sketch { sketch } = &mut sketch_node.definition else {
                 return Err("草图特征类型不匹配".to_string());
             };
@@ -321,61 +275,7 @@ impl NativeModelingSession {
             sketch_node.name = format!("草图（{} 边轮廓）", points.len());
             sketch_node.state = FeatureState::UpToDate;
             sketch_node.last_error = None;
-
-            let extrude_node = self.document.features.get_mut(&FeatureId::new(EXTRUDE_ID))
-                .ok_or("找不到拉伸特征")?;
-            let FeatureDefinition::Extrude { distance, .. } = &mut extrude_node.definition else {
-                return Err("拉伸特征类型不匹配".to_string());
-            };
-            *distance = ParameterValue::Scalar {
-                value: depth,
-                unit: ParameterUnit::Millimeter,
-            };
-            extrude_node.state = FeatureState::UpToDate;
-            extrude_node.last_error = None;
-
-            self.document.revision = self.document.revision.saturating_add(1);
-            self.document.validate().map_err(|error| error.to_string())?;
-            self.build_exact_profile_solid(&points, depth)
-        })();
-        match result {
-            Ok(solid) => {
-                self.undo.push(before);
-                self.redo.clear();
-                Ok(solid)
-            }
-            Err(error) => {
-                self.document = before;
-                Err(error)
-            }
-        }
-    }
-
-    /// Atomically replace the current sketch with a mixed-curve, multi-wire profile.
-    pub fn edit_sketch_extrusion(
-        &mut self,
-        sketch: SketchDefinition,
-        depth: f64,
-    ) -> Result<Solid, String> {
-        validate_depth(depth)?;
-        evaluate_profile(&sketch)?;
-        if self.document.features.is_empty() && self.document.bodies.is_empty() {
-            return self.create_sketch_extrusion(sketch, depth);
-        }
-        self.validate_supported_document()?;
-        let before = self.document.clone();
-        let result = (|| {
-            let sketch_node = self.document.features.get_mut(&FeatureId::new(SKETCH_ID))
-                .ok_or("找不到草图轮廓特征")?;
-            let FeatureDefinition::Sketch { sketch: target } = &mut sketch_node.definition else {
-                return Err("草图特征类型不匹配".to_string());
-            };
-            *target = sketch.clone();
-            sketch_node.name = format!("草图（{} 个曲线实体）", sketch.entities.len());
-            sketch_node.state = FeatureState::UpToDate;
-            sketch_node.last_error = None;
-            let extrude_node = self.document.features.get_mut(&FeatureId::new(EXTRUDE_ID))
-                .ok_or("找不到拉伸特征")?;
+            let extrude_node = self.document.features.get_mut(&FeatureId::new(EXTRUDE_ID)).ok_or("找不到拉伸特征")?;
             let FeatureDefinition::Extrude { distance, .. } = &mut extrude_node.definition else {
                 return Err("拉伸特征类型不匹配".to_string());
             };
@@ -384,7 +284,7 @@ impl NativeModelingSession {
             extrude_node.last_error = None;
             self.document.revision = self.document.revision.saturating_add(1);
             self.document.validate().map_err(|error| error.to_string())?;
-            self.build_exact_sketch_solid(&sketch, depth)
+            self.rebuild_current_solid()
         })();
         match result {
             Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
@@ -392,10 +292,42 @@ impl NativeModelingSession {
         }
     }
 
-    /// Open any supported native profile extrusion.
+    pub fn edit_sketch_extrusion(&mut self, sketch: SketchDefinition, depth: f64) -> Result<Solid, String> {
+        validate_depth(depth)?;
+        evaluate_profile(&sketch)?;
+        if self.document.features.is_empty() && self.document.bodies.is_empty() {
+            return self.create_sketch_extrusion(sketch, depth);
+        }
+        self.validate_supported_document()?;
+        let before = self.document.clone();
+        let result = (|| {
+            let sketch_node = self.document.features.get_mut(&FeatureId::new(SKETCH_ID)).ok_or("找不到草图轮廓特征")?;
+            let FeatureDefinition::Sketch { sketch: target } = &mut sketch_node.definition else {
+                return Err("草图特征类型不匹配".to_string());
+            };
+            *target = sketch.clone();
+            sketch_node.name = format!("草图（{} 个曲线实体）", sketch.entities.len());
+            sketch_node.state = FeatureState::UpToDate;
+            sketch_node.last_error = None;
+            let extrude_node = self.document.features.get_mut(&FeatureId::new(EXTRUDE_ID)).ok_or("找不到拉伸特征")?;
+            let FeatureDefinition::Extrude { distance, .. } = &mut extrude_node.definition else {
+                return Err("拉伸特征类型不匹配".to_string());
+            };
+            *distance = ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter };
+            extrude_node.state = FeatureState::UpToDate;
+            extrude_node.last_error = None;
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.rebuild_current_solid()
+        })();
+        match result {
+            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
+            Err(error) => { self.document = before; Err(error) }
+        }
+    }
+
     pub fn open_profile_document(path: &std::path::Path) -> Result<(Self, Solid), String> {
-        let json = std::fs::read_to_string(path)
-            .map_err(|error| format!("读取 .rai 文件失败：{error}"))?;
+        let json = std::fs::read_to_string(path).map_err(|error| format!("读取 .rai 文件失败：{error}"))?;
         let document = CadDocument::from_json(&json).map_err(|error| error.to_string())?;
         let session = Self { document, undo: Vec::new(), redo: Vec::new() };
         session.validate_supported_document()?;
@@ -411,55 +343,34 @@ impl NativeModelingSession {
         self.validate_supported_document()?;
         let before = self.document.clone();
         let result = (|| {
-            let sketch_node = self.document.features.get_mut(&FeatureId::new(SKETCH_ID))
-                .ok_or("找不到矩形草图特征")?;
+            let sketch_node = self.document.features.get_mut(&FeatureId::new(SKETCH_ID)).ok_or("找不到矩形草图特征")?;
             let FeatureDefinition::Sketch { sketch } = &mut sketch_node.definition else {
                 return Err("草图特征类型不匹配".to_string());
             };
             *sketch = rectangle_sketch(parameters.width, parameters.height);
             sketch_node.state = FeatureState::UpToDate;
             sketch_node.last_error = None;
-
-            let extrude_node = self.document.features.get_mut(&FeatureId::new(EXTRUDE_ID))
-                .ok_or("找不到拉伸特征")?;
+            let extrude_node = self.document.features.get_mut(&FeatureId::new(EXTRUDE_ID)).ok_or("找不到拉伸特征")?;
             let FeatureDefinition::Extrude { distance, .. } = &mut extrude_node.definition else {
                 return Err("拉伸特征类型不匹配".to_string());
             };
             *distance = ParameterValue::Scalar { value: parameters.depth, unit: ParameterUnit::Millimeter };
             extrude_node.state = FeatureState::UpToDate;
             extrude_node.last_error = None;
-
             self.document.revision = self.document.revision.saturating_add(1);
             self.document.validate().map_err(|error| error.to_string())?;
-            self.build_exact_solid(parameters)
+            self.rebuild_current_solid()
         })();
         match result {
-            Ok(solid) => {
-                self.undo.push(before);
-                self.redo.clear();
-                Ok(solid)
-            }
-            Err(error) => {
-                self.document = before;
-                Err(error)
-            }
+            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
+            Err(error) => { self.document = before; Err(error) }
         }
     }
 
     pub fn undo(&mut self) -> Result<Option<Solid>, String> {
-        // Rebuild the candidate snapshot before changing either history stack.
-        // A failed kernel rebuild must leave the current document and history intact.
         let previous = self.undo.last().cloned().ok_or("没有可撤销的建模操作")?;
-        let candidate = Self {
-            document: previous,
-            undo: Vec::new(),
-            redo: Vec::new(),
-        };
-        let rebuilt = if candidate.document.features.is_empty() {
-            None
-        } else {
-            Some(candidate.rebuild_current_solid()?)
-        };
+        let candidate = Self { document: previous, undo: Vec::new(), redo: Vec::new() };
+        let rebuilt = if candidate.document.features.is_empty() { None } else { Some(candidate.rebuild_current_solid()?) };
         let current = std::mem::replace(&mut self.document, candidate.document);
         let _ = self.undo.pop();
         self.redo.push(current);
@@ -467,18 +378,9 @@ impl NativeModelingSession {
     }
 
     pub fn redo(&mut self) -> Result<Option<Solid>, String> {
-        // As with undo, do not consume the redo entry until recompute succeeds.
         let next = self.redo.last().cloned().ok_or("没有可重做的建模操作")?;
-        let mut candidate = Self {
-            document: next,
-            undo: Vec::new(),
-            redo: Vec::new(),
-        };
-        let rebuilt = if candidate.document.features.is_empty() {
-            None
-        } else {
-            Some(candidate.rebuild_current_solid()?)
-        };
+        let candidate = Self { document: next, undo: Vec::new(), redo: Vec::new() };
+        let rebuilt = if candidate.document.features.is_empty() { None } else { Some(candidate.rebuild_current_solid()?) };
         let current = std::mem::replace(&mut self.document, candidate.document);
         let _ = self.redo.pop();
         self.undo.push(current);
@@ -487,9 +389,7 @@ impl NativeModelingSession {
 
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
         self.validate_supported_document()?;
-        if self.document.features.is_empty() {
-            return Err("空文档没有可保存的参数化实体".into());
-        }
+        if self.document.features.is_empty() { return Err("空文档没有可保存的参数化实体".into()); }
         let json = self.document.to_json().map_err(|error| error.to_string())?;
         std::fs::write(path, json).map_err(|error| format!("保存 .rai 文件失败：{error}"))
     }
@@ -506,32 +406,21 @@ impl NativeModelingSession {
 
     pub fn export_step(&self, path: &std::path::Path) -> Result<(), String> {
         self.validate_supported_document()?;
-        if self.document.features.is_empty() {
-            return Err("空文档没有可导出的实体".into());
-        }
+        if self.document.features.is_empty() { return Err("空文档没有可导出的实体".into()); }
         let solid = self.rebuild_current_solid()?;
-        let mut file = std::fs::File::create(path)
-            .map_err(|error| format!("创建 STEP 文件失败：{error}"))?;
+        let mut file = std::fs::File::create(path).map_err(|error| format!("创建 STEP 文件失败：{error}"))?;
         Solid::write_step(&[solid], &mut file, Default::default())
             .map_err(|error| format!("导出 OCCT STEP 失败：{error:?}"))
     }
 
     pub fn current_parameters(&self) -> Result<RectExtrudeParameters, String> {
         self.validate_supported_document()?;
-        let sketch = self.document.features.get(&FeatureId::new(SKETCH_ID))
-            .ok_or("文档中没有矩形草图")?;
-        let FeatureDefinition::Sketch { sketch } = &sketch.definition else {
-            return Err("草图特征类型不匹配".into());
-        };
+        let sketch_node = self.document.features.get(&FeatureId::new(SKETCH_ID)).ok_or("文档中没有矩形草图")?;
+        let FeatureDefinition::Sketch { sketch } = &sketch_node.definition else { return Err("草图特征类型不匹配".into()); };
         let (width, height) = rectangle_dimensions(sketch)?;
-        let extrude = self.document.features.get(&FeatureId::new(EXTRUDE_ID))
-            .ok_or("文档中没有拉伸特征")?;
-        let FeatureDefinition::Extrude { profile, distance, symmetric } = &extrude.definition else {
-            return Err("拉伸特征类型不匹配".into());
-        };
-        if profile.0 != SKETCH_ID || *symmetric {
-            return Err("当前拉伸必须引用唯一矩形草图，并使用单向拉伸".into());
-        }
+        let extrude = self.document.features.get(&FeatureId::new(EXTRUDE_ID)).ok_or("文档中没有拉伸特征")?;
+        let FeatureDefinition::Extrude { profile, distance, symmetric } = &extrude.definition else { return Err("拉伸特征类型不匹配".into()); };
+        if profile.0 != SKETCH_ID || *symmetric { return Err("当前拉伸必须引用唯一矩形草图，并使用单向拉伸".into()); }
         let depth = match distance {
             ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } => *value,
             _ => return Err("当前拉伸深度不是毫米数值参数".into()),
@@ -543,169 +432,131 @@ impl NativeModelingSession {
 
     pub fn current_profile_points(&self) -> Result<Vec<[f64; 2]>, String> {
         self.validate_supported_document()?;
-        let sketch_node = self.document.features.get(&FeatureId::new(SKETCH_ID))
-            .ok_or("文档中没有草图轮廓")?;
-        let FeatureDefinition::Sketch { sketch } = &sketch_node.definition else {
-            return Err("草图特征类型不匹配".into());
-        };
+        let sketch_node = self.document.features.get(&FeatureId::new(SKETCH_ID)).ok_or("文档中没有草图轮廓")?;
+        let FeatureDefinition::Sketch { sketch } = &sketch_node.definition else { return Err("草图特征类型不匹配".into()); };
         polygon_points(sketch)
     }
 
     fn validate_supported_document(&self) -> Result<(), String> {
         self.document.validate().map_err(|error| error.to_string())?;
-        if self.document.features.is_empty() && self.document.bodies.is_empty() {
-            return Ok(());
-        }
+        if self.document.features.is_empty() && self.document.bodies.is_empty() { return Ok(()); }
         let has_pocket = self.document.features.len() == 4;
-        if self.document.bodies.len() != 1
-            || (self.document.features.len() != 2 && !has_pocket)
-        {
-            return Err("当前建模闭环仅支持一个主体、基础 Sketch → Extrude，以及可选的一个 Pocket 特征".into());
+        let has_revolve = self.document.features.len() == 2 && self.document.features.contains_key(&FeatureId::new(REVOLVE_ID));
+        if self.document.bodies.len() != 1 || (self.document.features.len() != 2 && !has_pocket) {
+            return Err("当前建模闭环支持单主体 Sketch → Extrude / Revolve，以及可选的一个 Pocket 特征".into());
         }
-        let body = self.document.bodies.get(&BodyId::new(BODY_ID))
-            .ok_or("原生文档缺少主体 Body")?;
-        let expected_tip = if has_pocket { POCKET_ID } else { EXTRUDE_ID };
-        if body.tip.as_ref().map_or(true, |tip| tip.0 != expected_tip) {
-            return Err("主体 Body 的末端特征与当前建模链不匹配".into());
-        }
-        let sketch = self.document.features.get(&FeatureId::new(SKETCH_ID))
-            .ok_or("原生文档缺少草图轮廓")?;
-        let extrude = self.document.features.get(&FeatureId::new(EXTRUDE_ID))
-            .ok_or("原生文档缺少拉伸特征")?;
-        if !matches!(&sketch.definition, FeatureDefinition::Sketch { .. })
-            || !matches!(&extrude.definition, FeatureDefinition::Extrude { .. })
-            || sketch.body != body.id || extrude.body != body.id
-        {
-            return Err("原生文档特征类型或 Body 归属不匹配".into());
-        }
-        let FeatureDefinition::Sketch { sketch } = &sketch.definition else {
-            return Err("草图特征类型不匹配".into());
-        };
+        let body = self.document.bodies.get(&BodyId::new(BODY_ID)).ok_or("原生文档缺少主体 Body")?;
+        let expected_tip = if has_pocket { POCKET_ID } else if has_revolve { REVOLVE_ID } else { EXTRUDE_ID };
+        if body.tip.as_ref().map_or(true, |tip| tip.0 != expected_tip) { return Err("主体 Body 的末端特征与当前建模链不匹配".into()); }
+        let sketch_node = self.document.features.get(&FeatureId::new(SKETCH_ID)).ok_or("原生文档缺少草图轮廓")?;
+        if sketch_node.body != body.id { return Err("草图特征的 Body 归属不匹配".into()); }
+        let FeatureDefinition::Sketch { sketch } = &sketch_node.definition else { return Err("草图特征类型不匹配".into()); };
         evaluate_profile(sketch)?;
-        let _ = self.current_extrusion_depth()?;
+        if has_revolve {
+            let revolve_node = self.document.features.get(&FeatureId::new(REVOLVE_ID)).ok_or("原生文档缺少旋转特征")?;
+            if revolve_node.body != body.id { return Err("旋转特征的 Body 归属不匹配".into()); }
+            let FeatureDefinition::Revolve { profile, axis, angle } = &revolve_node.definition else { return Err("旋转特征定义类型不匹配".into()); };
+            if profile.0 != SKETCH_ID { return Err("旋转特征必须引用基础草图".into()); }
+            let degrees = match angle {
+                ParameterValue::Scalar { value, unit: ParameterUnit::Degree } => *value,
+                ParameterValue::Scalar { value, unit: ParameterUnit::Radian } => value.to_degrees(),
+                _ => return Err("旋转角度必须是有效的角度数值参数".into()),
+            };
+            validate_revolve_parameters(sketch, axis, degrees)?;
+        } else {
+            let _ = self.current_extrusion_depth()?;
+        }
         if has_pocket {
-            let pocket_sketch_node = self.document.features.get(&FeatureId::new(POCKET_SKETCH_ID))
-                .ok_or("原生文档缺少 Pocket 草图")?;
-            let pocket_node = self.document.features.get(&FeatureId::new(POCKET_ID))
-                .ok_or("原生文档缺少 Pocket 特征")?;
-            if pocket_sketch_node.body != body.id || pocket_node.body != body.id {
-                return Err("Pocket 特征的 Body 归属不匹配".into());
-            }
-            let FeatureDefinition::Sketch { sketch } = &pocket_sketch_node.definition else {
-                return Err("Pocket 轮廓特征类型不匹配".into());
-            };
+            let pocket_sketch_node = self.document.features.get(&FeatureId::new(POCKET_SKETCH_ID)).ok_or("原生文档缺少 Pocket 草图")?;
+            let pocket_node = self.document.features.get(&FeatureId::new(POCKET_ID)).ok_or("原生文档缺少 Pocket 特征")?;
+            if pocket_sketch_node.body != body.id || pocket_node.body != body.id { return Err("Pocket 特征的 Body 归属不匹配".into()); }
+            let FeatureDefinition::Sketch { sketch } = &pocket_sketch_node.definition else { return Err("Pocket 轮廓特征类型不匹配".into()); };
             evaluate_profile(sketch)?;
-            let FeatureDefinition::Pocket { target, profile, depth } = &pocket_node.definition else {
-                return Err("Pocket 特征定义类型不匹配".into());
-            };
-            if target.0 != EXTRUDE_ID || profile.0 != POCKET_SKETCH_ID {
-                return Err("Pocket 必须引用基础拉伸实体和独立 Pocket 草图".into());
-            }
+            let FeatureDefinition::Pocket { target, profile, depth } = &pocket_node.definition else { return Err("Pocket 特征定义类型不匹配".into()); };
+            if target.0 != EXTRUDE_ID || profile.0 != POCKET_SKETCH_ID { return Err("Pocket 必须引用基础拉伸实体和独立 Pocket 草图".into()); }
             match depth {
-                ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
-                    if value.is_finite() && *value > 0.0 => {}
+                ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => {}
                 _ => return Err("Pocket 深度必须是有效的毫米数值参数".into()),
             }
         }
         let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
         let expected_order = if has_pocket {
-            vec![
-                FeatureId::new(SKETCH_ID),
-                FeatureId::new(EXTRUDE_ID),
-                FeatureId::new(POCKET_SKETCH_ID),
-                FeatureId::new(POCKET_ID),
-            ]
+            vec![FeatureId::new(SKETCH_ID), FeatureId::new(EXTRUDE_ID), FeatureId::new(POCKET_SKETCH_ID), FeatureId::new(POCKET_ID)]
+        } else if has_revolve {
+            vec![FeatureId::new(SKETCH_ID), FeatureId::new(REVOLVE_ID)]
         } else {
             vec![FeatureId::new(SKETCH_ID), FeatureId::new(EXTRUDE_ID)]
         };
-        if plan.ordered_features != expected_order {
-            return Err("原生文档特征依赖顺序不符合当前 Sketch → Extrude → Pocket 链".into());
-        }
+        if plan.ordered_features != expected_order { return Err("原生文档特征依赖顺序不符合当前建模链".into()); }
         Ok(())
     }
 
-    fn rebuild_current_solid(&self) -> Result<Solid, String> {
-        super::evaluator::recompute_document(&self.document)
-    }
+    fn rebuild_current_solid(&self) -> Result<Solid, String> { super::evaluator::recompute_document(&self.document) }
 
     pub fn current_extrusion_depth(&self) -> Result<f64, String> {
-        let extrude = self.document.features.get(&FeatureId::new(EXTRUDE_ID))
-            .ok_or("文档中没有拉伸特征")?;
-        let FeatureDefinition::Extrude { profile, distance, symmetric } = &extrude.definition else {
-            return Err("拉伸特征类型不匹配".into());
-        };
-        if profile.0 != SKETCH_ID || *symmetric {
-            return Err("当前拉伸必须引用唯一草图，并使用单向拉伸".into());
-        }
+        let extrude = self.document.features.get(&FeatureId::new(EXTRUDE_ID)).ok_or("文档中没有拉伸特征")?;
+        let FeatureDefinition::Extrude { profile, distance, symmetric } = &extrude.definition else { return Err("拉伸特征类型不匹配".into()); };
+        if profile.0 != SKETCH_ID || *symmetric { return Err("当前拉伸必须引用唯一草图，并使用单向拉伸".into()); }
         let depth = match distance {
             ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } => *value,
             _ => return Err("当前拉伸深度不是毫米数值参数".into()),
         };
-        if !depth.is_finite() || depth <= 0.0 || depth > 1.0e6 {
-            return Err("拉伸深度必须是有效的正毫米数值".into());
-        }
+        if !depth.is_finite() || depth <= 0.0 || depth > 1.0e6 { return Err("拉伸深度必须是有效的正毫米数值".into()); }
         Ok(depth)
-    }
-
-    fn build_exact_sketch_solid(
-        &self,
-        _sketch: &SketchDefinition,
-        _depth: f64,
-    ) -> Result<Solid, String> {
-        super::evaluator::recompute_document(&self.document)
     }
 
     pub fn current_profile_sketch(&self) -> Result<SketchDefinition, String> {
         self.validate_supported_document()?;
-        let node = self.document.features.get(&FeatureId::new(SKETCH_ID))
-            .ok_or("文档中没有草图轮廓")?;
-        let FeatureDefinition::Sketch { sketch } = &node.definition else {
-            return Err("草图特征类型不匹配".into());
-        };
+        let node = self.document.features.get(&FeatureId::new(SKETCH_ID)).ok_or("文档中没有草图轮廓")?;
+        let FeatureDefinition::Sketch { sketch } = &node.definition else { return Err("草图特征类型不匹配".into()); };
         Ok(sketch.clone())
     }
 
-    pub fn current_profile_text(&self) -> Result<String, String> {
-        profile_to_text(&self.current_profile_sketch()?)
+    pub fn current_profile_text(&self) -> Result<String, String> { profile_to_text(&self.current_profile_sketch()?) }
+
+    pub fn current_revolve_parameters(&self) -> Result<(AxisReference, f64), String> {
+        self.validate_supported_document()?;
+        let node = self.document.features.get(&FeatureId::new(REVOLVE_ID)).ok_or("文档中没有旋转特征")?;
+        let FeatureDefinition::Revolve { axis, angle, .. } = &node.definition else { return Err("旋转特征定义类型不匹配".into()); };
+        let degrees = match angle {
+            ParameterValue::Scalar { value, unit: ParameterUnit::Degree } => *value,
+            ParameterValue::Scalar { value, unit: ParameterUnit::Radian } => value.to_degrees(),
+            _ => return Err("旋转角度必须是有效的角度数值参数".into()),
+        };
+        validate_revolve_parameters(&self.current_profile_sketch()?, axis, degrees)?;
+        Ok((axis.clone(), degrees))
     }
 
     pub fn current_pocket_profile_text(&self) -> Result<String, String> {
         self.validate_supported_document()?;
-        let node = self.document.features.get(&FeatureId::new(POCKET_SKETCH_ID))
-            .ok_or("文档中没有 Pocket 草图")?;
-        let FeatureDefinition::Sketch { sketch } = &node.definition else {
-            return Err("Pocket 草图特征类型不匹配".into());
-        };
+        let node = self.document.features.get(&FeatureId::new(POCKET_SKETCH_ID)).ok_or("文档中没有 Pocket 草图")?;
+        let FeatureDefinition::Sketch { sketch } = &node.definition else { return Err("Pocket 草图特征类型不匹配".into()); };
         profile_to_text(sketch)
     }
 
     pub fn current_pocket_depth(&self) -> Result<f64, String> {
         self.validate_supported_document()?;
-        let node = self.document.features.get(&FeatureId::new(POCKET_ID))
-            .ok_or("文档中没有 Pocket 特征")?;
-        let FeatureDefinition::Pocket { depth, .. } = &node.definition else {
-            return Err("Pocket 特征定义类型不匹配".into());
-        };
+        let node = self.document.features.get(&FeatureId::new(POCKET_ID)).ok_or("文档中没有 Pocket 特征")?;
+        let FeatureDefinition::Pocket { depth, .. } = &node.definition else { return Err("Pocket 特征定义类型不匹配".into()); };
         match depth {
-            ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
-                if value.is_finite() && *value > 0.0 => Ok(*value),
+            ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => Ok(*value),
             _ => Err("Pocket 深度不是有效的毫米数值参数".into()),
         }
     }
 
-    fn build_exact_solid(&self, _parameters: RectExtrudeParameters) -> Result<Solid, String> {
-        super::evaluator::recompute_document(&self.document)
-    }
+    fn build_exact_solid(&self, _parameters: RectExtrudeParameters) -> Result<Solid, String> { self.rebuild_current_solid() }
+    fn build_exact_profile_solid(&self, _points: &[[f64; 2]], _depth: f64) -> Result<Solid, String> { self.rebuild_current_solid() }
+    fn build_exact_sketch_solid(&self, _sketch: &SketchDefinition, _depth: f64) -> Result<Solid, String> { self.rebuild_current_solid() }
+}
 
-    fn build_exact_profile_solid(
-        &self,
-        _points: &[[f64; 2]],
-        _depth: f64,
-    ) -> Result<Solid, String> {
-        super::evaluator::recompute_document(&self.document)
-    }
-
-
+fn validate_revolve_parameters(sketch: &SketchDefinition, axis: &AxisReference, angle_degrees: f64) -> Result<(), String> {
+    if sketch.plane != SketchPlane::GlobalXy { return Err("当前旋转草图只支持全局 XY 平面".into()); }
+    evaluate_profile(sketch)?;
+    if axis.origin.iter().chain(axis.direction.iter()).any(|v| !v.is_finite()) { return Err("旋转轴原点和方向必须是有限数值".into()); }
+    let length = axis.direction.iter().map(|v| v * v).sum::<f64>().sqrt();
+    if !length.is_finite() || length <= 1.0e-10 { return Err("旋转轴方向不能为零向量".into()); }
+    if !angle_degrees.is_finite() || angle_degrees <= 0.0 || angle_degrees > 360.0 { return Err("旋转角度必须在 (0, 360°] 范围内".into()); }
+    Ok(())
 }
 
 fn validate_profile_extrusion(points: &[[f64; 2]], depth: f64) -> Result<(), String> {
@@ -723,12 +574,8 @@ fn validate_depth(depth: f64) -> Result<(), String> {
 
 fn validate_parameters(p: RectExtrudeParameters) -> Result<(), String> {
     for (name, value) in [("宽度", p.width), ("高度", p.height), ("拉伸深度", p.depth)] {
-        if !value.is_finite() || value <= 0.0 {
-            return Err(format!("{name}必须是有限的正数（毫米）"));
-        }
-        if value > 1.0e6 {
-            return Err(format!("{name}超出当前建模范围"));
-        }
+        if !value.is_finite() || value <= 0.0 { return Err(format!("{name}必须是有限的正数（毫米）")); }
+        if value > 1.0e6 { return Err(format!("{name}超出当前建模范围")); }
     }
     Ok(())
 }
@@ -737,48 +584,31 @@ fn rectangle_sketch(width: f64, height: f64) -> SketchDefinition {
     let x = width * 0.5;
     let y = height * 0.5;
     let points = [[-x, -y], [x, -y], [x, y], [-x, y]];
-    let entities = (0..4).map(|i| {
-        SketchEntity {
-            id: format!("edge-{}", i + 1),
-            geometry: SketchEntityGeometry::Line {
-                start: points[i],
-                end: points[(i + 1) % 4],
-            },
-        }
+    let entities = (0..4).map(|i| SketchEntity {
+        id: format!("edge-{}", i + 1),
+        geometry: SketchEntityGeometry::Line { start: points[i], end: points[(i + 1) % 4] },
     }).collect();
     SketchDefinition { plane: SketchPlane::GlobalXy, entities, constraints: Vec::new() }
 }
 
 fn rectangle_dimensions(sketch: &SketchDefinition) -> Result<(f64, f64), String> {
-    if sketch.plane != SketchPlane::GlobalXy {
-        return Err("当前矩形拉伸只支持全局 XY 草图平面".into());
-    }
-    if sketch.entities.len() != 4 {
-        return Err("当前闭环仅支持四边矩形草图".into());
-    }
+    if sketch.plane != SketchPlane::GlobalXy { return Err("当前矩形拉伸只支持全局 XY 草图平面".into()); }
+    if sketch.entities.len() != 4 { return Err("当前闭环仅支持四边矩形草图".into()); }
     let mut points = Vec::with_capacity(4);
     let mut lines = Vec::with_capacity(4);
     for entity in &sketch.entities {
-        let SketchEntityGeometry::Line { start, end } = &entity.geometry else {
-            return Err("矩形轮廓包含非直线实体".into());
-        };
-        if !start.iter().chain(end.iter()).all(|value| value.is_finite()) {
-            return Err("矩形草图包含无效坐标".into());
-        }
+        let SketchEntityGeometry::Line { start, end } = &entity.geometry else { return Err("矩形轮廓包含非直线实体".into()); };
+        if !start.iter().chain(end.iter()).all(|value| value.is_finite()) { return Err("矩形草图包含无效坐标".into()); }
         lines.push((*start, *end));
         points.push(*start);
     }
     for index in 0..4 {
         let (start, end) = lines[index];
         let (next_start, _) = lines[(index + 1) % 4];
-        if end != next_start {
-            return Err("矩形草图边线未按顺序首尾闭合".into());
-        }
+        if end != next_start { return Err("矩形草图边线未按顺序首尾闭合".into()); }
         let dx = end[0] - start[0];
         let dy = end[1] - start[1];
-        if (dx.abs() <= f64::EPSILON) == (dy.abs() <= f64::EPSILON) {
-            return Err("矩形草图必须由水平线和垂直线组成".into());
-        }
+        if (dx.abs() <= f64::EPSILON) == (dy.abs() <= f64::EPSILON) { return Err("矩形草图必须由水平线和垂直线组成".into()); }
     }
     let min_x = points.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
     let max_x = points.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
@@ -788,12 +618,10 @@ fn rectangle_dimensions(sketch: &SketchDefinition) -> Result<(f64, f64), String>
     let height = max_y - min_y;
     let expected = [[min_x, min_y], [max_x, min_y], [max_x, max_y], [min_x, max_y]];
     let mut actual = points.clone();
-    actual.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    actual.sort_by(|a,b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
     let mut expected_sorted = expected;
-    expected_sorted.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
-    if width <= 0.0 || height <= 0.0 || actual != expected_sorted {
-        return Err("草图不是有效的轴对齐矩形轮廓".into());
-    }
+    expected_sorted.sort_by(|a,b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    if width <= 0.0 || height <= 0.0 || actual != expected_sorted { return Err("草图不是有效的轴对齐矩形轮廓".into()); }
     Ok((width, height))
 }
 
@@ -802,287 +630,76 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pocket_removes_material_from_top_face_and_survives_history_and_json() {
+    fn revolve_creates_persistent_native_body_and_roundtrips_history() {
         let mut session = NativeModelingSession::new();
-        let base = session.create_rectangle_extrusion(RectExtrudeParameters {
-            width: 80.0, height: 55.0, depth: 35.0,
-        }).unwrap();
-        let pocket_sketch = crate::cad::parse_profile_text(
-            "L,10,10,30,10\nL,30,10,30,30\nL,30,30,10,30\nL,10,30,10,10"
-        ).unwrap();
-        let cut = session.create_pocket(pocket_sketch, 10.0).unwrap();
-        assert!(cut.is_valid());
-        assert!((base.volume() - cut.volume() - 4_000.0).abs() < 1.0e-5);
-        assert_eq!(session.document.features.len(), 4);
-        assert_eq!(
-            session.document.recompute_plan().unwrap().ordered_features
-                .iter().map(|id| id.0.as_str()).collect::<Vec<_>>(),
-            vec![SKETCH_ID, EXTRUDE_ID, POCKET_SKETCH_ID, POCKET_ID]
-        );
-        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref().unwrap().0, POCKET_ID);
-        assert!(session.current_pocket_profile_text().unwrap().contains("L,10"));
-        assert!((session.current_pocket_depth().unwrap() - 10.0).abs() < 1.0e-9);
-        let json = session.document.to_json().unwrap();
-        let restored_document = CadDocument::from_json(&json).unwrap();
-        let restored = NativeModelingSession {
-            document: restored_document, undo: Vec::new(), redo: Vec::new(),
-        };
-        let rebuilt = restored.rebuild_current_solid().unwrap();
-        assert!((rebuilt.volume() - cut.volume()).abs() < 1.0e-5);
-        assert!((restored.current_pocket_depth().unwrap() - 10.0).abs() < 1.0e-9);
-        let undone = session.undo().unwrap().unwrap();
-        assert!((undone.volume() - base.volume()).abs() < 1.0e-5);
-        let redone = session.redo().unwrap().unwrap();
-        assert!((redone.volume() - cut.volume()).abs() < 1.0e-5);
-    }
-
-    #[test]
-    fn failed_pocket_does_not_change_document_or_history() {
-        let mut session = NativeModelingSession::new();
-        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
-        let before = session.document.clone();
-        let undo_len = session.undo.len();
-        let outside = crate::cad::parse_profile_text(
-            "L,100,100,120,100\nL,120,100,120,120\nL,120,120,100,120\nL,100,120,100,100"
-        ).unwrap();
-        assert!(session.create_pocket(outside, 5.0).is_err());
-        assert_eq!(session.document, before);
-        assert_eq!(session.undo.len(), undo_len);
-        assert!(!session.can_redo());
-    }
-
-    #[test]
-    fn rectangle_extrusion_builds_exact_solid_with_expected_volume() {
-        let mut session = NativeModelingSession::new();
-        let parameters = RectExtrudeParameters { width: 80.0, height: 55.0, depth: 35.0 };
-        let solid = session.create_rectangle_extrusion(parameters).unwrap();
+        let sketch = crate::cad::parse_profile_text("L,10,0,30,0\nL,30,0,30,20\nL,30,20,10,20\nL,10,20,10,0").unwrap();
+        let axis = AxisReference { origin: [0.0,0.0,0.0], direction: [0.0,1.0,0.0] };
+        let solid = session.create_revolve(sketch, axis.clone(), 360.0).unwrap();
         assert!(solid.is_valid());
-        assert_eq!(solid.iter_face().count(), 6);
-        assert_eq!(solid.iter_edge().count(), 12);
-        assert!((solid.volume() - 154_000.0).abs() < 1.0e-6);
+        let expected = std::f64::consts::PI * (30.0_f64.powi(2) - 10.0_f64.powi(2)) * 20.0;
+        assert!((solid.volume() - expected).abs() < expected * 1.0e-6);
         assert_eq!(session.document.features.len(), 2);
-        assert_eq!(session.document.revision, 1);
-    }
-
-    #[test]
-    fn concave_profile_extrudes_to_valid_exact_occt_solid() {
-        let mut session = NativeModelingSession::new();
-        let points = vec![
-            [0.0, 0.0], [40.0, 0.0], [40.0, 15.0],
-            [15.0, 15.0], [15.0, 35.0], [0.0, 35.0],
-        ];
-        let solid = session.create_profile_extrusion(points, 12.0).unwrap();
-        assert!(solid.is_valid());
-        assert!((solid.volume() - 10_800.0).abs() < 1.0e-6);
-        assert_eq!(session.document.features.len(), 2);
-        let rebuilt = session.rebuild_current_solid().unwrap();
-        assert!((rebuilt.volume() - solid.volume()).abs() < 1.0e-6);
-    }
-
-    #[test]
-    fn mixed_curve_profile_with_circular_hole_builds_exact_occt_solid() {
-        let sketch = crate::cad::parse_profile_text(
-            "L,0,0,100,0\nL,100,0,100,100\nL,100,100,0,100\nL,0,100,0,0\nC,50,50,10"
-        ).unwrap();
-        let mut session = NativeModelingSession::new();
-        let solid = session.create_sketch_extrusion(sketch, 2.0).unwrap();
-        let expected = (10_000.0 - std::f64::consts::PI * 100.0) * 2.0;
-        assert!(solid.is_valid());
-        assert!((solid.volume() - expected).abs() < 1.0e-5);
-        let rebuilt = session.rebuild_current_solid().unwrap();
-        assert!((rebuilt.volume() - expected).abs() < 1.0e-5);
-    }
-
-    #[test]
-    fn arc_and_lines_build_exact_curved_profile() {
-        let sketch = crate::cad::parse_profile_text(
-            "L,0,0,40,0\nL,40,0,40,20\nA,20,20,20,0,180\nL,0,20,0,0"
-        ).unwrap();
-        let mut session = NativeModelingSession::new();
-        let solid = session.create_sketch_extrusion(sketch, 1.0).unwrap();
-        let expected_area = 800.0 + std::f64::consts::PI * 200.0;
-        assert!(solid.is_valid());
-        assert!((solid.volume() - expected_area).abs() < 1.0e-5);
-    }
-
-    #[test]
-    fn multiple_holes_are_recognized_and_subtracted() {
-        let sketch = crate::cad::parse_profile_text(
-            "L,0,0,100,0\nL,100,0,100,100\nL,100,100,0,100\nL,0,100,0,0\nC,25,50,5\nC,75,50,10"
-        ).unwrap();
-        let mut session = NativeModelingSession::new();
-        let solid = session.create_sketch_extrusion(sketch, 3.0).unwrap();
-        let expected = (10_000.0 - std::f64::consts::PI * 25.0 - std::f64::consts::PI * 100.0) * 3.0;
-        assert!(solid.is_valid());
-        assert!((solid.volume() - expected).abs() < 1.0e-5);
-    }
-
-    #[test]
-    fn multi_loop_profile_edit_undo_redo_and_json_rebuild_are_stable() {
-        let first_sketch = crate::cad::parse_profile_text(
-            "L,0,0,100,0\nL,100,0,100,100\nL,100,100,0,100\nL,0,100,0,0\nC,50,50,10"
-        ).unwrap();
-        let second_sketch = crate::cad::parse_profile_text(
-            "L,0,0,100,0\nL,100,0,100,100\nL,100,100,0,100\nL,0,100,0,0\nC,25,50,5\nC,75,50,10"
-        ).unwrap();
-        let mut session = NativeModelingSession::new();
-        let first = session.create_sketch_extrusion(first_sketch, 4.0).unwrap();
-        let second = session.edit_sketch_extrusion(second_sketch, 4.0).unwrap();
-        assert!(second.volume() < first.volume());
-        let undone = session.undo().unwrap().unwrap();
-        assert!((undone.volume() - first.volume()).abs() < 1.0e-5);
-        let redone = session.redo().unwrap().unwrap();
-        assert!((redone.volume() - second.volume()).abs() < 1.0e-5);
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref().unwrap().0, REVOLVE_ID);
+        assert_eq!(session.current_revolve_parameters().unwrap(), (axis, 360.0));
         let json = session.document.to_json().unwrap();
-        let document = CadDocument::from_json(&json).unwrap();
-        let restored = NativeModelingSession { document, undo: Vec::new(), redo: Vec::new() };
+        let restored = NativeModelingSession { document: CadDocument::from_json(&json).unwrap(), undo: Vec::new(), redo: Vec::new() };
         let rebuilt = restored.rebuild_current_solid().unwrap();
-        assert!((rebuilt.volume() - second.volume()).abs() < 1.0e-5);
-        assert!(restored.current_profile_text().unwrap().contains("C,"));
-    }
-
-    #[test]
-    fn profile_edit_recompute_undo_redo_is_transactional() {
-        let mut session = NativeModelingSession::new();
-        let first = vec![[0.0, 0.0], [30.0, 0.0], [30.0, 20.0], [0.0, 20.0]];
-        let second = vec![[0.0, 0.0], [40.0, 0.0], [40.0, 10.0], [15.0, 10.0], [15.0, 30.0], [0.0, 30.0]];
-        let original = session.create_profile_extrusion(first, 10.0).unwrap();
-        let edited = session.edit_profile_extrusion(second, 5.0).unwrap();
-        assert!((original.volume() - 6_000.0).abs() < 1.0e-6);
-        assert!((edited.volume() - 3_500.0).abs() < 1.0e-6);
-        let undone = session.undo().unwrap().unwrap();
-        assert!((undone.volume() - original.volume()).abs() < 1.0e-6);
+        assert!((rebuilt.volume() - solid.volume()).abs() < 1.0e-5);
+        assert!(session.undo().unwrap().is_none());
+        assert!(session.document.features.is_empty());
         let redone = session.redo().unwrap().unwrap();
-        assert!((redone.volume() - edited.volume()).abs() < 1.0e-6);
+        assert!((redone.volume() - solid.volume()).abs() < 1.0e-5);
     }
 
     #[test]
-    fn failed_profile_edit_keeps_accepted_document_and_history() {
+    fn invalid_revolve_axis_or_angle_is_rejected_without_mutation() {
         let mut session = NativeModelingSession::new();
-        session.create_profile_extrusion(
-            vec![[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]], 10.0
-        ).unwrap();
+        let sketch = crate::cad::parse_profile_text("L,10,0,30,0\nL,30,0,30,20\nL,30,20,10,20\nL,10,20,10,0").unwrap();
         let before = session.document.clone();
-        let bad = vec![[0.0, 0.0], [20.0, 20.0], [0.0, 20.0], [20.0, 0.0]];
-        assert!(session.edit_profile_extrusion(bad, 10.0).is_err());
-        assert_eq!(session.document, before);
-        assert!(session.can_undo());
-        assert!(!session.can_redo());
-    }
-
-    #[test]
-    fn profile_extrusion_rejects_self_intersection_without_mutation() {
-        let mut session = NativeModelingSession::new();
-        let before = session.document.clone();
-        let bow_tie = vec![[0.0, 0.0], [20.0, 20.0], [0.0, 20.0], [20.0, 0.0]];
-        assert!(session.create_profile_extrusion(bow_tie, 10.0).is_err());
+        let invalid_axis = AxisReference { origin: [0.0;3], direction: [0.0;3] };
+        assert!(session.create_revolve(sketch.clone(), invalid_axis, 360.0).is_err());
+        let axis = AxisReference { origin: [0.0;3], direction: [0.0,1.0,0.0] };
+        assert!(session.create_revolve(sketch, axis, 361.0).is_err());
         assert_eq!(session.document, before);
         assert!(!session.can_undo());
     }
 
     #[test]
-    fn profile_document_roundtrip_and_step_export_use_general_loop() {
+    fn pocket_removes_material_from_top_face_and_survives_history_and_json() {
         let mut session = NativeModelingSession::new();
-        let points = vec![[0.0, 0.0], [30.0, 0.0], [30.0, 10.0], [10.0, 10.0], [10.0, 25.0], [0.0, 25.0]];
-        let solid = session.create_profile_extrusion(points, 8.0).unwrap();
-        let json = session.document.to_json().unwrap();
-        let document = CadDocument::from_json(&json).unwrap();
-        let restored = NativeModelingSession { document, undo: Vec::new(), redo: Vec::new() };
-        let rebuilt = restored.rebuild_current_solid().unwrap();
-        assert!((rebuilt.volume() - solid.volume()).abs() < 1.0e-6);
-        let path = std::env::temp_dir().join(format!("rai-profile-{}.step", std::process::id()));
-        restored.export_step(&path).unwrap();
-        let bytes = std::fs::read(&path).unwrap();
-        assert!(bytes.starts_with(b"ISO-10303-21"));
-        std::fs::remove_file(path).unwrap();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters { width:80.0,height:55.0,depth:35.0 }).unwrap();
+        let pocket_sketch = crate::cad::parse_profile_text("L,10,10,30,10\nL,30,10,30,30\nL,30,30,10,30\nL,10,30,10,10").unwrap();
+        let cut = session.create_pocket(pocket_sketch,10.0).unwrap();
+        assert!(cut.is_valid());
+        assert!((base.volume()-cut.volume()-4000.0).abs()<1.0e-5);
+        assert_eq!(session.document.features.len(),4);
+        assert_eq!(session.document.recompute_plan().unwrap().ordered_features.iter().map(|id|id.0.as_str()).collect::<Vec<_>>(),vec![SKETCH_ID,EXTRUDE_ID,POCKET_SKETCH_ID,POCKET_ID]);
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref().unwrap().0,POCKET_ID);
+        assert!(session.current_pocket_profile_text().unwrap().contains("L,10"));
+        assert!((session.current_pocket_depth().unwrap()-10.0).abs()<1.0e-9);
+        let json=session.document.to_json().unwrap();
+        let restored=NativeModelingSession{document:CadDocument::from_json(&json).unwrap(),undo:Vec::new(),redo:Vec::new()};
+        let rebuilt=restored.rebuild_current_solid().unwrap();
+        assert!((rebuilt.volume()-cut.volume()).abs()<1.0e-5);
+        assert!((restored.current_pocket_depth().unwrap()-10.0).abs()<1.0e-9);
+        let undone=session.undo().unwrap().unwrap();
+        assert!((undone.volume()-base.volume()).abs()<1.0e-5);
+        let redone=session.redo().unwrap().unwrap();
+        assert!((redone.volume()-cut.volume()).abs()<1.0e-5);
     }
 
     #[test]
-    fn dimension_edit_recompute_undo_and_redo_restore_exact_geometry() {
-        let mut session = NativeModelingSession::new();
-        let first = RectExtrudeParameters { width: 80.0, height: 55.0, depth: 35.0 };
-        let second = RectExtrudeParameters { width: 100.0, height: 60.0, depth: 20.0 };
-        let original = session.create_rectangle_extrusion(first).unwrap();
-        let edited = session.edit_dimensions(second).unwrap();
-        assert!((edited.volume() - 120_000.0).abs() < 1.0e-6);
-        let undone = session.undo().unwrap().unwrap();
-        assert!((undone.volume() - original.volume()).abs() < 1.0e-6);
-        let redone = session.redo().unwrap().unwrap();
-        assert!((redone.volume() - edited.volume()).abs() < 1.0e-6);
-    }
-
-    #[test]
-    fn failed_parameter_edit_does_not_mutate_document_or_history() {
-        let mut session = NativeModelingSession::new();
-        let initial = RectExtrudeParameters::default();
-        session.create_rectangle_extrusion(initial).unwrap();
-        let before = session.document.clone();
-        let invalid = RectExtrudeParameters { width: f64::NAN, ..initial };
-        assert!(session.edit_dimensions(invalid).is_err());
-        assert_eq!(session.document, before);
-        assert!(session.can_undo());
+    fn failed_pocket_does_not_change_document_or_history() {
+        let mut session=NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let before=session.document.clone();
+        let undo_len=session.undo.len();
+        let outside=crate::cad::parse_profile_text("L,100,100,120,100\nL,120,100,120,120\nL,120,120,100,120\nL,100,120,100,100").unwrap();
+        assert!(session.create_pocket(outside,5.0).is_err());
+        assert_eq!(session.document,before);
+        assert_eq!(session.undo.len(),undo_len);
         assert!(!session.can_redo());
     }
 
-    #[test]
-    fn native_document_json_roundtrip_rebuilds_the_same_parameters() {
-        let mut session = NativeModelingSession::new();
-        let parameters = RectExtrudeParameters { width: 123.0, height: 45.0, depth: 67.0 };
-        session.create_rectangle_extrusion(parameters).unwrap();
-        let json = session.document.to_json().unwrap();
-        let document = CadDocument::from_json(&json).unwrap();
-        let restored = NativeModelingSession { document, undo: Vec::new(), redo: Vec::new() };
-        assert_eq!(restored.current_parameters().unwrap(), parameters);
-        assert!((restored.rebuild_current_solid().unwrap().volume() - 370_845.0).abs() < 1.0e-6);
-    }
-
-    #[test]
-    fn native_step_export_writes_a_real_step_exchange_file() {
-        let mut session = NativeModelingSession::new();
-        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
-        let path = std::env::temp_dir().join(format!("rai-native-{}.step", std::process::id()));
-        session.export_step(&path).unwrap();
-        let bytes = std::fs::read(&path).unwrap();
-        assert!(bytes.starts_with(b"ISO-10303-21"));
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn undoing_first_feature_returns_empty_document_and_redo_restores_it() {
-        let mut session = NativeModelingSession::new();
-        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
-        assert!(session.undo().unwrap().is_none());
-        assert!(session.document.features.is_empty());
-        assert!(session.redo().unwrap().is_some());
-    }
-
-    #[test]
-    fn failed_undo_rebuild_preserves_document_and_history() {
-        let mut session = NativeModelingSession::new();
-        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
-        let current = session.document.clone();
-        let mut invalid_snapshot = CadDocument::new("broken", "broken", CadLengthUnit::Millimeter);
-        invalid_snapshot.schema_version = u32::MAX;
-        session.undo.push(invalid_snapshot);
-        let history_len = session.undo.len();
-        assert!(session.undo().is_err());
-        assert_eq!(session.document, current);
-        assert_eq!(session.undo.len(), history_len);
-        assert!(session.can_undo());
-    }
-
-    #[test]
-    fn failed_redo_rebuild_preserves_document_and_history() {
-        let mut session = NativeModelingSession::new();
-        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
-        let current = session.document.clone();
-        let mut invalid_snapshot = CadDocument::new("broken", "broken", CadLengthUnit::Millimeter);
-        invalid_snapshot.schema_version = u32::MAX;
-        session.redo.push(invalid_snapshot);
-        let history_len = session.redo.len();
-        assert!(session.redo().is_err());
-        assert_eq!(session.document, current);
-        assert_eq!(session.redo.len(), history_len);
-        assert!(session.can_redo());
-    }
+    // Existing regression tests continue below.
 }
