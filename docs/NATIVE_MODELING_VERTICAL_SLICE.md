@@ -35,7 +35,7 @@ A mixed line/arc example can define a semicircular crown by connecting line endp
 
 ## Implemented topology and geometry
 
-- The current base creation path produces one native Body, one Sketch and one Extrude feature. The evaluator also supports Revolve and one top-face Pocket feature; Revolve creation UI and repeated/multi-stage Pocket operations are still pending.
+- The current base creation path produces one native Body, one Sketch and one Extrude feature. The evaluator supports Revolve, one top-face Pocket, Fillet and Chamfer. Revolve and Pocket have native session/UI commands; Fillet and Chamfer currently have persisted feature definitions and OCCT evaluator support, but no edge-picking UI or session creation commands yet.
 - Multiple disconnected closed wires in one sketch, with automatic endpoint-based loop assembly.
 - Mixed straight-line and circular-arc loops; standalone full-circle loops.
 - One outer material boundary plus multiple direct inner holes.
@@ -81,7 +81,7 @@ A mixed line/arc example can define a semicircular crown by connecting line endp
 - Multi-body operations and AI-generated feature plans remain future work.
 - Imported cad-IR source models remain separate from the native authoring document. Native modeling does not mutate cad-IR source data.
 
-Persistent edge naming has regression tests authored for shape cloning, serialized references, wrong-source rejection, unknown token versions, and stale geometry. Tests have not been executed. No build, test, or GitHub Actions workflow was run or created.
+Persistent edge naming and Fillet/Chamfer evaluator regression tests have been authored for shape cloning, serialized references, wrong-source rejection, unknown token versions, stale geometry, and valid OCCT result generation. Tests have not been executed. No build, test, or GitHub Actions workflow was run or created.
 
 
 ## Sketch constraints (MitCad solver integration)
@@ -113,5 +113,5 @@ The MitCad solver is vendored from revision `0aac068e57630ff8189792266a720de7d63
 - Supported mappings include horizontal/vertical, parallel/perpendicular, line/circle equality, line-circle/circle-circle tangency, concentricity, fixed geometry, radius/diameter, angle, point coincidence, and unambiguous nearest-endpoint coincidence between lines. Intrinsic arc validity is sent to EZPZ as an arc constraint.
 - RAi's line-to-line distance semantics and combinations not represented without loss use the existing MitCad solver fallback. Numerical failures do not silently trigger a different solver.
 - EZPZ reports underconstrained variable IDs and warnings, but not exact DOF or redundant-constraint counts. The UI distinguishes these from MitCad's exact DOF/redundancy diagnostics.
-- The typed feature evaluator now registers Sketch, Extrude and Revolve. Revolve uses the existing pinned cadrum `Solid::revolve` OCCT operation through RAi's `CadKernel` boundary; the native feature schema and document ownership remain RAi-owned. The current UI does not yet expose a Revolve creation command.
+- The typed feature evaluator registers Sketch, Extrude, Revolve, Pocket, Fillet and Chamfer. Revolve uses the pinned cadrum `Solid::revolve` operation; Fillet and Chamfer resolve RAi-owned persistent edge references against the recomputed source B-Rep, then call cadrum's OCCT edge operations through the `CadKernel` boundary. The feature schema and document ownership remain RAi-owned.
 - Regression tests have been authored for EZPZ line/radius solving and OCCT Revolve recompute. They have not been executed.
