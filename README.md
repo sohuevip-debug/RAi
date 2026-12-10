@@ -1,31 +1,32 @@
 # RAi — Navifuse AI Assistant
 
-RAi is the foundation for an AI-assisted CAD platform, derived from the core desktop CAD capabilities of Navifuse.
+RAi is the foundation for an AI-assisted CAD platform, derived from the native desktop CAD workspace of Navifuse.
 
-## Project direction
+## Current application foundation
 
-RAi is intended to retain the engineering-model workspace and core CAD capabilities while removing Navifuse coordination/review workflows and the right-side task/properties sidebar.
+- Rust 2024 desktop application using egui/eframe 0.38 and wgpu 30.
+- OCCT-backed geometry integration through `cadrum`.
+- Independent `cad-IR` contract with one RAi-side `cad-ir-consumer`.
+- Native CAD workspace with model tree, 3D viewport, selection, visibility, camera controls, display modes, STEP import/export, and project save/open.
+- Four compact ribbon tabs: 文件、视图、导出、帮助. The former right-side task sidebar and coordination-oriented ribbon tabs have been removed from the RAi UI.
 
-Planned foundation:
-- Native desktop CAD workspace and 3D viewport
-- Model import, hierarchy/tree, visibility and selection
-- Geometry display and OCCT-backed operations through `cadrum`
-- Format-neutral model ingestion through the independent `cad-IR` project and one RAi-side `cad-ir-consumer`
-- Future AI assistant and natural-language CAD workflows as separate RAi-side modules
+## Architecture boundaries
 
-## Explicit boundaries
+- `cad-IR` remains an independent repository. It owns the format-neutral IR contract and parser adapters; it does not own OCCT or frontend integration.
+- RAi owns the single format-neutral consumer and OCCT/frontend integration.
+- AI workflows will be added as RAi-side modules, not embedded in cad-IR.
+- Coordination/review workflows are out of product scope for RAi. The first UI extraction has removed the right task panel and coordination ribbon. Remaining legacy coordination code and its crate dependency are still being separated; do not treat this migration as complete yet.
+- STEP remains on the standalone OCCT path until a suitable IR adapter exists.
+- No GitHub Actions build workflow is created or copied. Builds and tests are only run when explicitly requested.
 
-- Coordination functionality is out of scope for RAi.
-- The right-side Navifuse task sidebar is out of scope; the primary workspace will be redesigned around the viewport and model tree.
-- `cad-IR` remains an independent repository. AI behavior and OCCT/frontend integration do not belong in cad-IR.
-- No automatic build workflow is created by this project scaffold. Builds will only be added or run when explicitly requested.
+## Private Git dependencies
 
-## Dependency authentication
+Private Git dependencies use the GitHub repository secret named `saicad` (GitHub PAT). The token must be provided at runtime and must never be committed to source files, Cargo manifests, Cargo.lock, scripts, or Git configuration. See [docs/PRIVATE_DEPENDENCIES.md](docs/PRIVATE_DEPENDENCIES.md) and [scripts/cargo-private.ps1](scripts/cargo-private.ps1).
 
-Private Git dependencies use the GitHub Actions/repository secret named `saicad`. The secret value must be a GitHub Personal Access Token with read access to each private dependency repository. Never put the token in source files, Cargo manifests, Cargo.lock, or committed Git configuration.
+## Migration status
 
-See [Private dependency authentication](docs/PRIVATE_DEPENDENCIES.md).
+See [docs/MIGRATION_STATUS.md](docs/MIGRATION_STATUS.md) for the source migration inventory and remaining extraction work.
 
 ## License
 
-The initial codebase is derived from Navifuse, which is distributed under the PolyForm Noncommercial License 1.0.0. This scaffold does not grant additional commercial rights. Review [LICENSE](https://github.com/sohuevip-debug/Navifuse/blob/main/LICENSE) and all third-party licenses before using or redistributing derived code.
+The initial codebase is derived from Navifuse and remains subject to the **PolyForm Noncommercial License 1.0.0**. This repository does not grant additional commercial rights. See [LICENSE](LICENSE) and review all third-party licenses before redistribution or commercial use.
