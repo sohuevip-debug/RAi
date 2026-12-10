@@ -42,12 +42,6 @@ fn scalar(value: &ParameterValue, expected: ParameterUnit, label: &str) -> Resul
     }
 }
 
-fn point_key(point: [f64; 2]) -> (u64, u64) {
-    let x = if point[0] == 0.0 { 0.0 } else { point[0] };
-    let y = if point[1] == 0.0 { 0.0 } else { point[1] };
-    (x.to_bits(), y.to_bits())
-}
-
 fn point_id(
     system: &mut System,
     points: &mut HashMap<(u64, u64), PointId>,
