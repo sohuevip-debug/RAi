@@ -149,7 +149,7 @@ impl NativeModelingSession {
         // Rebuild the candidate snapshot before changing either history stack.
         // A failed kernel rebuild must leave the current document and history intact.
         let previous = self.undo.last().cloned().ok_or("没有可撤销的建模操作")?;
-        let mut candidate = Self {
+        let candidate = Self {
             document: previous,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -196,14 +196,14 @@ impl NativeModelingSession {
     pub fn open(path: &std::path::Path) -> Result<(Self, Solid, RectExtrudeParameters), String> {
         let json = std::fs::read_to_string(path).map_err(|error| format!("读取 .rai 文件失败：{error}"))?;
         let document = CadDocument::from_json(&json).map_err(|error| error.to_string())?;
-        let mut session = Self { document, undo: Vec::new(), redo: Vec::new() };
+        let session = Self { document, undo: Vec::new(), redo: Vec::new() };
         session.validate_supported_document()?;
         let parameters = session.current_parameters()?;
         let solid = session.rebuild_current_solid()?;
         Ok((session, solid, parameters))
     }
 
-    pub fn export_step(&mut self, path: &std::path::Path) -> Result<(), String> {
+    pub fn export_step(&self, path: &std::path::Path) -> Result<(), String> {
         self.validate_supported_document()?;
         if self.document.features.is_empty() {
             return Err("空文档没有可导出的实体".into());
@@ -271,7 +271,7 @@ impl NativeModelingSession {
         Ok(())
     }
 
-    fn rebuild_current_solid(&mut self) -> Result<Solid, String> {
+    fn rebuild_current_solid(&self) -> Result<Solid, String> {
         let parameters = self.current_parameters()?;
         self.build_exact_solid(parameters)
     }
@@ -432,9 +432,20 @@ mod tests {
         session.create_rectangle_extrusion(parameters).unwrap();
         let json = session.document.to_json().unwrap();
         let document = CadDocument::from_json(&json).unwrap();
-        let mut restored = NativeModelingSession { document, undo: Vec::new(), redo: Vec::new() };
+        let restored = NativeModelingSession { document, undo: Vec::new(), redo: Vec::new() };
         assert_eq!(restored.current_parameters().unwrap(), parameters);
         assert!((restored.rebuild_current_solid().unwrap().volume() - 370_845.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn native_step_export_writes_a_real_step_exchange_file() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let path = std::env::temp_dir().join(format!("rai-native-{}.step", std::process::id()));
+        session.export_step(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(bytes.starts_with(b"ISO-10303-21"));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
