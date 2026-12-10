@@ -302,3 +302,14 @@ Do not split the current monolithic `main.rs` by arbitrary line ranges. Extract 
 - A provider-specific AI implementation before provider/deployment decisions.
 - A guessed solver/kernel dependency before a capability benchmark.
 - Claiming full standards-compliant detailing before standards, symbol libraries, and validation are implemented.
+
+
+## Implementation status update — 2026-12-10
+
+The first native domain slice has been added under `src/cad/`:
+
+- `document.rs` owns versioned document/body records, feature graph validation, deterministic topological ordering, suppression checks, and dirty propagation.
+- `feature.rs` owns typed feature definitions and persistent topology-reference records.
+- `sketch.rs` owns sketch geometry and constraint data contracts.
+
+The next implementation step is not to add more feature types. It is to connect a single Sketch/Profile → Extrude path to a RAi-owned OCCT execution adapter, persist the resulting document, and verify parameter edit/recompute/undo/save/reopen. The current module does not yet execute geometry or solve constraints.
