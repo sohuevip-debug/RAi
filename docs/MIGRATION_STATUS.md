@@ -87,7 +87,7 @@ The first RAi-owned parametric domain module is now present under `src/cad/`:
 - `sketch.rs`: sketch plane, geometry, constraint records, and structural/reference validation.
 - `mod.rs`: public native CAD domain boundary. Root `serde` derive support was added for document persistence contracts.
 
-This is a data-model and dependency-planning foundation only. It does not yet execute OCCT features, solve sketch constraints, render a native Feature Tree, or replace the imported cad-IR model tree. No build or tests were run; compile/runtime verification remains pending an explicit request.
+The original domain foundation has since been connected to the first native modeling vertical slice documented below. General OCCT feature execution, sketch constraint solving, and the full native Feature Tree editor remain incomplete.
 
 
 ## First native modeling vertical slice (2026-12-10)
