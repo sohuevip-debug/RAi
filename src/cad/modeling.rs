@@ -317,6 +317,16 @@ impl NativeModelingSession {
         Ok(parameters)
     }
 
+    pub fn current_profile_points(&self) -> Result<Vec<[f64; 2]>, String> {
+        self.validate_supported_document()?;
+        let sketch_node = self.document.features.get(&FeatureId::new(SKETCH_ID))
+            .ok_or("文档中没有草图轮廓")?;
+        let FeatureDefinition::Sketch { sketch } = &sketch_node.definition else {
+            return Err("草图特征类型不匹配".into());
+        };
+        polygon_points(sketch)
+    }
+
     fn validate_supported_document(&self) -> Result<(), String> {
         self.document.validate().map_err(|error| error.to_string())?;
         if self.document.features.is_empty() && self.document.bodies.is_empty() {
