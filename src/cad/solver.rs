@@ -300,7 +300,7 @@ mod tests {
 
     #[test]
     fn profile_text_round_trip_preserves_stable_ids_and_constraints() {
-        let text = "L,base,0,0,20,1\nL,side,20,1,19,15\nK,horizontal,base\nK,vertical,side";
+        let text = "L,base,0,0,20,1\nL,right,20,1,19,15\nL,top,19,15,-1,14\nL,left,-1,14,0,0\nK,horizontal,base\nK,vertical,right";
         let sketch = crate::cad::profile::parse_profile_text(text).unwrap();
         assert_eq!(sketch.entities[0].id, "base");
         assert_eq!(sketch.constraints.len(), 2);
@@ -309,7 +309,7 @@ mod tests {
         assert_eq!(restored, sketch);
         let (solved, report) = solve_sketch(&restored).unwrap();
         assert!(report.degrees_of_freedom > 0);
-        assert_eq!(solved.entities.len(), 2);
+        assert_eq!(solved.entities.len(), 4);
     }
 
     #[test]
