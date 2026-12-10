@@ -1,19 +1,18 @@
 [package]
-name = "navifuse"
+name = "rai"
 version = "0.3.0"
 edition = "2024"
-description = "Navifuse desktop engineering model coordination application"
+description = "RAi AI-assisted CAD desktop application"
 license = "PolyForm-Noncommercial-1.0.0"
 
 [[bin]]
-name = "navifuse"
+name = "rai"
 path = "src/main.rs"
 
 [workspace]
 members = [
     ".",
     "cad-ir-consumer",
-    "coordination",
 ]
 resolver = "3"
 
