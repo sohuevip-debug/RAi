@@ -62,8 +62,9 @@ A mixed line/arc example can define a semicircular crown by connecting line endp
 - The native modeling window now exposes a separate Pocket profile editor and cut-depth parameter.
 - A Pocket is persisted as its own typed `FeatureDefinition::Pocket`, referencing the base solid feature and an independent Sketch feature. It does not overwrite the base Sketch or mutate imported cad-IR data.
 - The current kernel adapter builds an exact OCCT cutter from the Pocket sketch, positions it at the target solid's maximum Z plane, extrudes it along -Z, and applies a Boolean difference. The result must be a valid B-Rep with a strictly reduced positive volume.
-- The current scope is deliberately limited to one Pocket on the existing single-body Sketch → Extrude base, with a global-XY profile and a depth no greater than the body's Z thickness. Selecting arbitrary support faces, sketch-plane offsets/rotations, through-all/up-to-face modes, repeated Pocket chains, and multi-body targets are not implemented.
-- Pocket creation is transactional: failed validation or Boolean recompute restores the accepted document and does not change undo/redo history. Successful Pocket features participate in `.rai` save/open, full recompute, STEP export, undo and redo.
+- The current scope is deliberately limited to one Pocket on the existing single-body Sketch → Extrude base, with a global-XY profile and a depth no greater than the body's Z thickness.
+- The UI command changes to **创建 / 更新 Pocket** when the base extrusion exists or a Pocket is already present. Updating replaces only the Pocket sketch/depth inputs and recomputes the Boolean result; it does not rewrite the source extrusion sketch. Selecting arbitrary support faces, sketch-plane offsets/rotations, through-all/up-to-face modes, repeated Pocket chains, and multi-body targets are not implemented.
+- Pocket creation and parameter editing are transactional: failed validation or Boolean recompute restores the accepted document and does not change undo/redo history. Successful Pocket features participate in `.rai` save/open, full recompute, STEP export, undo and redo.
 - Regression tests have been authored for material removal, JSON rebuild, undo/redo, and rejection of a non-intersecting cutter. They have not been executed.
 
 ## Topology policy and current limits
