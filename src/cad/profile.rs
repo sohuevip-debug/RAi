@@ -71,6 +71,7 @@ pub fn evaluate_profile(sketch: &SketchDefinition) -> Result<EvaluatedProfile, S
         if matches!(&unused[index], SketchEntityGeometry::Circle { .. }) {
             let circle = unused.remove(index);
             let sampled = sample_geometry(&circle)?;
+            validate_sampled_loop(&sampled)?;
             let signed_area = match &circle {
                 SketchEntityGeometry::Circle { radius, .. } => std::f64::consts::PI * radius_mm(radius)?.powi(2),
                 _ => unreachable!(),
