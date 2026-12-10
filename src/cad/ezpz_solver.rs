@@ -196,7 +196,6 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
                     requests.push(ConstraintRequest::highest_priority(Constraint::Fixed(id, guess)));
                     constraint_ids.push(constraint.id.clone());
                 }
-                constraint_ids.push(constraint.id.clone());
                 continue;
             }
             SketchConstraintKind::Radius | SketchConstraintKind::Diameter => {
