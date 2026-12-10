@@ -474,7 +474,7 @@ impl NativeModelingSession {
             return Ok(());
         }
         if self.document.bodies.len() != 1 || self.document.features.len() != 2 {
-            return Err("当前建模闭环仅支持一个实体、一个闭合单环草图和一个拉伸特征".into());
+            return Err("当前建模闭环仅支持一个实体、一个外轮廓（可含多个内孔）和一个拉伸特征".into());
         }
         let body = self.document.bodies.get(&BodyId::new(BODY_ID))
             .ok_or("原生文档缺少主体 Body")?;
@@ -733,6 +733,44 @@ mod tests {
         assert_eq!(session.document.features.len(), 2);
         let rebuilt = session.rebuild_current_solid().unwrap();
         assert!((rebuilt.volume() - solid.volume()).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn mixed_curve_profile_with_circular_hole_builds_exact_occt_solid() {
+        let sketch = crate::cad::parse_profile_text(
+            "L,0,0,100,0\nL,100,0,100,100\nL,100,100,0,100\nL,0,100,0,0\nC,50,50,10"
+        ).unwrap();
+        let mut session = NativeModelingSession::new();
+        let solid = session.create_sketch_extrusion(sketch, 2.0).unwrap();
+        let expected = (10_000.0 - std::f64::consts::PI * 100.0) * 2.0;
+        assert!(solid.is_valid());
+        assert!((solid.volume() - expected).abs() < 1.0e-5);
+        let rebuilt = session.rebuild_current_solid().unwrap();
+        assert!((rebuilt.volume() - expected).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn arc_and_lines_build_exact_curved_profile() {
+        let sketch = crate::cad::parse_profile_text(
+            "L,0,0,40,0\nL,40,0,40,20\nA,20,20,20,0,180\nL,0,20,0,0"
+        ).unwrap();
+        let mut session = NativeModelingSession::new();
+        let solid = session.create_sketch_extrusion(sketch, 1.0).unwrap();
+        let expected_area = 800.0 + std::f64::consts::PI * 200.0;
+        assert!(solid.is_valid());
+        assert!((solid.volume() - expected_area).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn multiple_holes_are_recognized_and_subtracted() {
+        let sketch = crate::cad::parse_profile_text(
+            "L,0,0,100,0\nL,100,0,100,100\nL,100,100,0,100\nL,0,100,0,0\nC,25,50,5\nC,75,50,10"
+        ).unwrap();
+        let mut session = NativeModelingSession::new();
+        let solid = session.create_sketch_extrusion(sketch, 3.0).unwrap();
+        let expected = (10_000.0 - std::f64::consts::PI * 25.0 - std::f64::consts::PI * 100.0) * 3.0;
+        assert!(solid.is_valid());
+        assert!((solid.volume() - expected).abs() < 1.0e-5);
     }
 
     #[test]
