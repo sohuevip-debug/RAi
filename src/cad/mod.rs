@@ -7,6 +7,7 @@ mod document;
 mod feature;
 mod sketch;
 mod profile;
+pub mod solver;
 pub mod modeling;
 
 pub use document::{
