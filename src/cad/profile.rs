@@ -117,9 +117,10 @@ pub fn evaluate_profile(sketch: &SketchDefinition) -> Result<EvaluatedProfile, S
         }
         let sampled = sample_chain(&chain)?;
         validate_sampled_loop(&sampled)?;
+        let signed_area = exact_chain_area(&chain)?;
         loops.push(EvaluatedLoop {
             entities: chain,
-            signed_area: exact_chain_area(&chain)?,
+            signed_area,
             sampled,
             nesting_depth: 0,
         });
