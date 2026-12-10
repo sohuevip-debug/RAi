@@ -25,7 +25,7 @@ cad-ir = { git = "https://github.com/sohuevip-debug/cad-IR", rev = "33afd0c22b04
 mitcad-solver = { path = "vendor/mitcad-solver" }
 
 [dependencies]
-ezpz = "0.2.29"
+ezpz = "=0.2.29"
 eframe = { version = "0.38", features = ["wgpu", "default_fonts"] }
 egui = "0.38"
 egui_extras = { version = "0.38", features = ["image"] }
