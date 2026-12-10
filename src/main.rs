@@ -918,6 +918,8 @@ struct RaiApp {
     native_modeling: NativeModelingSession,
     native_parameters: RectExtrudeParameters,
     native_profile_text: String,
+    native_pocket_profile_text: String,
+    native_pocket_depth: f64,
 }
 
 impl RaiApp {
@@ -987,6 +989,8 @@ impl RaiApp {
             native_modeling: NativeModelingSession::new(),
             native_parameters: RectExtrudeParameters::default(),
             native_profile_text: "0,0\n80,0\n80,55\n0,55".into(),
+            native_pocket_profile_text: "L,20,15,40,15\nL,40,15,40,35\nL,40,35,20,35\nL,20,35,20,15".into(),
+            native_pocket_depth: 10.0,
         };
         startup_log("GPU pipelines initialized; empty CAD workspace is ready.");
         app.status = "就绪：请打开模型文件".into();
@@ -1216,6 +1220,33 @@ impl RaiApp {
         }
     }
 
+    fn commit_native_pocket(&mut self) {
+        let sketch = match cad::parse_profile_text(&self.native_pocket_profile_text) {
+            Ok(sketch) => sketch,
+            Err(error) => {
+                self.status = format!("Pocket 草图解析失败：{error}");
+                self.log(self.status.clone());
+                return;
+            }
+        };
+        match self.native_modeling.create_pocket(sketch, self.native_pocket_depth) {
+            Ok(solid) => {
+                self.apply_native_solid(solid);
+                self.current_file = None;
+                self.status = format!(
+                    "Pocket 已提交：切除深度 {:.3} mm；当前实体体积 {:.3} mm³",
+                    self.native_pocket_depth,
+                    self.models.first().map_or(0.0, |model| model.volume)
+                );
+                self.log(self.status.clone());
+            }
+            Err(error) => {
+                self.status = format!("Pocket 创建失败，原模型保持不变：{error}");
+                self.log(self.status.clone());
+            }
+        }
+    }
+
     fn undo_native_modeling(&mut self) {
         match self.native_modeling.undo() {
             Ok(Some(solid)) => {
@@ -1227,6 +1258,9 @@ impl RaiApp {
                 }
                 if let Ok(text) = self.native_modeling.current_profile_text() {
                     self.native_profile_text = text;
+                }
+                if let Ok(text) = self.native_modeling.current_pocket_profile_text() {
+                    self.native_pocket_profile_text = text;
                 }
                 self.apply_native_solid(solid);
                 self.status = "已撤销上一步原生建模操作".into();
@@ -1254,6 +1288,9 @@ impl RaiApp {
                 }
                 if let Ok(text) = self.native_modeling.current_profile_text() {
                     self.native_profile_text = text;
+                }
+                if let Ok(text) = self.native_modeling.current_pocket_profile_text() {
+                    self.native_pocket_profile_text = text;
                 }
                 self.apply_native_solid(solid);
                 self.status = "已重做原生建模操作".into();
@@ -1318,6 +1355,9 @@ impl RaiApp {
                 self.native_parameters.depth = session.current_extrusion_depth().unwrap_or(self.native_parameters.depth);
                 if let Ok(text) = session.current_profile_text() {
                     self.native_profile_text = text;
+                }
+                if let Ok(text) = session.current_pocket_profile_text() {
+                    self.native_pocket_profile_text = text;
                 }
                 self.native_modeling = session;
                 self.apply_native_solid(solid);
@@ -3359,6 +3399,22 @@ impl eframe::App for RaiApp {
                         .desired_rows(6)
                         .desired_width(ui.available_width())
                         .hint_text("L,0,0,80,0\nL,80,0,80,55\nL,80,55,0,55\nL,0,55,0,0\nC,40,27.5,8\nK,horizontal,profile-1\nK,vertical,profile-2"));
+                    ui.collapsing("Pocket（拉伸切除）", |ui| {
+                        ui.label("独立切除草图：位于全局 XY 平面；系统将切除体放置到实体顶面并沿 -Z 切除。");
+                        ui.add(egui::TextEdit::multiline(&mut self.native_pocket_profile_text)
+                            .desired_rows(4)
+                            .desired_width(ui.available_width())
+                            .hint_text("L,20,15,40,15\nL,40,15,40,35\nL,40,35,20,35\nL,20,35,20,15"));
+                        ui.horizontal(|ui| {
+                            ui.label("切除深度");
+                            ui.add(egui::DragValue::new(&mut self.native_pocket_depth)
+                                .speed(0.5).range(0.001..=1_000_000.0).suffix(" mm"));
+                            if ui.add_enabled(
+                                self.native_modeling.document.features.len() == 2,
+                                egui::Button::new("创建 Pocket")
+                            ).clicked() { action = 9; }
+                        });
+                    });
                     ui.separator();
                     egui::Grid::new("rai_native_extrude_parameters")
                         .num_columns(2)
@@ -3392,7 +3448,11 @@ impl eframe::App for RaiApp {
                         ui.label("尚未创建原生特征。创建后会生成 Sketch → Extrude 两级特征历史。");
                     } else {
                         ui.label(format!("文档修订：{}", self.native_modeling.document.revision));
-                        ui.label("特征树：闭合草图轮廓 → OCCT 拉伸");
+                        ui.label(if self.native_modeling.document.features.len() == 4 {
+                            "特征树：基础草图 → 拉伸 → Pocket 草图 → 布尔切除"
+                        } else {
+                            "特征树：闭合草图轮廓 → OCCT 拉伸"
+                        });
                         ui.label(format!("当前实体体积：{:.3} mm³", self.models.first().map_or(0.0, |model| model.volume)));
                     }
                     ui.label(egui::RichText::new("支持：直线与圆弧混合闭环、整圆内环、一个外轮廓 + 多个孔；自动识别包含层级、拒绝相交/接触与多个分离外轮廓。").weak().size(11.0));
@@ -3407,6 +3467,7 @@ impl eframe::App for RaiApp {
                 6 => self.export_native_step(),
                 7 => self.commit_native_profile_extrusion(),
                 8 => self.solve_native_profile_constraints(),
+                9 => self.commit_native_pocket(),
                 _ => {}
             }
         }
@@ -3578,7 +3639,13 @@ impl eframe::App for RaiApp {
                         for feature_id in plan.ordered_features {
                             if let Some(feature) = self.native_modeling.document.features.get(&feature_id) {
                                 ui.horizontal(|ui| {
-                                    ui.label(if matches!(&feature.definition, cad::FeatureDefinition::Sketch { .. }) { "▧" } else { "↥" });
+                                    let glyph = match &feature.definition {
+                                        cad::FeatureDefinition::Sketch { .. } => "▧",
+                                        cad::FeatureDefinition::Pocket { .. } => "⌑",
+                                        cad::FeatureDefinition::Revolve { .. } => "⟳",
+                                        _ => "↥",
+                                    };
+                                    ui.label(glyph);
                                     ui.label(&feature.name);
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         ui.label(egui::RichText::new(format!("{:?}", feature.state)).weak().size(9.0));
