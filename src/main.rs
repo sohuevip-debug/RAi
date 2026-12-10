@@ -574,7 +574,8 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
     // Lift the ambient floor for CAD assets whose source materials are dark
     // or whose normals are sparse; diffuse/fill still preserve shape definition.
     let illumination = 0.58 + 0.38 * diffuse + 0.20 * fill;
-    let base = in.color.rgb * illumination;
+    // Preserve visibility for source-black CAD materials against the dark viewport.
+    let base = mix(vec3<f32>(0.08), in.color.rgb, vec3<f32>(0.92)) * illumination;
     let highlight = vec3<f32>(1.0, 0.96, 0.88) * (specular + rim);
     let lit = min(base + highlight, vec3<f32>(1.0));
     return vec4<f32>(lit, in.color.a);
