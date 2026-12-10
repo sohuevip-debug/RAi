@@ -304,7 +304,7 @@ fn exact_chain_area(chain: &[SketchEntityGeometry]) -> Result<f64, String> {
             SketchEntityGeometry::Arc { center, radius, start_angle, end_angle } => {
                 let r = radius_mm(radius)?;
                 twice_area += center[0] * r * (end_angle.sin() - start_angle.sin())
-                    + center[1] * r * (end_angle.cos() - start_angle.cos())
+                    + center[1] * r * (start_angle.cos() - end_angle.cos())
                     + r * r * (end_angle - start_angle);
             }
             _ => return Err("轮廓环中存在不支持的几何实体".into()),
