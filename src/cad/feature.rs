@@ -137,11 +137,7 @@ impl FeatureDefinition {
             Self::Sweep { profile, path } => vec![profile.clone(), path.clone()],
             Self::Loft { profiles } => profiles.clone(),
             Self::Boolean { target, tool, .. } => vec![target.clone(), tool.clone()],
-            Self::Fillet { source, edges, .. } | Self::Chamfer { source, edges, .. } => {
-                let mut dependencies = vec![source.clone()];
-                dependencies.extend(edges.iter().map(|edge| edge.source_feature.clone()));
-                dependencies
-            }
+            Self::Fillet { source, .. } | Self::Chamfer { source, .. } => vec![source.clone()],
         }
     }
 
@@ -166,25 +162,28 @@ impl FeatureDefinition {
             Self::Boolean { target, tool, .. } if target == tool =>
                 Err("Boolean target and tool must be different features.".into()),
             Self::Boolean { .. } => Ok(()),
-            Self::Fillet { radius, edges, .. } => {
+            Self::Fillet { source, radius, edges } => {
                 radius.validate_positive("fillet radius")?;
-                validate_topology_references(edges)
+                validate_topology_references(source, edges)
             }
-            Self::Chamfer { distance, edges, .. } => {
+            Self::Chamfer { source, distance, edges } => {
                 distance.validate_positive("chamfer distance")?;
-                validate_topology_references(edges)
+                validate_topology_references(source, edges)
             }
         }
     }
 }
 
-fn validate_topology_references(edges: &[TopologyReference]) -> Result<(), String> {
+fn validate_topology_references(source: &FeatureId, edges: &[TopologyReference]) -> Result<(), String> {
     if edges.is_empty() {
         return Err("Fillet/chamfer requires at least one persistent edge reference.".into());
     }
     for edge in edges {
-        if edge.kind != TopologyReferenceKind::Edge || edge.persistent_name.trim().is_empty() {
-            return Err("Fillet/chamfer contains an invalid persistent edge reference.".into());
+        if edge.kind != TopologyReferenceKind::Edge
+            || edge.persistent_name.trim().is_empty()
+            || &edge.source_feature != source
+        {
+            return Err("Fillet/chamfer contains an invalid or foreign persistent edge reference.".into());
         }
     }
     Ok(())
