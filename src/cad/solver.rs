@@ -44,10 +44,19 @@ fn scalar(value: &ParameterValue, expected: ParameterUnit, label: &str) -> Resul
 
 fn point_id(
     system: &mut System,
-    points: &mut HashMap<(u64, u64), PointId>,
+    points: &mut Vec<([f64; 2], PointId)>,
     point: [f64; 2],
 ) -> PointId {
-    *points.entry(point_key(point)).or_insert_with(|| system.add_point(point[0], point[1]))
+    if let Some((_, id)) = points.iter().find(|(existing, _)| {
+        let dx = existing[0] - point[0];
+        let dy = existing[1] - point[1];
+        dx * dx + dy * dy <= 1.0e-14
+    }) {
+        return *id;
+    }
+    let id = system.add_point(point[0], point[1]);
+    points.push((point, id));
+    id
 }
 
 fn entity_id(
@@ -79,7 +88,7 @@ fn constraint_value(value: Option<&ParameterValue>, unit: ParameterUnit, label: 
 pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, SketchSolveReport), String> {
     sketch.validate()?;
     let mut system = System::new();
-    let mut points = HashMap::new();
+    let mut points = Vec::new();
     let mut geometry = HashMap::new();
 
     for item in &sketch.entities {
