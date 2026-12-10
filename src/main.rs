@@ -79,7 +79,7 @@ fn place_ir_solid_for_step(solid: &Solid, exact: &ConsumedExactGeometry) -> Resu
 
 fn startup_log(message: &str) {
     use std::io::Write;
-    let path = std::env::temp_dir().join("Navifuse-startup.log");
+    let path = std::env::temp_dir().join("RAi-startup.log");
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(file, "[{}] {}", chrono_free_timestamp(), message);
     }
@@ -92,7 +92,7 @@ fn chrono_free_timestamp() -> String {
 
 #[cfg(target_os = "windows")]
 fn show_startup_error(message: &str) {
-    let title: Vec<u16> = "Navifuse 启动失败".encode_utf16().chain(std::iter::once(0)).collect();
+    let title: Vec<u16> = "RAi 启动失败".encode_utf16().chain(std::iter::once(0)).collect();
     let body: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
     #[link(name = "user32")]
     unsafe extern "system" {
@@ -118,7 +118,7 @@ fn main() -> eframe::Result<()> {
         let details = format!("程序发生 panic：{panic}\n位置：{location}\n线程：{thread:#?}\n\n回溯：\n{backtrace}");
         // Persist the full report next to the executable and in the temp dir;
         // startup_log may itself fail when the working directory is unwritable.
-        let log_text = format!("{}\n==== Navifuse panic report ====\n{}\n", chrono_free_timestamp(), details);
+        let log_text = format!("{}\n==== RAi panic report ====\n{}\n", chrono_free_timestamp(), details);
         for path in [
             std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("navifuse-panic.log"))),
             Some(std::env::temp_dir().join("navifuse-panic.log")),
@@ -129,10 +129,10 @@ fn main() -> eframe::Result<()> {
         #[cfg(target_os = "windows")]
         show_startup_error(&format!("程序发生内部错误，详情已写入日志 navifuse-panic.log\n\n{panic}"));
     }));
-    startup_log("Navifuse process started; initializing eframe/wgpu window.");
+    startup_log("RAi process started; initializing eframe/wgpu window.");
 
     let viewport = egui::ViewportBuilder::default()
-        .with_title("Navifuse")
+        .with_title("RAi — Navifuse AI Assistant")
         .with_inner_size([1500.0, 920.0])
         .with_min_inner_size([1100.0, 700.0])
         .with_visible(true);
@@ -157,7 +157,7 @@ fn main() -> eframe::Result<()> {
         }),
     ) {
         Ok(()) => {
-            startup_log("Navifuse closed normally.");
+            startup_log("RAi closed normally.");
             Ok(())
         }
         Err(error) => {
@@ -5052,7 +5052,7 @@ impl eframe::App for MyCadApp {
                                             if ribbon_button(ui, "❓\n帮助", "帮助文档") {
                                                 self.show_help_dialog = true;
                                             }
-                                            if ribbon_button(ui, "💡\n关于", "关于 Navifuse") {
+                                            if ribbon_button(ui, "💡\n关于", "关于 RAi") {
                                                 self.show_about_dialog = true;
                                             }
                                             if ribbon_button(ui, "📋\n运行日志", "显示/隐藏运行日志") {
@@ -5070,7 +5070,7 @@ impl eframe::App for MyCadApp {
 
         egui::Panel::bottom("status").exact_size(24.0).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label("Navifuse@高尚科技");
+                ui.label("RAi · Navifuse AI Assistant");
                 ui.separator();
                 ui.label(&self.status);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
