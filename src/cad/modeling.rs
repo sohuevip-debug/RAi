@@ -323,7 +323,7 @@ impl NativeModelingSession {
             return Ok(());
         }
         if self.document.bodies.len() != 1 || self.document.features.len() != 2 {
-            return Err("当前建模闭环仅支持一个实体、一个矩形草图和一个拉伸特征".into());
+            return Err("当前建模闭环仅支持一个实体、一个闭合单环草图和一个拉伸特征".into());
         }
         let body = self.document.bodies.get(&BodyId::new(BODY_ID))
             .ok_or("原生文档缺少主体 Body")?;
