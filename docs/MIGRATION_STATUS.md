@@ -101,3 +101,12 @@ The original domain foundation has since been connected to the first native mode
 - Deliberate limits: global-XY axis-aligned rectangles only; no general arbitrary-profile prism call, constraint solver, general sketch face construction, or full native Feature Tree editor yet.
 - Native modeling currently replaces the active viewport model set; imported cad-IR source documents are not mutated.
 - No build, tests, or GitHub Actions workflows were run or created.
+
+
+## Native modeling follow-up (2026-12-10)
+
+- Replaced the temporary box primitive with an actual closed profile created by cadrum `Edge::polygon` and a `Solid::extrude` operation backed by OCCT `BRepPrimAPI_MakePrism`.
+- Added B-Rep validity, topology-count, and exact-volume assertions to the native modeling test.
+- Added native STEP export through cadrum's STEP writer and a Part 21 header regression test (not executed).
+- Made undo/redo transactional: candidate feature snapshots are rebuilt before the active document or history stacks are mutated. Added failure-path tests (not executed).
+- Build and tests remain intentionally unrun; no workflow was created.
