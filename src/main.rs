@@ -890,10 +890,6 @@ struct RaiApp {
     selected_model: Option<usize>,
     selected_face: Option<u64>,
     selected_edge: Option<usize>,
-    /// Coordination work domains migrated from NwcIO Compatibility.
-    /// Points picked in the viewport for the advanced measurement workflow.
-    /// When true, viewport clicks append raycast points for advanced measurement.
-    /// Per-model color overrides from the migrated Appearance Profiler: (model index, 0xAARRGGBB).
     edge_selection_mode: bool,
     current_file: Option<PathBuf>,
     log: Vec<String>,
@@ -921,13 +917,6 @@ struct RaiApp {
     theme: usize,
     walk_mode: bool,
     walk_speed: f32,
-    /// Clash test selection sides captured from the current selection (A 选择 / B 选择).
-    /// In-flight background clash detection; kept so the UI stays responsive and 停止 works.
-    /// Per-result review workflow keyed by clash pair index.
-    /// Grid location label per clash pair, aligned with `clash_pairs`.
-    /// Stored baseline/revision diff so the task panel can filter Added/Deleted/Modified/Unchanged.
-    /// 0 = 全部, 1 = 新增, 2 = 删除, 3 = 修改, 4 = 未变.
-    /// Editor state for building one appearance profiler rule in the task panel.
 }
 
 impl RaiApp {
@@ -1020,8 +1009,6 @@ impl RaiApp {
             self.log.remove(0);
         }
     }
-
-    // ---- Migrated Coordination capabilities (NwcIO Compatibility) ----------
 
     /// Builds SavedViewpoint values from the application's orbit-camera state.
 
@@ -1773,173 +1760,6 @@ impl RaiApp {
             }
         }
     }
-
-    fn export_coordination(&mut self, format: &str) {
-        if format == "IFC" && !self.require_known_ir_units("IFC 导出") { return; }
-        if self.pending_load.is_some() {
-            self.status = "模型仍在加载，请等待加载完成后再导出".into();
-            return;
-        }
-        if self.models.is_empty() || self.meshes.is_empty() {
-            self.status = "没有可导出的三角网格".into();
-            return;
-        }
-        let (extension, filter, filename) = match format {
-            "OBJ" => ("obj", "Wavefront OBJ", "model.obj"),
-            "GLB" => ("glb", "glTF Binary", "model.glb"),
-            "HTML" => ("html", "HTML 模型查看器", "model.html"),
-            "IFC" => ("ifc", "IFC4 模型", "model.ifc"),
-            "BCF" => ("bcf", "BCF 2.1 问题包", "coordination.bcf"),
-            _ => {
-                self.status = format!("不支持的导出格式：{format}");
-                return;
-            }
-        };
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter(filter, &[extension])
-            .set_file_name(filename)
-            .save_file()
-        else {
-            return;
-        };
-
-        let views: Vec<ModelGeometry<'_>> = self.models.iter().zip(self.meshes.iter())
-            .map(|(item, mesh)| ModelGeometry::from_parts(
-                &item.name, &item.hierarchy_keys, item.bounds, mesh
-            ))
-            .collect();
-        let payload: Result<Vec<u8>, String> = match format {
-            "OBJ" => export_obj(&views).map(String::into_bytes),
-            "GLB" => export_glb(&views),
-            "HTML" => export_html(&views).map(String::into_bytes),
-            "IFC" => export_ifc4(&views, "RAi").map(String::into_bytes),
-            "BCF" => {
-                let topic = BcfTopic::issue(
-                    "RAi Coordination Review",
-                    "Exported from the current RAi model. Component GUID mapping will be added when source importers expose stable IFC identities."
-                );
-                export_bcf21(&[topic], "RAi")
-            }
-            _ => unreachable!(),
-        };
-        let result = payload.and_then(|bytes| {
-            let mut file = File::create(&path).map_err(|e| format!("无法创建导出文件：{e}"))?;
-            file.write_all(&bytes).map_err(|e| format!("写入导出文件失败：{e}"))?;
-            Ok(bytes.len())
-        });
-        match result {
-            Ok(size) => {
-                self.status = format!("{format} 导出完成：{} bytes", size);
-                self.log(format!("{format} 导出完成：{}（{} bytes）", path.display(), size));
-            }
-            Err(error) => {
-                self.status = format!("{format} 导出失败：{error}");
-                self.log(self.status.clone());
-            }
-        }
-    }
-
-    /// Run a bounded, on-demand clash pass on a background thread using the
-    /// selected NwcIO-compatible test type (Hard / Clearance / Duplicates /
-    /// Conservative) and the configured rules. Results arrive via `poll_clash_job`;
-    /// 停止 cancels the job so results are never applied.
-
-    /// Apply finished background clash results; keep the UI responsive meanwhile.
-
-    /// 停止: cancel the running clash job; results are discarded on arrival.
-
-    /// Capture the current selection into clash test side A or B (A 选择 / B 选择).
-
-    /// Build the standard discipline matrix without executing it (生成标准矩阵).
-
-    /// Execute the stored matrix (执行) with the current views and metadata.
-
-    /// Clear the stored matrix and groups (清空).
-
-    /// Proximity / primary-element grouping over the enabled matrix results.
-
-    /// Group enabled matrix results by the layer metadata of their A-side element.
-
-    /// AABB query against a freshly built spatial index (盒查询).
-
-    /// Spatial index statistics (索引统计).
-
-    /// Every ray hit from the current camera (射线全部).
-
-    /// Link TimeLiner tasks to imported geometry by name/hierarchy (自动关联).
-
-    /// Clear every TimeLiner task attachment (清空关联).
-        self.log(self.status.clone());
-    }
-
-    /// Own diff options built from the task panel parameters.
-
-    /// Log a one-line summary of the stored diff report (差异摘要).
-    fn summarize_revision_diff(&mut self) {
-        let Some(report) = &self.revision_diff_report else {
-            self.status = "尚无差异结果；请先点击“版本比较”".into();
-            self.log(self.status.clone());
-            return;
-        };
-        self.status = format!(
-            "差异摘要（{} → {}）：新增 {}，删除 {}，修改 {}，未变 {}",
-            report.baseline_name, report.revision_name,
-            report.added(), report.removed(), report.modified(), report.unchanged()
-        );
-        self.log(self.status.clone());
-    }
-
-    /// Export the currently selected clash pair as a focused BCF viewpoint.
-    /// Component GUIDs are intentionally omitted until importers provide stable identities.
-
-
-
-
-
-
-    fn current_model_views(&self) -> Vec<ModelGeometry<'_>> {
-        self.models.iter().zip(self.meshes.iter())
-            .map(|(item, mesh)| ModelGeometry::from_parts(&item.name, &item.hierarchy_keys, item.bounds, mesh))
-            .collect()
-    }
-
-
-
-
-    fn measure_selected_model(&mut self) {
-        if !self.require_known_ir_units("尺寸/面积/体积测量") { return; }
-        if self.pending_load.is_some() || self.meshes.is_empty() || self.meshes.len() != self.models.len() {
-            self.status = "请先完成模型加载，再执行测量".into();
-            return;
-        }
-        let index = self.selected_model.unwrap_or(0).min(self.meshes.len() - 1);
-        let views = self.current_model_views();
-        let metrics = measure_mesh(&views[index]);
-        self.status = format!("{}：表面积 {:.3} mm²，体积 {:.3} mm³，质心 ({:.3}, {:.3}, {:.3}) mm；有效三角面 {}", self.models[index].name, metrics.surface_area, metrics.volume, metrics.centroid.x, metrics.centroid.y, metrics.centroid.z, metrics.valid_triangle_count);
-        self.log(self.status.clone());
-    }
-
-    fn set_revision_baseline(&mut self) {
-        if self.pending_load.is_some() || self.models.is_empty() || self.meshes.len() != self.models.len() {
-            self.status = "请先完成模型加载，再建立版本基线".into();
-            return;
-        }
-        self.revision_baseline = Some(self.models.iter().zip(self.meshes.iter()).map(|(item, mesh)| ModelSnapshot {
-            name: item.name.clone(),
-            hierarchy_keys: item.hierarchy_keys.clone(),
-            bounds: item.bounds,
-            mesh: Mesh { vertices: mesh.vertices.clone(), normals: mesh.normals.clone(), indices: mesh.indices.clone(), face_ids: mesh.face_ids.clone(), colormap: mesh.colormap.clone(), edges: mesh.edges.clone() },
-        }).collect());
-        self.status = format!("已保存版本基线：{} 个构件。打开新版本后点击“版本比较”", self.models.len());
-        self.log(self.status.clone());
-    }
-
-
-    /// Export the baseline/revision difference report, mirroring NwcIO Compatibility's
-    /// NwcDiffReport.SaveJson / SaveBcf. Uses the property/transform-aware diff so the
-    /// exported report carries geometry, transform and property changes.
-
-
 
     fn save_project(&mut self) {
         let Some(source) = self.current_file.as_ref() else {
