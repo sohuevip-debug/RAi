@@ -84,21 +84,12 @@ fn curve_center(geometry: &HashMap<String, SolvedGeometry>, id: &str) -> Result<
     }
 }
 
-fn fixed_variables(value: &SolvedGeometry) -> Vec<(Id, f64)> {
+fn fixed_variables(value: &SolvedGeometry) -> Vec<Id> {
     match value {
-        SolvedGeometry::Point(p) => vec![(p.id_x(), 0.0), (p.id_y(), 0.0)],
-        SolvedGeometry::Line(l) => vec![
-            (l.p0.id_x(), 0.0), (l.p0.id_y(), 0.0),
-            (l.p1.id_x(), 0.0), (l.p1.id_y(), 0.0),
-        ],
-        SolvedGeometry::Circle(c) => vec![
-            (c.center.id_x(), 0.0), (c.center.id_y(), 0.0), (c.radius.id, 0.0),
-        ],
-        SolvedGeometry::Arc { datum, .. } => vec![
-            (datum.center.id_x(), 0.0), (datum.center.id_y(), 0.0),
-            (datum.start.id_x(), 0.0), (datum.start.id_y(), 0.0),
-            (datum.end.id_x(), 0.0), (datum.end.id_y(), 0.0),
-        ],
+        SolvedGeometry::Point(p) => vec![p.id_x(), p.id_y()],
+        SolvedGeometry::Line(l) => vec![l.p0.id_x(), l.p0.id_y(), l.p1.id_x(), l.p1.id_y()],
+        SolvedGeometry::Circle(c) => vec![c.center.id_x(), c.center.id_y(), c.radius.id],
+        SolvedGeometry::Arc { datum, .. } => vec![datum.center.id_x(), datum.center.id_y(), datum.start.id_x(), datum.start.id_y(), datum.end.id_x(), datum.end.id_y()],
     }
 }
 
@@ -189,7 +180,7 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
             SketchConstraintKind::Fixed => {
                 let value = entity(&geometry, &e[0])?;
                 let fixed = fixed_variables(value);
-                for (id, _) in fixed {
+                for id in fixed {
                     let guess = initial.iter().find(|(candidate, _)| *candidate == id)
                         .map(|(_, value)| *value)
                         .ok_or_else(|| format!("Fixed constraint '{}' references an unknown variable.", constraint.id))?;
@@ -316,7 +307,7 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
 
     Ok((solved, SketchSolveReport {
         degrees_of_freedom: None,
-        underconstrained_variables: result.analysis.underconstrained().len(),
+        underconstrained_variables: Some(result.analysis.underconstrained().len()),
         iterations: outcome.iterations(),
         redundant_constraints: None,
         conflicting_constraints: outcome.unsatisfied().len(),
