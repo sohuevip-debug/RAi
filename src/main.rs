@@ -120,19 +120,19 @@ fn main() -> eframe::Result<()> {
         // startup_log may itself fail when the working directory is unwritable.
         let log_text = format!("{}\n==== RAi panic report ====\n{}\n", chrono_free_timestamp(), details);
         for path in [
-            std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("navifuse-panic.log"))),
-            Some(std::env::temp_dir().join("navifuse-panic.log")),
+            std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("rai-panic.log"))),
+            Some(std::env::temp_dir().join("rai-panic.log")),
         ].into_iter().flatten() {
             let _ = std::fs::write(&path, &log_text);
         }
         startup_log(&details);
         #[cfg(target_os = "windows")]
-        show_startup_error(&format!("程序发生内部错误，详情已写入日志 navifuse-panic.log\n\n{panic}"));
+        show_startup_error(&format!("程序发生内部错误，详情已写入日志 rai-panic.log\n\n{panic}"));
     }));
     startup_log("RAi process started; initializing eframe/wgpu window.");
 
     let viewport = egui::ViewportBuilder::default()
-        .with_title("RAi — Navifuse AI Assistant")
+        .with_title("RAi — RAi AI Assistant")
         .with_inner_size([1500.0, 920.0])
         .with_min_inner_size([1100.0, 700.0])
         .with_visible(true);
@@ -149,11 +149,11 @@ fn main() -> eframe::Result<()> {
     };
 
     match eframe::run_native(
-        "Navifuse",
+        "RAi",
         options,
         Box::new(|cc| {
-            startup_log("Native window created; initializing Navifuse application and GPU resources.");
-            Ok(Box::new(MyCadApp::new(cc)))
+            startup_log("Native window created; initializing RAi application and GPU resources.");
+            Ok(Box::new(RaiApp::new(cc)))
         }),
     ) {
         Ok(()) => {
@@ -510,7 +510,7 @@ struct ModelRenderBuffer {
 impl ModelRenderBuffer {
     fn new(device: &wgpu::Device) -> Self {
         let empty_buffer = || device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Navifuse per-solid vertex buffer"),
+            label: Some("RAi per-solid vertex buffer"),
             size: 4,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -526,8 +526,8 @@ impl ModelRenderBuffer {
     }
 
     fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, triangles: &[GpuVertex], lines: &[GpuVertex]) {
-        RenderBuffers::upload(device, queue, &mut self.triangle_buffer, &mut self.triangle_capacity, triangles, "Navifuse solid vertices");
-        RenderBuffers::upload(device, queue, &mut self.line_buffer, &mut self.line_capacity, lines, "Navifuse solid edge vertices");
+        RenderBuffers::upload(device, queue, &mut self.triangle_buffer, &mut self.triangle_capacity, triangles, "RAi solid vertices");
+        RenderBuffers::upload(device, queue, &mut self.line_buffer, &mut self.line_capacity, lines, "RAi solid edge vertices");
         self.triangle_count = triangles.len() as u32;
         self.line_count = lines.len() as u32;
     }
@@ -548,7 +548,7 @@ struct RenderBuffers {
 impl RenderBuffers {
     fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Navifuse CAD viewport shader"),
+            label: Some("RAi CAD viewport shader"),
             source: wgpu::ShaderSource::Wgsl(
                 r#"
 struct VertexOut {
@@ -610,7 +610,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         });
 
         let camera_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Navifuse camera uniform layout"),
+            label: Some("RAi camera uniform layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -623,13 +623,13 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
             }],
         });
         let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Navifuse camera uniform buffer"),
+            label: Some("RAi camera uniform buffer"),
             size: std::mem::size_of::<CameraUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Navifuse camera uniform bind group"),
+            label: Some("RAi camera uniform bind group"),
             layout: &camera_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
@@ -637,7 +637,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
             }],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Navifuse viewport pipeline layout"),
+            label: Some("RAi viewport pipeline layout"),
             bind_group_layouts: &[Some(&camera_layout)],
             immediate_size: 0,
         });
@@ -656,7 +656,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
             bias: Default::default(),
         });
         let triangle_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Navifuse shaded solid pipeline"),
+            label: Some("RAi shaded solid pipeline"),
             layout: Some(&layout),
             vertex: make_vertex_state(),
             primitive: wgpu::PrimitiveState {
@@ -681,7 +681,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         });
 
         let line_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Navifuse topology edge pipeline"),
+            label: Some("RAi topology edge pipeline"),
             layout: Some(&layout),
             vertex: make_vertex_state(),
             primitive: wgpu::PrimitiveState {
@@ -714,7 +714,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
         });
 
         let grid_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Navifuse grid and axis vertices"),
+            label: Some("RAi grid and axis vertices"),
             size: 4,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -824,7 +824,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
                 // count explicitly; retaining the previous count leaves stale lines.
                 self.grid_count = 0;
             } else {
-                Self::upload(device, queue, &mut self.grid_buffer, &mut self.grid_capacity, grid, "Navifuse grid vertices");
+                Self::upload(device, queue, &mut self.grid_buffer, &mut self.grid_capacity, grid, "RAi grid vertices");
                 self.grid_count = grid.len() as u32;
             }
         }
@@ -878,7 +878,7 @@ impl CallbackTrait for ViewportCallback {
     }
 }
 
-struct MyCadApp {
+struct RaiApp {
     models: Vec<ModelItem>,
     model_tree_cache: Option<ModelTreeNode>,
     tree_filter: String,
@@ -1023,14 +1023,14 @@ impl Default for AppearanceRuleEditor {
     }
 }
 
-impl MyCadApp {
+impl RaiApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        startup_log("MyCadApp::new entered.");
+        startup_log("RaiApp::new entered.");
         apply_cad_theme(&cc.egui_ctx, 0);
         // PNG 解码加载器：帮助/关于弹窗内嵌图片所需。
         egui_extras::install_image_loaders(&cc.egui_ctx);
         let render_state = cc.wgpu_render_state.as_ref().unwrap_or_else(|| {
-            panic!("Navifuse 未获得 eframe wgpu 渲染设备；请检查显卡驱动和图形后端。")
+            panic!("RAi 未获得 eframe wgpu 渲染设备；请检查显卡驱动和图形后端。")
         });
         startup_log("eframe wgpu render state acquired; creating CAD render pipelines.");
         let gpu_buffers = Arc::new(Mutex::new(RenderBuffers::new(
@@ -1082,7 +1082,7 @@ impl MyCadApp {
             model_color_overrides: Vec::new(),
             edge_selection_mode: false,
             current_file: None,
-            log: vec!["Navifuse Rust CAD application started.".into()],
+            log: vec!["RAi Rust CAD application started.".into()],
             status: "就绪".into(),
             camera: Camera::default(),
             show_grid: true,
@@ -1207,7 +1207,7 @@ impl MyCadApp {
             .add_filter("BCF 2.1", &["bcfzip", "bcf"])
             .set_file_name("viewpoints.bcf").save_file() else { return; };
         let project = self.current_file.as_ref()
-            .and_then(|p| p.file_stem()).and_then(|s| s.to_str()).unwrap_or("Navifuse");
+            .and_then(|p| p.file_stem()).and_then(|s| s.to_str()).unwrap_or("RAi");
         match coordination::viewpoints::export_viewpoints_bcf(&self.saved_viewpoints(), project, 0.001) {
             Ok(bytes) => match std::fs::write(&path, bytes) {
                 Ok(_) => { self.status = format!("视点 BCF 已导出：{}（{} 个视点）", path.display(), self.saved_views.len()); }
@@ -1562,7 +1562,7 @@ impl MyCadApp {
     fn require_known_ir_units(&mut self, operation: &str) -> bool {
         if self.ir_document.as_ref().is_some_and(|document| document.units == UnitSystem::Unknown) {
             self.status = format!(
-                "{operation}已暂停：当前 cad-IR Document 的单位为 Unknown。请先由格式 Adapter 提供真实单位；Navifuse 不会自动假设毫米。"
+                "{operation}已暂停：当前 cad-IR Document 的单位为 Unknown。请先由格式 Adapter 提供真实单位；RAi 不会自动假设毫米。"
             );
             self.log(self.status.clone());
             false
@@ -1664,7 +1664,7 @@ impl MyCadApp {
         let worker_path = path.clone();
         let (sender, receiver) = mpsc::channel();
         thread::Builder::new()
-            .name("mycad-step-loader".into())
+            .name("rai-step-loader".into())
             .spawn(move || {
                 const BATCH_SIZE: usize = 12;
                 let started = Instant::now();
@@ -1798,7 +1798,7 @@ impl MyCadApp {
         let worker_path = path.clone();
         let (sender, receiver) = mpsc::channel();
         thread::Builder::new()
-            .name("mycad-interchange-loader".into())
+            .name("rai-interchange-loader".into())
             .spawn(move || {
                 let started = Instant::now();
                 let result = (|| -> Result<(Document, ConsumedScene), String> {
@@ -1812,7 +1812,7 @@ impl MyCadApp {
                     }
 
                     // Format parsing and all parser-to-IR mapping are centralized in cad-IR.
-                    // Navifuse receives only the canonical Document; one consumer hands it to OCCT.
+                    // RAi receives only the canonical Document; one consumer hands it to OCCT.
                     let document = if extension == "nwd" || extension == "nwc" {
                         cad_ir::adapters::nwd::read_file_document(&worker_path)
                             .map_err(|error| format!("NWD/NWC 导入失败：{error}"))?
@@ -2150,7 +2150,7 @@ impl MyCadApp {
                             self.pending_load = None;
                             self.loading_path = None;
                             self.loading_started = None;
-                            self.status = "导入处理时发生内部错误（panic），已保留当前模型；详情见运行日志与 navifuse-panic.log".into();
+                            self.status = "导入处理时发生内部错误（panic），已保留当前模型；详情见运行日志与 rai-panic.log".into();
                             self.log(self.status.clone());
                             ctx.request_repaint();
                         }
@@ -2222,13 +2222,13 @@ impl MyCadApp {
             "OBJ" => export_obj(&views).map(String::into_bytes),
             "GLB" => export_glb(&views),
             "HTML" => export_html(&views).map(String::into_bytes),
-            "IFC" => export_ifc4(&views, "Navifuse").map(String::into_bytes),
+            "IFC" => export_ifc4(&views, "RAi").map(String::into_bytes),
             "BCF" => {
                 let topic = BcfTopic::issue(
-                    "Navifuse Coordination Review",
-                    "Exported from the current Navifuse model. Component GUID mapping will be added when source importers expose stable IFC identities."
+                    "RAi Coordination Review",
+                    "Exported from the current RAi model. Component GUID mapping will be added when source importers expose stable IFC identities."
                 );
-                export_bcf21(&[topic], "Navifuse")
+                export_bcf21(&[topic], "RAi")
             }
             _ => unreachable!(),
         };
@@ -2424,7 +2424,7 @@ impl MyCadApp {
         let metadata = self.current_clash_metadata();
         let discipline_names: std::collections::BTreeSet<String> = metadata.iter()
             .filter_map(|item| item.discipline.clone()).collect();
-        let mut matrix = ClashMatrix::new("Navifuse Clash Matrix");
+        let mut matrix = ClashMatrix::new("RAi Clash Matrix");
         for name in discipline_names {
             matrix.add_discipline(ClashDiscipline {
                 name: name.clone(),
@@ -2709,7 +2709,7 @@ impl MyCadApp {
         triangle_pairs.sort_unstable();
         triangle_pairs.dedup();
         let description = format!(
-            "Navifuse hard-clash review. Components: {} <-> {}. Reported triangle contacts: {}. Unique triangle pairs: {}. Contact-point centroid: ({:.3}, {:.3}, {:.3}) mm. Contact bounds are not a penetration-volume measurement. Stable component GUIDs are not available from the current importer, so component selection is not serialized.",
+            "RAi hard-clash review. Components: {} <-> {}. Reported triangle contacts: {}. Unique triangle pairs: {}. Contact-point centroid: ({:.3}, {:.3}, {:.3}) mm. Contact bounds are not a penetration-volume measurement. Stable component GUIDs are not available from the current importer, so component selection is not serialized.",
             name_a, name_b, pair.contact_count, pair.unique_triangle_pair_count,
             pair.centroid.x, pair.centroid.y, pair.centroid.z
         );
@@ -2747,7 +2747,7 @@ impl MyCadApp {
             orthographic: self.camera.orthographic,
             view_to_world_scale: 1.1547 * self.camera.distance,
         };
-        let result = export_bcf21(&[topic], "Navifuse").and_then(|bytes| {
+        let result = export_bcf21(&[topic], "RAi").and_then(|bytes| {
             let mut file = File::create(&path).map_err(|e| format!("无法创建 BCF 文件：{e}"))?;
             file.write_all(&bytes).map_err(|e| format!("写入 BCF 文件失败：{e}"))?;
             Ok(bytes.len())
@@ -3086,11 +3086,11 @@ impl MyCadApp {
             return;
         };
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("Navifuse 工程", &["navifuse"])
-            .set_file_name("工程.navifuse")
+            .add_filter("RAi 工程", &["rai"])
+            .set_file_name("工程.rai")
             .save_file() else { return; };
         let project = serde_json::json!({
-            "format": "NavifuseProject",
+            "format": "RAiProject",
             "version": 1,
             "source_file": source.to_string_lossy(),
             "display_mode": match self.display_mode {
@@ -3118,16 +3118,16 @@ impl MyCadApp {
 
     fn open_project(&mut self) {
         let Some(project_path) = rfd::FileDialog::new()
-            .add_filter("Navifuse 工程", &["navifuse"])
+            .add_filter("RAi 工程", &["rai"])
             .pick_file() else { return; };
         let loaded = std::fs::read(&project_path)
             .map_err(|error| format!("读取工程失败：{error}"))
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes)
                 .map_err(|error| format!("工程文件格式错误：{error}")));
         let project = match loaded {
-            Ok(value) if value["format"] == "NavifuseProject" && value["version"] == 1 => value,
+            Ok(value) if value["format"] == "RAiProject" && value["version"] == 1 => value,
             Ok(_) => {
-                self.status = "不支持的 Navifuse 工程版本".into();
+                self.status = "不支持的 RAi 工程版本".into();
                 return;
             }
             Err(error) => {
@@ -3971,7 +3971,7 @@ impl MyCadApp {
         // Full interactive CAD ViewCube: six faces, twelve edges and eight corners.
         // The cube is projected using the current camera basis so its orientation
         // always reflects the model view.
-        egui::Area::new(egui::Id::unique("mycad_view_cube"))
+        egui::Area::new(egui::Id::unique("rai_view_cube"))
             .fixed_pos(rect.right_bottom() + Vec2::new(-132.0, -164.0))
             .order(egui::Order::Foreground)
             .show(ui.ctx(), |ui| {
@@ -4504,7 +4504,7 @@ fn ribbon_button(ui: &mut egui::Ui, label: &str, tip: &str) -> bool {
     response.on_hover_text(tip).clicked()
 }
 
-impl eframe::App for MyCadApp {
+impl eframe::App for RaiApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll_step_load(ui.ctx());
         egui::Panel::top("ribbon").resizable(false).show(ui, |ui| {
@@ -4611,7 +4611,7 @@ impl eframe::App for MyCadApp {
         });
         egui::Panel::bottom("status").exact_size(24.0).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label("RAi · Navifuse AI Assistant");
+                ui.label("RAi · RAi AI Assistant");
                 ui.separator();
                 ui.label(&self.status);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -4660,7 +4660,7 @@ impl eframe::App for MyCadApp {
                 .show(ui.ctx(), |ui| {
                     ui.add(egui::Image::from_bytes(uri, bytes).max_size(egui::vec2(300.0, 300.0)));
                     ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                        ui.label(egui::RichText::new(format!("Navifuse V{}", env!("CARGO_PKG_VERSION"))).strong());
+                        ui.label(egui::RichText::new(format!("RAi V{}", env!("CARGO_PKG_VERSION"))).strong());
                     });
                 });
         }
@@ -4892,14 +4892,14 @@ mod model_tree_tests {
 
     #[test]
     fn clash_discipline_classifier_recognizes_common_model_labels() {
-        assert_eq!(MyCadApp::classify_clash_discipline(&["project.rvt".into(), "Structural Framing".into()], "Beam 01"), "结构");
-        assert_eq!(MyCadApp::classify_clash_discipline(&["project.rvt".into(), "HVAC Ducts".into()], "Duct 01"), "机电");
-        assert_eq!(MyCadApp::classify_clash_discipline(&["project.rvt".into(), "Architectural Walls".into()], "Wall 01"), "建筑");
+        assert_eq!(RaiApp::classify_clash_discipline(&["project.rvt".into(), "Structural Framing".into()], "Beam 01"), "结构");
+        assert_eq!(RaiApp::classify_clash_discipline(&["project.rvt".into(), "HVAC Ducts".into()], "Duct 01"), "机电");
+        assert_eq!(RaiApp::classify_clash_discipline(&["project.rvt".into(), "Architectural Walls".into()], "Wall 01"), "建筑");
     }
 
     #[test]
     fn clash_discipline_classifier_falls_back_to_source_model_not_fake_discipline() {
-        assert_eq!(MyCadApp::classify_clash_discipline(&["plant.rvm".into(), "Unit A".into()], "Geometry 01"), "模型：plant.rvm");
+        assert_eq!(RaiApp::classify_clash_discipline(&["plant.rvm".into(), "Unit A".into()], "Geometry 01"), "模型：plant.rvm");
     }
 
     #[test]
