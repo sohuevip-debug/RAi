@@ -76,3 +76,15 @@ Re-read the current Navifuse `main` at `0667f4f2a3bf07a8bb522f885bb2b416db9f224f
 - The latest Navifuse display fixes (RVM parametric/display-tessellation de-duplication and source-black material visibility) are already present in RAi's consumer and viewport shader.
 
 Conclusion: the latest Navifuse file-open/import baseline is already represented in RAi; no wholesale `src/main.rs` replacement is appropriate. Keep RAi's coordination-free UI/state and RAi-specific project/AI architecture. Future Navifuse updates should be reviewed as selective upstream diffs, not copied blindly.
+
+
+## Native parametric CAD foundation (2026-12-10)
+
+The first RAi-owned parametric domain module is now present under `src/cad/`:
+
+- `document.rs`: versioned `CadDocument`, bodies, feature states, structural validation, deterministic dependency topological order, suppression checks, and transitive dirty propagation.
+- `feature.rs`: typed feature definitions for Sketch, Extrude, Revolve, Sweep, Loft, Boolean, Fillet, and Chamfer; parameter values; and persistent topology-reference records.
+- `sketch.rs`: sketch plane, geometry, constraint records, and structural/reference validation.
+- `mod.rs`: public native CAD domain boundary. Root `serde` derive support was added for document persistence contracts.
+
+This is a data-model and dependency-planning foundation only. It does not yet execute OCCT features, solve sketch constraints, render a native Feature Tree, or replace the imported cad-IR model tree. No build or tests were run; compile/runtime verification remains pending an explicit request.
