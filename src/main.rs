@@ -1125,12 +1125,20 @@ impl RaiApp {
 
     fn undo_native_modeling(&mut self) {
         match self.native_modeling.undo() {
-            Ok(solid) => {
+            Ok(Some(solid)) => {
                 if let Ok(parameters) = self.native_modeling.current_parameters() {
                     self.native_parameters = parameters;
                 }
                 self.apply_native_solid(solid);
                 self.status = "已撤销上一步原生建模操作".into();
+            }
+            Ok(None) => {
+                self.models.clear();
+                self.face_details_by_model.clear();
+                self.model_tree_cache = None;
+                self.selected_model = None;
+                self.rebuild_mesh();
+                self.status = "已撤销首次建模，原生文档恢复为空".into();
             }
             Err(error) => self.status = error,
         }
@@ -1138,12 +1146,20 @@ impl RaiApp {
 
     fn redo_native_modeling(&mut self) {
         match self.native_modeling.redo() {
-            Ok(solid) => {
+            Ok(Some(solid)) => {
                 if let Ok(parameters) = self.native_modeling.current_parameters() {
                     self.native_parameters = parameters;
                 }
                 self.apply_native_solid(solid);
                 self.status = "已重做原生建模操作".into();
+            }
+            Ok(None) => {
+                self.models.clear();
+                self.face_details_by_model.clear();
+                self.model_tree_cache = None;
+                self.selected_model = None;
+                self.rebuild_mesh();
+                self.status = "重做后原生文档为空".into();
             }
             Err(error) => self.status = error,
         }
