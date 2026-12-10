@@ -917,6 +917,7 @@ struct RaiApp {
     show_native_modeler: bool,
     native_modeling: NativeModelingSession,
     native_parameters: RectExtrudeParameters,
+    native_profile_text: String,
 }
 
 impl RaiApp {
@@ -985,6 +986,7 @@ impl RaiApp {
             show_native_modeler: false,
             native_modeling: NativeModelingSession::new(),
             native_parameters: RectExtrudeParameters::default(),
+            native_profile_text: "0,0\n80,0\n80,55\n0,55".into(),
         };
         startup_log("GPU pipelines initialized; empty CAD workspace is ready.");
         app.status = "就绪：请打开模型文件".into();
@@ -1127,6 +1129,42 @@ impl RaiApp {
         }
     }
 
+    fn commit_native_profile_extrusion(&mut self) {
+        let mut points = Vec::new();
+        for (line_index, line) in self.native_profile_text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() { continue; }
+            let coordinates: Vec<_> = line.split(',').map(str::trim).collect();
+            if coordinates.len() != 2 {
+                self.status = format!("第 {} 行格式错误：请按 x,y 输入一个顶点", line_index + 1);
+                self.log(self.status.clone());
+                return;
+            }
+            let (Ok(x), Ok(y)) = (coordinates[0].parse::<f64>(), coordinates[1].parse::<f64>()) else {
+                self.status = format!("第 {} 行坐标不是有效数字", line_index + 1);
+                self.log(self.status.clone());
+                return;
+            };
+            points.push([x, y]);
+        }
+        match self.native_modeling.create_profile_extrusion(points.clone(), self.native_parameters.depth) {
+            Ok(solid) => {
+                self.apply_native_solid(solid);
+                self.current_file = None;
+                self.status = format!(
+                    "闭合轮廓拉伸已提交：{} 个顶点，深度 {:.3} mm；OCCT 体积 {:.3} mm³",
+                    points.len(), self.native_parameters.depth,
+                    self.models.first().map_or(0.0, |model| model.volume)
+                );
+                self.log(self.status.clone());
+            }
+            Err(error) => {
+                self.status = format!("轮廓建模失败，文档未提交：{error}");
+                self.log(self.status.clone());
+            }
+        }
+    }
+
     fn undo_native_modeling(&mut self) {
         match self.native_modeling.undo() {
             Ok(Some(solid)) => {
@@ -1212,13 +1250,13 @@ impl RaiApp {
             .add_filter("RAi 原生模型", &["rai"])
             .pick_file()
         else { return; };
-        match NativeModelingSession::open(&path) {
-            Ok((session, solid, parameters)) => {
+        match NativeModelingSession::open_profile_document(&path) {
+            Ok((session, solid)) => {
+                self.native_parameters.depth = session.current_extrusion_depth().unwrap_or(self.native_parameters.depth);
                 self.native_modeling = session;
-                self.native_parameters = parameters;
                 self.apply_native_solid(solid);
                 self.current_file = Some(path.clone());
-                self.status = format!("参数化文档已重建：{}", path.display());
+                self.status = format!("参数化轮廓文档已重建：{}", path.display());
                 self.log(self.status.clone());
             }
             Err(error) => {
@@ -3244,22 +3282,26 @@ impl eframe::App for RaiApp {
         if self.show_native_modeler {
             let mut parameters = self.native_parameters;
             let mut action = 0u8;
-            egui::Window::new("原生参数化建模 · 矩形草图 / 拉伸")
+            egui::Window::new("原生参数化建模 · 草图轮廓 / 拉伸")
                 .open(&mut self.show_native_modeler)
-                .default_size([430.0, 330.0])
-                .resizable(false)
+                .default_size([470.0, 520.0])
+                .resizable(true)
                 .show(ui.ctx(), |ui| {
-                    ui.label("草图平面：全局 XY · 闭合矩形轮廓");
-                    ui.label("长度单位：mm");
+                    ui.label("草图平面：全局 XY · 单一闭合直线轮廓（支持凹多边形）");
+                    ui.label("坐标单位：mm；每行输入一个顶点，格式 x,y；按输入顺序自动闭合。");
+                    ui.add(egui::TextEdit::multiline(&mut self.native_profile_text)
+                        .desired_rows(6)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("0,0\n80,0\n80,55\n0,55"));
                     ui.separator();
                     egui::Grid::new("rai_native_extrude_parameters")
                         .num_columns(2)
                         .spacing(egui::vec2(16.0, 10.0))
                         .show(ui, |ui| {
-                            ui.label("宽度");
+                            ui.label("矩形宽度（兼容入口）");
                             ui.add(egui::DragValue::new(&mut parameters.width).speed(0.5).range(0.001..=1_000_000.0).suffix(" mm"));
                             ui.end_row();
-                            ui.label("高度");
+                            ui.label("矩形高度（兼容入口）");
                             ui.add(egui::DragValue::new(&mut parameters.height).speed(0.5).range(0.001..=1_000_000.0).suffix(" mm"));
                             ui.end_row();
                             ui.label("拉伸深度");
@@ -3268,7 +3310,8 @@ impl eframe::App for RaiApp {
                         });
                     ui.separator();
                     ui.horizontal_wrapped(|ui| {
-                        if ui.button("创建 / 更新实体").clicked() { action = 1; }
+                        if ui.button("按轮廓创建实体").clicked() { action = 7; }
+                        if ui.button("创建矩形").clicked() { action = 1; }
                         if ui.add_enabled(self.native_modeling.can_undo(), egui::Button::new("撤销")).clicked() { action = 2; }
                         if ui.add_enabled(self.native_modeling.can_redo(), egui::Button::new("重做")).clicked() { action = 3; }
                     });
@@ -3282,10 +3325,10 @@ impl eframe::App for RaiApp {
                         ui.label("尚未创建原生特征。创建后会生成 Sketch → Extrude 两级特征历史。");
                     } else {
                         ui.label(format!("文档修订：{}", self.native_modeling.document.revision));
-                        ui.label("特征树：草图（矩形） → 拉伸");
+                        ui.label("特征树：闭合草图轮廓 → OCCT 拉伸");
                         ui.label(format!("当前实体体积：{:.3} mm³", self.models.first().map_or(0.0, |model| model.volume)));
                     }
-                    ui.label(egui::RichText::new("当前闭环范围：轴对齐矩形草图；参数编辑后重建 OCCT 精确实体。").weak().size(11.0));
+                    ui.label(egui::RichText::new("当前支持：单一闭合直线轮廓、凹多边形、有效性检查、精确 B-Rep 拉伸；暂不支持圆弧、圆及多环孔洞。").weak().size(11.0));
                 });
             self.native_parameters = parameters;
             match action {
@@ -3295,6 +3338,7 @@ impl eframe::App for RaiApp {
                 4 => self.save_native_modeling(),
                 5 => self.open_native_modeling(),
                 6 => self.export_native_step(),
+                7 => self.commit_native_profile_extrusion(),
                 _ => {}
             }
         }
