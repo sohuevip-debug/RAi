@@ -44,3 +44,22 @@ Snapshot: Navifuse core CAD application imported; coordination extraction comple
 - Private Git dependencies use the GitHub secret name `saicad`; token material is injected at runtime only.
 - No GitHub Actions workflows were created or copied.
 - No build or test command was run.
+
+
+## Platform architecture baseline
+
+- Added `docs/ARCHITECTURE.md` as the project-wide target architecture for the five pillars: parametric Feature Tree, sketch constraints/feature history, unified CAD Command API, AI Agent/MCP, and associative automatic drawings.
+- Defined three separate document domains: imported source model, native parametric model, and associative drawing model.
+- Defined command dispatch, validation, preview/transaction, rollback, undo/redo, recompute, persistent topology references, AI/MCP trust boundaries, and a phased delivery sequence.
+- This is an architecture baseline; the target module layout is not represented as already implemented. The current `src/main.rs` remains the compatibility shell pending domain-by-domain extraction.
+
+## Selected upstream Navifuse sync
+
+Synced from Navifuse main at `0667f4f2a3bf07a8bb522f885bb2b416db9f224f` (2026-12-10):
+
+- Ported the RVM display-representation guard: when a parametric native definition has a linked display tessellation, RAi uses the mesh for viewport display and retains the parametric geometry for exact/B-Rep workflows instead of drawing/reconstructing a duplicate.
+- Ported the RVM source-black viewport color lift. Original IR material values remain unchanged; only viewport rendering is adjusted.
+- Ported the neutral shader floor so source-black CAD materials remain visible against the dark viewport.
+- RAi already references the same `cadrum` revision `852e936482ebdb5f4833ff0d6b67dce9cec9818a` used by the recent Navifuse update.
+- Did not port any coordination code, restore the right-side task panel, or change `cad-IR`.
+- No build or tests were run.
