@@ -1,0 +1,272 @@
+use super::{
+    document::{CadDocument, CadLengthUnit, FeatureState},
+    feature::{Body, BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue},
+    sketch::{SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
+};
+use cadrum::{DVec3, Solid};
+
+const BODY_ID: &str = "body-main";
+const SKETCH_ID: &str = "sketch-profile";
+const EXTRUDE_ID: &str = "extrude-main";
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RectExtrudeParameters {
+    pub width: f64,
+    pub height: f64,
+    pub depth: f64,
+}
+
+impl Default for RectExtrudeParameters {
+    fn default() -> Self {
+        Self { width: 80.0, height: 55.0, depth: 35.0 }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct NativeModelingSession {
+    pub document: CadDocument,
+    undo: Vec<CadDocument>,
+    redo: Vec<CadDocument>,
+}
+
+impl Default for NativeModelingSession {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl NativeModelingSession {
+    pub fn new() -> Self {
+        Self {
+            document: CadDocument::new("rai-native-document", "未命名零件", CadLengthUnit::Millimeter),
+            undo: Vec::new(),
+            redo: Vec::new(),
+        }
+    }
+
+    pub fn can_undo(&self) -> bool { !self.undo.is_empty() }
+    pub fn can_redo(&self) -> bool { !self.redo.is_empty() }
+
+    pub fn create_rectangle_extrusion(&mut self, parameters: RectExtrudeParameters) -> Result<Solid, String> {
+        validate_parameters(parameters)?;
+        let before = self.document.clone();
+        let result = (|| {
+            let body_id = BodyId::new(BODY_ID);
+            let sketch_id = FeatureId::new(SKETCH_ID);
+            let extrude_id = FeatureId::new(EXTRUDE_ID);
+            let sketch = rectangle_sketch(parameters.width, parameters.height);
+            self.document.bodies.insert(body_id.clone(), Body {
+                id: body_id.clone(),
+                name: "主体".into(),
+                tip: Some(extrude_id.clone()),
+            });
+            self.document.features.insert(sketch_id.clone(), FeatureNode {
+                id: sketch_id.clone(),
+                body: body_id.clone(),
+                name: "草图（矩形）".into(),
+                definition: FeatureDefinition::Sketch { sketch },
+                suppressed: false,
+                state: FeatureState::UpToDate,
+                last_error: None,
+            });
+            self.document.features.insert(extrude_id.clone(), FeatureNode {
+                id: extrude_id,
+                body: body_id,
+                name: "拉伸".into(),
+                definition: FeatureDefinition::Extrude {
+                    profile: sketch_id,
+                    distance: ParameterValue::Scalar { value: parameters.depth, unit: ParameterUnit::Millimeter },
+                    symmetric: false,
+                },
+                suppressed: false,
+                state: FeatureState::UpToDate,
+                last_error: None,
+            });
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.build_exact_solid(parameters)
+        })();
+        match result {
+            Ok(solid) => {
+                self.undo.push(before);
+                self.redo.clear();
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                Err(error)
+            }
+        }
+    }
+
+    pub fn edit_dimensions(&mut self, parameters: RectExtrudeParameters) -> Result<Solid, String> {
+        validate_parameters(parameters)?;
+        if !self.document.features.contains_key(&FeatureId::new(SKETCH_ID)) {
+            return self.create_rectangle_extrusion(parameters);
+        }
+        let before = self.document.clone();
+        let result = (|| {
+            let sketch_node = self.document.features.get_mut(&FeatureId::new(SKETCH_ID))
+                .ok_or("找不到矩形草图特征")?;
+            let FeatureDefinition::Sketch { sketch } = &mut sketch_node.definition else {
+                return Err("草图特征类型不匹配".to_string());
+            };
+            *sketch = rectangle_sketch(parameters.width, parameters.height);
+            sketch_node.state = FeatureState::UpToDate;
+            sketch_node.last_error = None;
+
+            let extrude_node = self.document.features.get_mut(&FeatureId::new(EXTRUDE_ID))
+                .ok_or("找不到拉伸特征")?;
+            let FeatureDefinition::Extrude { distance, .. } = &mut extrude_node.definition else {
+                return Err("拉伸特征类型不匹配".to_string());
+            };
+            *distance = ParameterValue::Scalar { value: parameters.depth, unit: ParameterUnit::Millimeter };
+            extrude_node.state = FeatureState::UpToDate;
+            extrude_node.last_error = None;
+
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.build_exact_solid(parameters)
+        })();
+        match result {
+            Ok(solid) => {
+                self.undo.push(before);
+                self.redo.clear();
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                Err(error)
+            }
+        }
+    }
+
+    pub fn undo(&mut self) -> Result<Solid, String> {
+        let previous = self.undo.pop().ok_or("没有可撤销的建模操作")?;
+        let current = std::mem::replace(&mut self.document, previous);
+        self.redo.push(current);
+        self.rebuild_current_solid()
+    }
+
+    pub fn redo(&mut self) -> Result<Solid, String> {
+        let next = self.redo.pop().ok_or("没有可重做的建模操作")?;
+        let current = std::mem::replace(&mut self.document, next);
+        self.undo.push(current);
+        self.rebuild_current_solid()
+    }
+
+    pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
+        let json = self.document.to_json().map_err(|error| error.to_string())?;
+        std::fs::write(path, json).map_err(|error| format!("保存 .rai 文件失败：{error}"))
+    }
+
+    pub fn open(path: &std::path::Path) -> Result<(Self, Solid, RectExtrudeParameters), String> {
+        let json = std::fs::read_to_string(path).map_err(|error| format!("读取 .rai 文件失败：{error}"))?;
+        let document = CadDocument::from_json(&json).map_err(|error| error.to_string())?;
+        let mut session = Self { document, undo: Vec::new(), redo: Vec::new() };
+        let parameters = session.current_parameters()?;
+        let solid = session.rebuild_current_solid()?;
+        Ok((session, solid, parameters))
+    }
+
+    pub fn current_parameters(&self) -> Result<RectExtrudeParameters, String> {
+        let sketch = self.document.features.get(&FeatureId::new(SKETCH_ID))
+            .ok_or("文档中没有矩形草图")?;
+        let FeatureDefinition::Sketch { sketch } = &sketch.definition else {
+            return Err("草图特征类型不匹配".into());
+        };
+        let (width, height) = rectangle_dimensions(sketch)?;
+        let extrude = self.document.features.get(&FeatureId::new(EXTRUDE_ID))
+            .ok_or("文档中没有拉伸特征")?;
+        let FeatureDefinition::Extrude { distance, .. } = &extrude.definition else {
+            return Err("拉伸特征类型不匹配".into());
+        };
+        let depth = match distance {
+            ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } => *value,
+            _ => return Err("当前拉伸深度不是毫米数值参数".into()),
+        };
+        let parameters = RectExtrudeParameters { width, height, depth };
+        validate_parameters(parameters)?;
+        Ok(parameters)
+    }
+
+    fn rebuild_current_solid(&mut self) -> Result<Solid, String> {
+        let parameters = self.current_parameters()?;
+        self.build_exact_solid(parameters)
+    }
+
+    fn build_exact_solid(&self, parameters: RectExtrudeParameters) -> Result<Solid, String> {
+        validate_parameters(parameters)?;
+        // cadrum::Solid::cube constructs an OCCT-backed exact solid, not a display mesh.
+        let solid = Solid::cube(
+            DVec3::new(-parameters.width * 0.5, -parameters.height * 0.5, 0.0),
+            DVec3::new(parameters.width * 0.5, parameters.height * 0.5, parameters.depth),
+        ).color("#8aa9c9");
+        let volume = solid.volume();
+        if !volume.is_finite() || (volume - parameters.width * parameters.height * parameters.depth).abs()
+            > (parameters.width * parameters.height * parameters.depth).max(1.0) * 1.0e-8
+        {
+            return Err("OCCT 拉伸结果体积校验失败".into());
+        }
+        Ok(solid)
+    }
+}
+
+fn validate_parameters(p: RectExtrudeParameters) -> Result<(), String> {
+    for (name, value) in [("宽度", p.width), ("高度", p.height), ("拉伸深度", p.depth)] {
+        if !value.is_finite() || value <= 0.0 {
+            return Err(format!("{name}必须是有限的正数（毫米）"));
+        }
+        if value > 1.0e6 {
+            return Err(format!("{name}超出当前建模范围"));
+        }
+    }
+    Ok(())
+}
+
+fn rectangle_sketch(width: f64, height: f64) -> SketchDefinition {
+    let x = width * 0.5;
+    let y = height * 0.5;
+    let points = [[-x, -y], [x, -y], [x, y], [-x, y]];
+    let entities = (0..4).map(|i| {
+        SketchEntity {
+            id: format!("edge-{}", i + 1),
+            geometry: SketchEntityGeometry::Line {
+                start: points[i],
+                end: points[(i + 1) % 4],
+            },
+        }
+    }).collect();
+    SketchDefinition { plane: SketchPlane::GlobalXy, entities, constraints: Vec::new() }
+}
+
+fn rectangle_dimensions(sketch: &SketchDefinition) -> Result<(f64, f64), String> {
+    if sketch.entities.len() != 4 {
+        return Err("当前闭环仅支持四边矩形草图".into());
+    }
+    let mut points = Vec::with_capacity(4);
+    for entity in &sketch.entities {
+        let SketchEntityGeometry::Line { start, end } = &entity.geometry else {
+            return Err("矩形轮廓包含非直线实体".into());
+        };
+        points.push(*start);
+        if !end.iter().all(|value| value.is_finite()) {
+            return Err("矩形草图包含无效坐标".into());
+        }
+    }
+    let min_x = points.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+    let max_x = points.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max);
+    let min_y = points.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min);
+    let max_y = points.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max);
+    let width = max_x - min_x;
+    let height = max_y - min_y;
+    let expected = [[min_x, min_y], [max_x, min_y], [max_x, max_y], [min_x, max_y]];
+    let mut actual = points.clone();
+    actual.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    let mut expected_sorted = expected;
+    expected_sorted.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    if width <= 0.0 || height <= 0.0 || actual != expected_sorted {
+        return Err("草图不是有效的轴对齐矩形轮廓".into());
+    }
+    Ok((width, height))
+}
