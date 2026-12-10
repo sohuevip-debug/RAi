@@ -5,13 +5,14 @@
 
 use std::collections::HashMap;
 
-use cadrum::{DVec3, Solid};
+use cadrum::{DVec3, Edge, Solid};
 
 use super::{
     document::CadDocument,
     feature::{FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue},
     profile::{build_profile_edges, evaluate_profile},
     sketch::SketchDefinition,
+    topology::resolve_edge_references,
 };
 
 /// Transient output produced while evaluating a native feature.
@@ -41,6 +42,10 @@ pub trait CadKernel {
         sketch: &SketchDefinition,
         depth_mm: f64,
     ) -> Result<Solid, String>;
+
+    fn fillet_edges(&self, source: &Solid, edges: &[Edge], radius_mm: f64) -> Result<Solid, String>;
+
+    fn chamfer_edges(&self, source: &Solid, edges: &[Edge], distance_mm: f64) -> Result<Solid, String>;
 }
 
 /// Current local OCCT adapter, implemented through RAi's cadrum dependency.
@@ -148,6 +153,36 @@ impl CadKernel for CadrumKernel {
         }
         Ok(result)
     }
+
+    fn fillet_edges(&self, source: &Solid, edges: &[Edge], radius_mm: f64) -> Result<Solid, String> {
+        if !source.is_valid() || !radius_mm.is_finite() || radius_mm <= 0.0 || radius_mm > 1.0e6 {
+            return Err("Fillet 输入实体或圆角半径无效。".into());
+        }
+        if edges.is_empty() {
+            return Err("Fillet 至少需要一条有效边。".into());
+        }
+        let result = source.fillet_edges(radius_mm, edges.iter())
+            .map_err(|error| format!("OCCT Fillet 失败：{error:?}"))?;
+        if !result.is_valid() || !result.volume().is_finite() || result.volume() <= 0.0 {
+            return Err("OCCT Fillet 结果不是有效的正体积 B-Rep。".into());
+        }
+        Ok(result)
+    }
+
+    fn chamfer_edges(&self, source: &Solid, edges: &[Edge], distance_mm: f64) -> Result<Solid, String> {
+        if !source.is_valid() || !distance_mm.is_finite() || distance_mm <= 0.0 || distance_mm > 1.0e6 {
+            return Err("Chamfer 输入实体或倒角距离无效。".into());
+        }
+        if edges.is_empty() {
+            return Err("Chamfer 至少需要一条有效边。".into());
+        }
+        let result = source.chamfer_edges(distance_mm, edges.iter())
+            .map_err(|error| format!("OCCT Chamfer 失败：{error:?}"))?;
+        if !result.is_valid() || !result.volume().is_finite() || result.volume() <= 0.0 {
+            return Err("OCCT Chamfer 结果不是有效的正体积 B-Rep。".into());
+        }
+        Ok(result)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -156,6 +191,8 @@ enum FeatureEvaluatorKind {
     Extrude,
     Revolve,
     Pocket,
+    Fillet,
+    Chamfer,
 }
 
 type Evaluator = fn(
@@ -183,6 +220,8 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
         registry.register(FeatureEvaluatorKind::Extrude, evaluate_extrude);
         registry.register(FeatureEvaluatorKind::Revolve, evaluate_revolve);
         registry.register(FeatureEvaluatorKind::Pocket, evaluate_pocket);
+        registry.register(FeatureEvaluatorKind::Fillet, evaluate_fillet);
+        registry.register(FeatureEvaluatorKind::Chamfer, evaluate_chamfer);
         registry
     }
 
@@ -202,6 +241,8 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                 FeatureDefinition::Extrude { .. } => FeatureEvaluatorKind::Extrude,
                 FeatureDefinition::Revolve { .. } => FeatureEvaluatorKind::Revolve,
                 FeatureDefinition::Pocket { .. } => FeatureEvaluatorKind::Pocket,
+                FeatureDefinition::Fillet { .. } => FeatureEvaluatorKind::Fillet,
+                FeatureDefinition::Chamfer { .. } => FeatureEvaluatorKind::Chamfer,
                 _ => return Err(format!(
                     "Feature '{}' has no registered native evaluator yet.", feature.id.0
                 )),
@@ -347,6 +388,57 @@ fn evaluate_pocket(
         None => return Err(format!("Pocket 草图 '{}' 尚未求值。", profile.0)),
     };
     Ok(FeatureOutput::Solid(kernel.pocket_sketch(target_solid, sketch, depth_mm)?))
+}
+
+
+fn evaluate_fillet(
+    feature: &FeatureNode,
+    inputs: &HashMap<FeatureId, FeatureOutput>,
+    kernel: &dyn CadKernel,
+) -> Result<FeatureOutput, String> {
+    let FeatureDefinition::Fillet { source, radius, edges } = &feature.definition else {
+        return Err(format!("Feature '{}' is not a Fillet.", feature.id.0));
+    };
+    let radius_mm = match radius {
+        ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
+            if value.is_finite() && *value > 0.0 => *value,
+        ParameterValue::Scalar { .. } => return Err("Fillet 半径必须是有效的毫米数值参数。".into()),
+        ParameterValue::Expression(_) => return Err("Fillet 半径表达式必须先由参数表达式系统求值。".into()),
+        _ => return Err("Fillet 半径必须是数值参数。".into()),
+    };
+    let source_solid = match inputs.get(source) {
+        Some(FeatureOutput::Solid(solid)) => solid,
+        Some(FeatureOutput::Sketch(_)) => return Err("Fillet 源必须是实体输出。".into()),
+        None => return Err(format!("Fillet 源实体 '{}' 尚未求值。", source.0)),
+    };
+    let resolved = resolve_edge_references(source, source_solid, edges)
+        .map_err(|error| error.to_string())?;
+    Ok(FeatureOutput::Solid(kernel.fillet_edges(source_solid, &resolved, radius_mm)?))
+}
+
+fn evaluate_chamfer(
+    feature: &FeatureNode,
+    inputs: &HashMap<FeatureId, FeatureOutput>,
+    kernel: &dyn CadKernel,
+) -> Result<FeatureOutput, String> {
+    let FeatureDefinition::Chamfer { source, distance, edges } = &feature.definition else {
+        return Err(format!("Feature '{}' is not a Chamfer.", feature.id.0));
+    };
+    let distance_mm = match distance {
+        ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
+            if value.is_finite() && *value > 0.0 => *value,
+        ParameterValue::Scalar { .. } => return Err("Chamfer 距离必须是有效的毫米数值参数。".into()),
+        ParameterValue::Expression(_) => return Err("Chamfer 距离表达式必须先由参数表达式系统求值。".into()),
+        _ => return Err("Chamfer 距离必须是数值参数。".into()),
+    };
+    let source_solid = match inputs.get(source) {
+        Some(FeatureOutput::Solid(solid)) => solid,
+        Some(FeatureOutput::Sketch(_)) => return Err("Chamfer 源必须是实体输出。".into()),
+        None => return Err(format!("Chamfer 源实体 '{}' 尚未求值。", source.0)),
+    };
+    let resolved = resolve_edge_references(source, source_solid, edges)
+        .map_err(|error| error.to_string())?;
+    Ok(FeatureOutput::Solid(kernel.chamfer_edges(source_solid, &resolved, distance_mm)?))
 }
 
 #[cfg(test)]
