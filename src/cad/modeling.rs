@@ -1,6 +1,7 @@
 use super::{
     document::{Body, CadDocument, CadLengthUnit, FeatureState},
-    feature::{AxisReference, BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue},
+    feature::{AxisReference, BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, TopologyReference},
+    topology::capture_edge_reference,
     sketch::{SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
     profile::{evaluate_profile, polygon_points, polygon_sketch, profile_to_text, validate_polygon},
 };
@@ -520,6 +521,61 @@ impl NativeModelingSession {
         let mut file = std::fs::File::create(path).map_err(|error| format!("创建 STEP 文件失败：{error}"))?;
         Solid::write_step(&[solid], &mut file, Default::default())
             .map_err(|error| format!("导出 OCCT STEP 失败：{error:?}"))
+    }
+
+    /// Return the number of selectable edges on the currently evaluated native solid.
+    ///
+    /// The indices are transient UI selection coordinates only. Persisted feature
+    /// references must be created with `capture_current_edge_references`.
+    pub fn current_edge_count(&self) -> Result<usize, String> {
+        self.validate_supported_document()?;
+        let solid = self.rebuild_current_solid()?;
+        Ok(solid.iter_edge().count())
+    }
+
+    /// Convert transient native-solid edge indices into RAi persistent references.
+    ///
+    /// The current OCCT explorer order is used only at this boundary to identify
+    /// what the user selected. The returned references store geometric
+    /// fingerprints and can be resolved after shape cloning/recomputation.
+    /// Duplicate, missing, or out-of-range selections are rejected atomically.
+    pub fn capture_current_edge_references(
+        &self,
+        edge_indices: &[usize],
+    ) -> Result<Vec<TopologyReference>, String> {
+        use std::collections::HashSet;
+
+        self.validate_supported_document()?;
+        if edge_indices.is_empty() {
+            return Err("请至少选择一条原生实体边。".into());
+        }
+        let mut unique = HashSet::with_capacity(edge_indices.len());
+        if edge_indices.iter().any(|index| !unique.insert(*index)) {
+            return Err("原生边选择包含重复索引。".into());
+        }
+
+        let body = self.document.bodies.get(&BodyId::new(BODY_ID))
+            .ok_or("原生文档缺少主体 Body")?;
+        let source_feature = body.tip.clone()
+            .ok_or("原生主体没有末端实体特征")?;
+        let solid = self.rebuild_current_solid()?;
+        let mut references = Vec::with_capacity(edge_indices.len());
+        let mut found = HashSet::with_capacity(edge_indices.len());
+        for (index, edge) in solid.iter_edge().enumerate() {
+            if unique.contains(&index) {
+                references.push((
+                    index,
+                    capture_edge_reference(source_feature.clone(), edge)
+                        .map_err(|error| error.to_string())?,
+                ));
+                found.insert(index);
+            }
+        }
+        if found.len() != unique.len() {
+            return Err("原生边选择索引已失效，请重新选择实体边。".into());
+        }
+        references.sort_by_key(|(index, _)| *index);
+        Ok(references.into_iter().map(|(_, reference)| reference).collect())
     }
 
     pub fn current_parameters(&self) -> Result<RectExtrudeParameters, String> {
