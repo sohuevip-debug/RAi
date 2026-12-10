@@ -71,10 +71,10 @@ pub fn evaluate_profile(sketch: &SketchDefinition) -> Result<EvaluatedProfile, S
         if let SketchEntityGeometry::Circle { .. } = unused[index] {
             let circle = unused.remove(index);
             let sampled = sample_geometry(&circle)?;
-            let signed_area = sampled_area(&sampled);
-            if signed_area.abs() <= GEOMETRY_EPSILON {
-                return Err("圆形轮廓面积过小".into());
-            }
+            let signed_area = match &circle {
+                SketchEntityGeometry::Circle { radius, .. } => std::f64::consts::PI * radius_mm(radius)?.powi(2),
+                _ => unreachable!(),
+            };
             loops.push(EvaluatedLoop {
                 entities: vec![circle], sampled, signed_area, nesting_depth: 0,
             });
