@@ -2,7 +2,7 @@ use super::{
     document::{Body, CadDocument, CadLengthUnit, FeatureState},
     feature::{BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue},
     sketch::{SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
-    profile::{build_profile_edges, evaluate_profile, polygon_points, polygon_sketch, profile_to_text, validate_polygon},
+    profile::{evaluate_profile, polygon_points, polygon_sketch, profile_to_text, validate_polygon},
 };
 use cadrum::{DVec3, Edge, Solid};
 
@@ -520,13 +520,7 @@ impl NativeModelingSession {
     }
 
     fn rebuild_current_solid(&self) -> Result<Solid, String> {
-        let sketch_node = self.document.features.get(&FeatureId::new(SKETCH_ID))
-            .ok_or("文档中没有草图轮廓")?;
-        let FeatureDefinition::Sketch { sketch } = &sketch_node.definition else {
-            return Err("草图特征类型不匹配".into());
-        };
-        let depth = self.current_extrusion_depth()?;
-        self.build_exact_sketch_solid(sketch, depth)
+        super::evaluator::recompute_document(&self.document)
     }
 
     pub fn current_extrusion_depth(&self) -> Result<f64, String> {
@@ -550,28 +544,10 @@ impl NativeModelingSession {
 
     fn build_exact_sketch_solid(
         &self,
-        sketch: &SketchDefinition,
-        depth: f64,
+        _sketch: &SketchDefinition,
+        _depth: f64,
     ) -> Result<Solid, String> {
-        validate_depth(depth)?;
-        let profile = evaluate_profile(sketch)?;
-        let edges = build_profile_edges(&profile)?;
-        let solid = Solid::extrude(&edges, DVec3::Z * depth)
-            .map_err(|error| format!("OCCT 多环轮廓拉伸失败：{error:?}"))?
-            .color("#8aa9c9");
-        if !solid.is_valid() {
-            return Err("OCCT 拉伸结果未通过 B-Rep 拓扑有效性检查".into());
-        }
-        let expected_volume = profile.net_area * depth;
-        let volume = solid.volume();
-        if !volume.is_finite()
-            || (volume - expected_volume).abs() > expected_volume.max(1.0) * 1.0e-7
-        {
-            return Err(format!(
-                "OCCT 曲线轮廓拉伸体积校验失败：expected={expected_volume}, actual={volume}"
-            ));
-        }
-        Ok(solid)
+        super::evaluator::recompute_document(&self.document)
     }
 
     pub fn current_profile_sketch(&self) -> Result<SketchDefinition, String> {
@@ -588,12 +564,8 @@ impl NativeModelingSession {
         profile_to_text(&self.current_profile_sketch()?)
     }
 
-    fn build_exact_solid(&self, parameters: RectExtrudeParameters) -> Result<Solid, String> {
-        validate_parameters(parameters)?;
-        let x = parameters.width * 0.5;
-        let y = parameters.height * 0.5;
-        let points = [[-x, -y], [x, -y], [x, y], [-x, y]];
-        self.build_exact_profile_solid(&points, parameters.depth)
+    fn build_exact_solid(&self, _parameters: RectExtrudeParameters) -> Result<Solid, String> {
+        super::evaluator::recompute_document(&self.document)
     }
 
     fn build_exact_profile_solid(
