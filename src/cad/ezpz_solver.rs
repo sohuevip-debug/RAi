@@ -245,7 +245,6 @@ pub fn solve_sketch(sketch: &SketchDefinition) -> Result<(SketchDefinition, Sket
                         if ranked[0].1.id_x() == ranked[0].2.id_x()
                             && ranked[0].1.id_y() == ranked[0].2.id_y()
                         {
-                            constraint_ids.push(constraint.id.clone());
                             continue;
                         }
                         (ranked[0].1, ranked[0].2)
