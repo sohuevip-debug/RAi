@@ -1,0 +1,212 @@
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+
+use super::feature::{BodyId, FeatureId, FeatureNode};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CadLengthUnit {
+    Millimeter,
+    Centimeter,
+    Meter,
+    Inch,
+    Foot,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FeatureState {
+    #[default]
+    Dirty,
+    UpToDate,
+    Suppressed,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Body {
+    pub id: BodyId,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tip: Option<FeatureId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CadDocument {
+    pub schema_version: u32,
+    pub id: String,
+    pub name: String,
+    pub revision: u64,
+    pub length_unit: CadLengthUnit,
+    #[serde(default)]
+    pub bodies: BTreeMap<BodyId, Body>,
+    #[serde(default)]
+    pub features: BTreeMap<FeatureId, FeatureNode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CadDocumentError {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl std::fmt::Display for CadDocumentError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}: {}", self.code, self.message)
+    }
+}
+
+impl std::error::Error for CadDocumentError {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecomputePlan {
+    pub ordered_features: Vec<FeatureId>,
+    pub skipped_suppressed: Vec<FeatureId>,
+}
+
+impl CadDocument {
+    pub fn new(id: impl Into<String>, name: impl Into<String>, length_unit: CadLengthUnit) -> Self {
+        Self {
+            schema_version: super::NATIVE_DOCUMENT_SCHEMA_VERSION,
+            id: id.into(),
+            name: name.into(),
+            revision: 0,
+            length_unit,
+            bodies: BTreeMap::new(),
+            features: BTreeMap::new(),
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), CadDocumentError> {
+        let fail = |code, message: String| CadDocumentError { code, message };
+        if self.schema_version != super::NATIVE_DOCUMENT_SCHEMA_VERSION {
+            return Err(fail("DOCUMENT_SCHEMA_UNSUPPORTED", format!(
+                "Expected schema {}, found {}.", super::NATIVE_DOCUMENT_SCHEMA_VERSION, self.schema_version
+            )));
+        }
+        if self.id.trim().is_empty() || self.name.trim().is_empty() {
+            return Err(fail("DOCUMENT_IDENTITY_INVALID", "Document ID and name must not be empty.".into()));
+        }
+        for (id, body) in &self.bodies {
+            if id != &body.id || id.0.trim().is_empty() || body.name.trim().is_empty() {
+                return Err(fail("BODY_IDENTITY_INVALID", format!("Body map key or identity is invalid: '{}'.", id.0)));
+            }
+            if let Some(tip) = &body.tip {
+                let Some(feature) = self.features.get(tip) else {
+                    return Err(fail("BODY_TIP_MISSING", format!("Body '{}' references missing tip feature '{}'.", id.0, tip.0)));
+                };
+                if &feature.body != id {
+                    return Err(fail("BODY_TIP_OWNER_MISMATCH", format!("Body '{}' tip '{}' belongs to another body.", id.0, tip.0)));
+                }
+            }
+        }
+        for (id, feature) in &self.features {
+            if id != &feature.id || id.0.trim().is_empty() || feature.name.trim().is_empty() {
+                return Err(fail("FEATURE_IDENTITY_INVALID", format!("Feature map key or identity is invalid: '{}'.", id.0)));
+            }
+            if !self.bodies.contains_key(&feature.body) {
+                return Err(fail("FEATURE_BODY_MISSING", format!("Feature '{}' references missing body '{}'.", id.0, feature.body.0)));
+            }
+            feature.definition.validate().map_err(|message| fail("FEATURE_DEFINITION_INVALID", format!("Feature '{}': {message}", id.0)))?;
+            let mut dependencies = HashSet::new();
+            for dependency in feature.definition.dependencies() {
+                if !dependencies.insert(dependency.clone()) {
+                    return Err(fail("FEATURE_DEPENDENCY_DUPLICATE", format!("Feature '{}' repeats dependency '{}'.", id.0, dependency.0)));
+                }
+                if !self.features.contains_key(&dependency) {
+                    return Err(fail("FEATURE_DEPENDENCY_MISSING", format!("Feature '{}' references missing feature '{}'.", id.0, dependency.0)));
+                }
+                if dependency == *id {
+                    return Err(fail("FEATURE_DEPENDENCY_SELF", format!("Feature '{}' depends on itself.", id.0)));
+                }
+            }
+        }
+        self.topological_order().map_err(|message| fail("FEATURE_GRAPH_CYCLE", message))?;
+        Ok(())
+    }
+
+    pub fn recompute_plan(&self) -> Result<RecomputePlan, CadDocumentError> {
+        self.validate()?;
+        let ordered = self.topological_order().map_err(|message| CadDocumentError {
+            code: "FEATURE_GRAPH_CYCLE", message,
+        })?;
+        let mut active = Vec::new();
+        let mut skipped_suppressed = Vec::new();
+        for id in ordered {
+            let feature = &self.features[&id];
+            if feature.suppressed {
+                skipped_suppressed.push(id);
+                continue;
+            }
+            for dependency in feature.definition.dependencies() {
+                if self.features.get(&dependency).is_some_and(|node| node.suppressed) {
+                    return Err(CadDocumentError {
+                        code: "FEATURE_DEPENDS_ON_SUPPRESSED",
+                        message: format!("Feature '{}' depends on suppressed feature '{}'.", id.0, dependency.0),
+                    });
+                }
+            }
+            active.push(id);
+        }
+        Ok(RecomputePlan { ordered_features: active, skipped_suppressed })
+    }
+
+    /// Marks a feature and all transitive dependents dirty after an input edit.
+    pub fn mark_dirty_from(&mut self, changed: &FeatureId) -> Result<Vec<FeatureId>, CadDocumentError> {
+        if !self.features.contains_key(changed) {
+            return Err(CadDocumentError {
+                code: "FEATURE_NOT_FOUND",
+                message: format!("Cannot invalidate missing feature '{}'.", changed.0),
+            });
+        }
+        let mut dependents: HashMap<FeatureId, Vec<FeatureId>> = HashMap::new();
+        for (id, feature) in &self.features {
+            for dependency in feature.definition.dependencies() {
+                dependents.entry(dependency).or_default().push(id.clone());
+            }
+        }
+        let mut queue = VecDeque::from([changed.clone()]);
+        let mut visited = BTreeSet::new();
+        while let Some(id) = queue.pop_front() {
+            if !visited.insert(id.clone()) { continue; }
+            if let Some(feature) = self.features.get_mut(&id) {
+                feature.state = FeatureState::Dirty;
+                feature.last_error = None;
+            }
+            if let Some(next) = dependents.get(&id) {
+                queue.extend(next.iter().cloned());
+            }
+        }
+        Ok(visited.into_iter().collect())
+    }
+
+    fn topological_order(&self) -> Result<Vec<FeatureId>, String> {
+        let mut indegree: BTreeMap<FeatureId, usize> =
+            self.features.keys().cloned().map(|id| (id, 0)).collect();
+        let mut dependents: HashMap<FeatureId, Vec<FeatureId>> = HashMap::new();
+        for (id, feature) in &self.features {
+            for dependency in feature.definition.dependencies() {
+                *indegree.get_mut(id).expect("feature key exists") += 1;
+                dependents.entry(dependency).or_default().push(id.clone());
+            }
+        }
+        let mut ready: BTreeSet<FeatureId> = indegree.iter()
+            .filter_map(|(id, count)| (*count == 0).then_some(id.clone()))
+            .collect();
+        let mut ordered = Vec::with_capacity(self.features.len());
+        while let Some(id) = ready.pop_first() {
+            ordered.push(id.clone());
+            if let Some(next) = dependents.get(&id) {
+                for dependent in next {
+                    let count = indegree.get_mut(dependent).expect("dependent key exists");
+                    *count -= 1;
+                    if *count == 0 { ready.insert(dependent.clone()); }
+                }
+            }
+        }
+        if ordered.len() != self.features.len() {
+            return Err("Feature dependency graph contains a cycle.".into());
+        }
+        Ok(ordered)
+    }
+}
