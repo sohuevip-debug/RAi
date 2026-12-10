@@ -117,8 +117,39 @@ impl SketchDefinition {
             if !constraint_ids.insert(constraint.id.as_str()) {
                 return Err(format!("Duplicate sketch constraint ID '{}'.", constraint.id));
             }
-            if constraint.entities.is_empty() {
-                return Err(format!("Sketch constraint '{}' has no entity references.", constraint.id));
+            let expected_arity = match constraint.kind {
+                SketchConstraintKind::Horizontal
+                | SketchConstraintKind::Vertical
+                | SketchConstraintKind::Radius
+                | SketchConstraintKind::Diameter
+                | SketchConstraintKind::Fixed => 1,
+                SketchConstraintKind::Coincident
+                | SketchConstraintKind::Distance
+                | SketchConstraintKind::Angle
+                | SketchConstraintKind::Parallel
+                | SketchConstraintKind::Perpendicular
+                | SketchConstraintKind::Equal
+                | SketchConstraintKind::Tangent
+                | SketchConstraintKind::Concentric => 2,
+            };
+            if constraint.entities.len() != expected_arity {
+                return Err(format!(
+                    "Sketch constraint '{}' expects {} entity reference(s), found {}.",
+                    constraint.id, expected_arity, constraint.entities.len()
+                ));
+            }
+            let is_dimensional = matches!(
+                constraint.kind,
+                SketchConstraintKind::Distance
+                    | SketchConstraintKind::Radius
+                    | SketchConstraintKind::Diameter
+                    | SketchConstraintKind::Angle
+            );
+            if is_dimensional != constraint.value.is_some() {
+                return Err(format!(
+                    "Sketch constraint '{}' has an invalid dimensional value contract.",
+                    constraint.id
+                ));
             }
             for entity_id in &constraint.entities {
                 if !entity_ids.contains(entity_id.as_str()) {
