@@ -101,7 +101,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
         for feature_id in plan.ordered_features {
             let feature = document.features.get(&feature_id)
                 .ok_or_else(|| format!("Feature '{}' disappeared during recompute.", feature_id.0))?;
-            let kind = match feature.definition {
+            let kind = match &feature.definition {
                 FeatureDefinition::Sketch { .. } => FeatureEvaluatorKind::Sketch,
                 FeatureDefinition::Extrude { .. } => FeatureEvaluatorKind::Extrude,
                 _ => return Err(format!(
