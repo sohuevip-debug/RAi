@@ -1,4 +1,4 @@
-use super::sketch::{SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane};
+use super::sketch::{SketchConstraint, SketchConstraintKind, SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane};
 use super::feature::{ParameterUnit, ParameterValue};
 use cadrum::{DVec3, Edge};
 
@@ -225,12 +225,76 @@ pub fn build_profile_edges(profile: &EvaluatedProfile) -> Result<Vec<Edge>, Stri
 
 pub fn parse_profile_text(source: &str) -> Result<SketchDefinition, String> {
     let mut entities = Vec::new();
+    let mut constraints = Vec::new();
     let mut legacy_points = Vec::new();
     let mut has_explicit = false;
     for (line_index, raw) in source.lines().enumerate() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') { continue; }
         let fields: Vec<_> = line.split(',').map(str::trim).collect();
+        let kind = fields[0].to_ascii_uppercase();
+        if kind == "K" {
+            if !legacy_points.is_empty() {
+                return Err(format!("第 {} 行：旧式顶点列表不能混用约束记录", line_index + 1));
+            }
+            has_explicit = true;
+            let constraint_kind = match fields.get(1).map(|s| s.to_ascii_lowercase()).as_deref() {
+                Some("coincident") => SketchConstraintKind::Coincident,
+                Some("horizontal") => SketchConstraintKind::Horizontal,
+                Some("vertical") => SketchConstraintKind::Vertical,
+                Some("distance") => SketchConstraintKind::Distance,
+                Some("radius") => SketchConstraintKind::Radius,
+                Some("diameter") => SketchConstraintKind::Diameter,
+                Some("angle") => SketchConstraintKind::Angle,
+                Some("parallel") => SketchConstraintKind::Parallel,
+                Some("perpendicular") => SketchConstraintKind::Perpendicular,
+                Some("equal") => SketchConstraintKind::Equal,
+                Some("tangent") => SketchConstraintKind::Tangent,
+                Some("concentric") => SketchConstraintKind::Concentric,
+                Some("fixed") => SketchConstraintKind::Fixed,
+                _ => return Err(format!("第 {} 行：未知约束类型", line_index + 1)),
+            };
+            let arity = match constraint_kind {
+                SketchConstraintKind::Horizontal | SketchConstraintKind::Vertical
+                | SketchConstraintKind::Radius | SketchConstraintKind::Diameter
+                | SketchConstraintKind::Fixed => 1,
+                _ => 2,
+            };
+            let dimensional = matches!(constraint_kind,
+                SketchConstraintKind::Distance | SketchConstraintKind::Radius
+                | SketchConstraintKind::Diameter | SketchConstraintKind::Angle);
+            let expected = 2 + arity + if dimensional { 1 } else { 0 };
+            if fields.len() != expected && !(dimensional && fields.len() == expected + 1) {
+                return Err(format!("第 {} 行：约束 K,类型,实体[,实体][,数值[,单位]] 参数数量不正确", line_index + 1));
+            }
+            let entity_start = 2;
+            let entity_ids = fields[entity_start..entity_start + arity].iter().map(|s| (*s).to_string()).collect();
+            let value = if dimensional {
+                let number = parse_number(fields[entity_start + arity], line_index)?;
+                let unit = if constraint_kind == SketchConstraintKind::Angle {
+                    match fields.get(entity_start + arity + 1).map(|s| s.to_ascii_lowercase()).as_deref() {
+                        None | Some("deg") | Some("degree") => ParameterUnit::Degree,
+                        Some("rad") => ParameterUnit::Radian,
+                        _ => return Err(format!("第 {} 行：角度单位仅支持 deg 或 rad", line_index + 1)),
+                    }
+                } else {
+                    match fields.get(entity_start + arity + 1).map(|s| s.to_ascii_lowercase()).as_deref() {
+                        None | Some("mm") => ParameterUnit::Millimeter,
+                        Some("cm") => ParameterUnit::Centimeter,
+                        Some("m") => ParameterUnit::Meter,
+                        _ => return Err(format!("第 {} 行：长度单位仅支持 mm、cm 或 m", line_index + 1)),
+                    }
+                };
+                Some(ParameterValue::Scalar { value: number, unit })
+            } else { None };
+            constraints.push(SketchConstraint {
+                id: format!("constraint-{}", constraints.len() + 1),
+                kind: constraint_kind,
+                entities: entity_ids,
+                value,
+            });
+            continue;
+        }
         if fields.len() == 2 && !has_explicit {
             let x = parse_number(fields[0], line_index)?;
             let y = parse_number(fields[1], line_index)?;
@@ -241,7 +305,6 @@ pub fn parse_profile_text(source: &str) -> Result<SketchDefinition, String> {
             return Err(format!("第 {} 行：不能混用旧式顶点列表与 L/A/C 曲线语法", line_index + 1));
         }
         has_explicit = true;
-        let kind = fields[0].to_ascii_uppercase();
         let geometry = match (kind.as_str(), fields.len()) {
             ("L", 5) => SketchEntityGeometry::Line {
                 start: [parse_number(fields[1], line_index)?, parse_number(fields[2], line_index)?],
@@ -265,7 +328,7 @@ pub fn parse_profile_text(source: &str) -> Result<SketchDefinition, String> {
                 }
             }
             _ => return Err(format!(
-                "第 {} 行语法错误：L,x1,y1,x2,y2；A,cx,cy,r,start度,end度；C,cx,cy,r",
+                "第 {} 行语法错误：L,x1,y1,x2,y2；A,cx,cy,r,start度,end度；C,cx,cy,r；K,约束类型,实体[,实体][,数值[,单位]]",
                 line_index + 1
             )),
         };
@@ -274,7 +337,8 @@ pub fn parse_profile_text(source: &str) -> Result<SketchDefinition, String> {
     if !legacy_points.is_empty() {
         return polygon_sketch(&legacy_points);
     }
-    let sketch = SketchDefinition { plane: SketchPlane::GlobalXy, entities, constraints: Vec::new() };
+    let sketch = SketchDefinition { plane: SketchPlane::GlobalXy, entities, constraints };
+    sketch.validate()?;
     evaluate_profile(&sketch)?;
     Ok(sketch)
 }
@@ -294,6 +358,41 @@ pub fn profile_to_text(sketch: &SketchDefinition) -> Result<String, String> {
                 return Err("草图含有点实体，无法序列化为闭合轮廓编辑文本".into()),
         };
         lines.push(line);
+    }
+    for constraint in &sketch.constraints {
+        let kind = match constraint.kind {
+            SketchConstraintKind::Coincident => "coincident",
+            SketchConstraintKind::Horizontal => "horizontal",
+            SketchConstraintKind::Vertical => "vertical",
+            SketchConstraintKind::Distance => "distance",
+            SketchConstraintKind::Radius => "radius",
+            SketchConstraintKind::Diameter => "diameter",
+            SketchConstraintKind::Angle => "angle",
+            SketchConstraintKind::Parallel => "parallel",
+            SketchConstraintKind::Perpendicular => "perpendicular",
+            SketchConstraintKind::Equal => "equal",
+            SketchConstraintKind::Tangent => "tangent",
+            SketchConstraintKind::Concentric => "concentric",
+            SketchConstraintKind::Fixed => "fixed",
+        };
+        let mut row = format!("K,{kind},{}", constraint.entities.join(","));
+        if let Some(value) = &constraint.value {
+            match value {
+                ParameterValue::Scalar { value, unit } => {
+                    let unit = match unit {
+                        ParameterUnit::Millimeter => "mm",
+                        ParameterUnit::Centimeter => "cm",
+                        ParameterUnit::Meter => "m",
+                        ParameterUnit::Degree => "deg",
+                        ParameterUnit::Radian => "rad",
+                        ParameterUnit::Unitless => return Err("约束值不能使用无单位参数".into()),
+                    };
+                    row.push_str(&format!(",{value},{unit}"));
+                }
+                _ => return Err("当前轮廓编辑器仅支持数值型驱动约束".into()),
+            }
+        }
+        lines.push(row);
     }
     Ok(lines.join("\n"))
 }
