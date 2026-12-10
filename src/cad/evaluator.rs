@@ -34,6 +34,13 @@ pub trait CadKernel {
         axis_direction: [f64; 3],
         angle_radians: f64,
     ) -> Result<Solid, String>;
+
+    fn pocket_sketch(
+        &self,
+        target: &Solid,
+        sketch: &SketchDefinition,
+        depth_mm: f64,
+    ) -> Result<Solid, String>;
 }
 
 /// Current local OCCT adapter, implemented through RAi's cadrum dependency.
@@ -94,6 +101,53 @@ impl CadKernel for CadrumKernel {
         }
         Ok(solid)
     }
+
+    fn pocket_sketch(
+        &self,
+        target: &Solid,
+        sketch: &SketchDefinition,
+        depth_mm: f64,
+    ) -> Result<Solid, String> {
+        if !target.is_valid() {
+            return Err("Pocket 目标不是有效的 OCCT B-Rep 实体。".into());
+        }
+        if !depth_mm.is_finite() || depth_mm <= 0.0 || depth_mm > 1.0e6 {
+            return Err("Pocket 深度必须是有效的正毫米数值（0 < depth ≤ 1,000,000）。".into());
+        }
+        let [minimum, maximum] = target.bounding_box();
+        let body_depth = maximum.z - minimum.z;
+        let tolerance = body_depth.abs().max(1.0) * 1.0e-8;
+        if !body_depth.is_finite() || body_depth <= tolerance || depth_mm > body_depth + tolerance {
+            return Err(format!(
+                "Pocket 深度 {:.6} mm 超出目标实体 Z 向厚度 {:.6} mm。",
+                depth_mm, body_depth
+            ));
+        }
+
+        let profile = evaluate_profile(sketch)?;
+        let edges = build_profile_edges(&profile)?;
+        // Current native base extrusion starts on global XY and grows +Z.
+        // Place the cutter at the target's upper Z bound and extrude it down.
+        let tool = Solid::extrude(&edges, -DVec3::Z * depth_mm)
+            .map_err(|error| format!("OCCT Pocket 切除体生成失败：{error:?}"))?
+            .translate(DVec3::Z * maximum.z);
+        let original_volume = target.volume();
+        let result = (target - &tool)
+            .build()
+            .map_err(|error| format!("OCCT Pocket 布尔差集失败：{error:?}"))?
+            .color("#8aa9c9");
+        if !result.is_valid() {
+            return Err("OCCT Pocket 结果未通过 B-Rep 拓扑有效性检查。".into());
+        }
+        let result_volume = result.volume();
+        if !result_volume.is_finite()
+            || result_volume <= 0.0
+            || result_volume >= original_volume - original_volume.max(1.0) * 1.0e-10
+        {
+            return Err("Pocket 轮廓未从目标实体中移除有效材料；请检查轮廓位置和尺寸。".into());
+        }
+        Ok(result)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -101,6 +155,7 @@ enum FeatureEvaluatorKind {
     Sketch,
     Extrude,
     Revolve,
+    Pocket,
 }
 
 type Evaluator = fn(
@@ -127,6 +182,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
         registry.register(FeatureEvaluatorKind::Sketch, evaluate_sketch);
         registry.register(FeatureEvaluatorKind::Extrude, evaluate_extrude);
         registry.register(FeatureEvaluatorKind::Revolve, evaluate_revolve);
+        registry.register(FeatureEvaluatorKind::Pocket, evaluate_pocket);
         registry
     }
 
@@ -145,6 +201,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                 FeatureDefinition::Sketch { .. } => FeatureEvaluatorKind::Sketch,
                 FeatureDefinition::Extrude { .. } => FeatureEvaluatorKind::Extrude,
                 FeatureDefinition::Revolve { .. } => FeatureEvaluatorKind::Revolve,
+                FeatureDefinition::Pocket { .. } => FeatureEvaluatorKind::Pocket,
                 _ => return Err(format!(
                     "Feature '{}' has no registered native evaluator yet.", feature.id.0
                 )),
@@ -263,6 +320,34 @@ fn evaluate_revolve(
     )?))
 }
 
+
+fn evaluate_pocket(
+    feature: &FeatureNode,
+    inputs: &HashMap<FeatureId, FeatureOutput>,
+    kernel: &dyn CadKernel,
+) -> Result<FeatureOutput, String> {
+    let FeatureDefinition::Pocket { target, profile, depth } = &feature.definition else {
+        return Err(format!("Feature '{}' is not a Pocket.", feature.id.0));
+    };
+    let depth_mm = match depth {
+        ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
+            if value.is_finite() && *value > 0.0 => *value,
+        ParameterValue::Scalar { .. } => return Err("Pocket 深度必须是有效的毫米数值参数。".into()),
+        ParameterValue::Expression(_) => return Err("Pocket 深度表达式必须先由参数表达式系统求值。".into()),
+        _ => return Err("Pocket 深度必须是数值参数。".into()),
+    };
+    let target_solid = match inputs.get(target) {
+        Some(FeatureOutput::Solid(solid)) => solid,
+        Some(FeatureOutput::Sketch(_)) => return Err("Pocket 目标必须是实体输出。".into()),
+        None => return Err(format!("Pocket 目标实体 '{}' 尚未求值。", target.0)),
+    };
+    let sketch = match inputs.get(profile) {
+        Some(FeatureOutput::Sketch(sketch)) => sketch,
+        Some(FeatureOutput::Solid(_)) => return Err("Pocket 轮廓输入必须是草图。".into()),
+        None => return Err(format!("Pocket 草图 '{}' 尚未求值。", profile.0)),
+    };
+    Ok(FeatureOutput::Solid(kernel.pocket_sketch(target_solid, sketch, depth_mm)?))
+}
 
 #[cfg(test)]
 mod tests {
