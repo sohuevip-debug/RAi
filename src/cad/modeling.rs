@@ -2,7 +2,7 @@ use super::{
     document::{Body, CadDocument, CadLengthUnit, FeatureState},
     feature::{BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue},
     sketch::{SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
-    profile::{polygon_points, polygon_sketch, validate_polygon},
+    profile::{build_profile_edges, evaluate_profile, parse_profile_text, polygon_points, polygon_sketch, profile_to_text, validate_polygon},
 };
 use cadrum::{DVec3, Edge, Solid};
 
@@ -168,6 +168,52 @@ impl NativeModelingSession {
         }
     }
 
+    /// Create a native Sketch → Extrude from mixed line/arc/circle geometry.
+    /// The evaluator identifies one outer wire and any number of contained holes.
+    pub fn create_sketch_extrusion(
+        &mut self,
+        sketch: SketchDefinition,
+        depth: f64,
+    ) -> Result<Solid, String> {
+        validate_depth(depth)?;
+        evaluate_profile(&sketch)?;
+        if !self.document.features.is_empty() || !self.document.bodies.is_empty() {
+            return Err("当前原生文档已有特征；请新建文档后创建轮廓拉伸".into());
+        }
+        let before = self.document.clone();
+        let result = (|| {
+            let body_id = BodyId::new(BODY_ID);
+            let sketch_id = FeatureId::new(SKETCH_ID);
+            let extrude_id = FeatureId::new(EXTRUDE_ID);
+            self.document.bodies.insert(body_id.clone(), Body {
+                id: body_id.clone(), name: "主体".into(), tip: Some(extrude_id.clone()),
+            });
+            self.document.features.insert(sketch_id.clone(), FeatureNode {
+                id: sketch_id.clone(), body: body_id.clone(),
+                name: format!("草图（{} 个曲线实体）", sketch.entities.len()),
+                definition: FeatureDefinition::Sketch { sketch: sketch.clone() },
+                suppressed: false, state: FeatureState::UpToDate, last_error: None,
+            });
+            self.document.features.insert(extrude_id.clone(), FeatureNode {
+                id: extrude_id, body: body_id,
+                name: "拉伸".into(),
+                definition: FeatureDefinition::Extrude {
+                    profile: sketch_id,
+                    distance: ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter },
+                    symmetric: false,
+                },
+                suppressed: false, state: FeatureState::UpToDate, last_error: None,
+            });
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.build_exact_sketch_solid(&sketch, depth)
+        })();
+        match result {
+            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
+            Err(error) => { self.document = before; Err(error) }
+        }
+    }
+
     /// Replace the current single-loop sketch and extrusion depth atomically.
     /// The accepted document and undo history are unchanged if validation or
     /// the OCCT rebuild fails.
@@ -222,7 +268,48 @@ impl NativeModelingSession {
         }
     }
 
-    /// Open any supported native single-loop profile extrusion.
+    /// Atomically replace the current sketch with a mixed-curve, multi-wire profile.
+    pub fn edit_sketch_extrusion(
+        &mut self,
+        sketch: SketchDefinition,
+        depth: f64,
+    ) -> Result<Solid, String> {
+        validate_depth(depth)?;
+        evaluate_profile(&sketch)?;
+        if self.document.features.is_empty() && self.document.bodies.is_empty() {
+            return self.create_sketch_extrusion(sketch, depth);
+        }
+        self.validate_supported_document()?;
+        let before = self.document.clone();
+        let result = (|| {
+            let sketch_node = self.document.features.get_mut(&FeatureId::new(SKETCH_ID))
+                .ok_or("找不到草图轮廓特征")?;
+            let FeatureDefinition::Sketch { sketch: target } = &mut sketch_node.definition else {
+                return Err("草图特征类型不匹配".to_string());
+            };
+            *target = sketch.clone();
+            sketch_node.name = format!("草图（{} 个曲线实体）", sketch.entities.len());
+            sketch_node.state = FeatureState::UpToDate;
+            sketch_node.last_error = None;
+            let extrude_node = self.document.features.get_mut(&FeatureId::new(EXTRUDE_ID))
+                .ok_or("找不到拉伸特征")?;
+            let FeatureDefinition::Extrude { distance, .. } = &mut extrude_node.definition else {
+                return Err("拉伸特征类型不匹配".to_string());
+            };
+            *distance = ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter };
+            extrude_node.state = FeatureState::UpToDate;
+            extrude_node.last_error = None;
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.build_exact_sketch_solid(&sketch, depth)
+        })();
+        match result {
+            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
+            Err(error) => { self.document = before; Err(error) }
+        }
+    }
+
+    /// Open any supported native profile extrusion.
     pub fn open_profile_document(path: &std::path::Path) -> Result<(Self, Solid), String> {
         let json = std::fs::read_to_string(path)
             .map_err(|error| format!("读取 .rai 文件失败：{error}"))?;
@@ -407,7 +494,7 @@ impl NativeModelingSession {
         let FeatureDefinition::Sketch { sketch } = &sketch.definition else {
             return Err("草图特征类型不匹配".into());
         };
-        polygon_points(sketch)?;
+        evaluate_profile(sketch)?;
         let _ = self.current_extrusion_depth()?;
         let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
         let expected_order = [FeatureId::new(SKETCH_ID), FeatureId::new(EXTRUDE_ID)];
@@ -423,9 +510,8 @@ impl NativeModelingSession {
         let FeatureDefinition::Sketch { sketch } = &sketch_node.definition else {
             return Err("草图特征类型不匹配".into());
         };
-        let points = polygon_points(sketch)?;
         let depth = self.current_extrusion_depth()?;
-        self.build_exact_profile_solid(&points, depth)
+        self.build_exact_sketch_solid(sketch, depth)
     }
 
     pub fn current_extrusion_depth(&self) -> Result<f64, String> {
@@ -445,6 +531,46 @@ impl NativeModelingSession {
             return Err("拉伸深度必须是有效的正毫米数值".into());
         }
         Ok(depth)
+    }
+
+    fn build_exact_sketch_solid(
+        &self,
+        sketch: &SketchDefinition,
+        depth: f64,
+    ) -> Result<Solid, String> {
+        validate_depth(depth)?;
+        let profile = evaluate_profile(sketch)?;
+        let edges = build_profile_edges(&profile)?;
+        let solid = Solid::extrude(&edges, DVec3::Z * depth)
+            .map_err(|error| format!("OCCT 多环轮廓拉伸失败：{error:?}"))?
+            .color("#8aa9c9");
+        if !solid.is_valid() {
+            return Err("OCCT 拉伸结果未通过 B-Rep 拓扑有效性检查".into());
+        }
+        let expected_volume = profile.net_area * depth;
+        let volume = solid.volume();
+        if !volume.is_finite()
+            || (volume - expected_volume).abs() > expected_volume.max(1.0) * 1.0e-7
+        {
+            return Err(format!(
+                "OCCT 曲线轮廓拉伸体积校验失败：expected={expected_volume}, actual={volume}"
+            ));
+        }
+        Ok(solid)
+    }
+
+    pub fn current_profile_sketch(&self) -> Result<SketchDefinition, String> {
+        self.validate_supported_document()?;
+        let node = self.document.features.get(&FeatureId::new(SKETCH_ID))
+            .ok_or("文档中没有草图轮廓")?;
+        let FeatureDefinition::Sketch { sketch } = &node.definition else {
+            return Err("草图特征类型不匹配".into());
+        };
+        Ok(sketch.clone())
+    }
+
+    pub fn current_profile_text(&self) -> Result<String, String> {
+        profile_to_text(&self.current_profile_sketch()?)
     }
 
     fn build_exact_solid(&self, parameters: RectExtrudeParameters) -> Result<Solid, String> {
@@ -489,10 +615,15 @@ impl NativeModelingSession {
 }
 
 fn validate_profile_extrusion(points: &[[f64; 2]], depth: f64) -> Result<(), String> {
+    validate_depth(depth)?;
+    validate_polygon(points)?;
+    Ok(())
+}
+
+fn validate_depth(depth: f64) -> Result<(), String> {
     if !depth.is_finite() || depth <= 0.0 || depth > 1.0e6 {
         return Err("拉伸深度必须是有效的正毫米数值（0 < depth ≤ 1,000,000）".into());
     }
-    validate_polygon(points)?;
     Ok(())
 }
 
