@@ -2,7 +2,7 @@ use super::{
     document::{Body, CadDocument, CadLengthUnit, FeatureState},
     feature::{BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue},
     sketch::{SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
-    profile::{build_profile_edges, evaluate_profile, parse_profile_text, polygon_points, polygon_sketch, profile_to_text, validate_polygon},
+    profile::{build_profile_edges, evaluate_profile, polygon_points, polygon_sketch, profile_to_text, validate_polygon},
 };
 use cadrum::{DVec3, Edge, Solid};
 
