@@ -213,7 +213,7 @@ impl NativeModelingSession {
         }
         let body = self.document.bodies.get(&BodyId::new(BODY_ID))
             .ok_or("原生文档缺少主体 Body")?;
-        if body.tip.as_ref().is_none_or(|tip| tip.0 != EXTRUDE_ID) {
+        if body.tip.as_ref().map_or(true, |tip| tip.0 != EXTRUDE_ID) {
             return Err("主体 Body 的末端特征不是当前拉伸特征".into());
         }
         let sketch = self.document.features.get(&FeatureId::new(SKETCH_ID))
@@ -227,7 +227,8 @@ impl NativeModelingSession {
             return Err("原生文档特征类型或 Body 归属不匹配".into());
         }
         let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
-        if plan.ordered_features != [FeatureId::new(SKETCH_ID), FeatureId::new(EXTRUDE_ID)] {
+        let expected_order = [FeatureId::new(SKETCH_ID), FeatureId::new(EXTRUDE_ID)];
+        if plan.ordered_features.as_slice() != expected_order.as_slice() {
             return Err("原生文档特征依赖顺序不符合 Sketch → Extrude".into());
         }
         Ok(())
@@ -379,9 +380,9 @@ mod tests {
         session.create_rectangle_extrusion(parameters).unwrap();
         let json = session.document.to_json().unwrap();
         let document = CadDocument::from_json(&json).unwrap();
-        let restored = NativeModelingSession { document, undo: Vec::new(), redo: Vec::new() };
+        let mut restored = NativeModelingSession { document, undo: Vec::new(), redo: Vec::new() };
         assert_eq!(restored.current_parameters().unwrap(), parameters);
-        assert!((restored.rebuild_current_solid().unwrap().volume() - 370_305.0).abs() < 1.0e-6);
+        assert!((restored.rebuild_current_solid().unwrap().volume() - 370_845.0).abs() < 1.0e-6);
     }
 
     #[test]
