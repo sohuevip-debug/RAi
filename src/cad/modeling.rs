@@ -418,4 +418,34 @@ mod tests {
         assert!(session.document.features.is_empty());
         assert!(session.redo().unwrap().is_some());
     }
+
+    #[test]
+    fn failed_undo_rebuild_preserves_document_and_history() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let current = session.document.clone();
+        let mut invalid_snapshot = CadDocument::new("broken", "broken", CadLengthUnit::Millimeter);
+        invalid_snapshot.schema_version = u32::MAX;
+        session.undo.push(invalid_snapshot);
+        let history_len = session.undo.len();
+        assert!(session.undo().is_err());
+        assert_eq!(session.document, current);
+        assert_eq!(session.undo.len(), history_len);
+        assert!(session.can_undo());
+    }
+
+    #[test]
+    fn failed_redo_rebuild_preserves_document_and_history() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let current = session.document.clone();
+        let mut invalid_snapshot = CadDocument::new("broken", "broken", CadLengthUnit::Millimeter);
+        invalid_snapshot.schema_version = u32::MAX;
+        session.redo.push(invalid_snapshot);
+        let history_len = session.redo.len();
+        assert!(session.redo().is_err());
+        assert_eq!(session.document, current);
+        assert_eq!(session.redo.len(), history_len);
+        assert!(session.can_redo());
+    }
 }
