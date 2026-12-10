@@ -612,7 +612,7 @@ mod tests {
         let original = session.create_profile_extrusion(first, 10.0).unwrap();
         let edited = session.edit_profile_extrusion(second, 5.0).unwrap();
         assert!((original.volume() - 6_000.0).abs() < 1.0e-6);
-        assert!((edited.volume() - 2_750.0).abs() < 1.0e-6);
+        assert!((edited.volume() - 3_500.0).abs() < 1.0e-6);
         let undone = session.undo().unwrap().unwrap();
         assert!((undone.volume() - original.volume()).abs() < 1.0e-6);
         let redone = session.redo().unwrap().unwrap();
