@@ -3011,7 +3011,7 @@ impl eframe::App for RaiApp {
         });
         egui::Panel::bottom("status").exact_size(24.0).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label("RAi · RAi AI Assistant");
+                ui.label("RAi · AI CAD");
                 ui.separator();
                 ui.label(&self.status);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
