@@ -802,7 +802,7 @@ mod tests {
         assert_eq!(session.document.features.len(), 4);
         assert_eq!(
             session.document.recompute_plan().unwrap().ordered_features
-                .iter().map(|id| id.0.clone()).collect::<Vec<_>>(),
+                .iter().map(|id| id.0.as_str()).collect::<Vec<_>>(),
             vec![SKETCH_ID, EXTRUDE_ID, POCKET_SKETCH_ID, POCKET_ID]
         );
         assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref().unwrap().0, POCKET_ID);
