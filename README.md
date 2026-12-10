@@ -12,7 +12,7 @@ RAi is the foundation for an AI-assisted CAD platform, derived from the native d
 
 ## Native parametric foundation
 
-RAi now has a first native modeling vertical slice under `src/cad/`: a global-XY rectangular sketch, parameterized extrusion depth, an OCCT `BRepPrimAPI_MakePrism` exact rectangular prism, viewport tessellation, dimension-edit/rebuild, undo/redo, and versioned `.rai` save/open. The current profile/kernel path is intentionally limited to axis-aligned rectangles; general wire extrusion and sketch solving are not yet implemented. Imported cad-IR source models remain a separate domain. See [docs/NATIVE_MODELING_VERTICAL_SLICE.md](docs/NATIVE_MODELING_VERTICAL_SLICE.md).
+RAi now has a first native modeling vertical slice under `src/cad/`: a global-XY rectangular sketch, parameterized extrusion depth, an OCCT `BRepPrimAPI_MakePrism` exact rectangular prism, viewport tessellation, dimension-edit/rebuild, undo/redo, versioned `.rai` save/open, and exact-B-Rep STEP export. The current profile/kernel path is intentionally limited to axis-aligned rectangles; general wire extrusion and sketch solving are not yet implemented. Imported cad-IR source models remain a separate domain. See [docs/NATIVE_MODELING_VERTICAL_SLICE.md](docs/NATIVE_MODELING_VERTICAL_SLICE.md).
 
 ## Architecture boundaries
 
