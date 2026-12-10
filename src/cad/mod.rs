@@ -7,6 +7,7 @@ mod document;
 mod feature;
 mod sketch;
 mod profile;
+pub mod evaluator;
 pub mod solver;
 pub mod modeling;
 
@@ -18,6 +19,7 @@ pub use feature::{
     ParameterUnit, ParameterValue, TopologyReference, TopologyReferenceKind,
 };
 pub use profile::{parse_profile_text, profile_to_text};
+pub use evaluator::{CadKernel, CadrumKernel, FeatureEvaluatorRegistry, recompute_document};
 pub use sketch::{
     SketchConstraint, SketchConstraintKind, SketchDefinition, SketchEntity,
     SketchEntityGeometry, SketchPlane,
