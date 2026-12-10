@@ -1,4 +1,4 @@
-//! The single format-neutral consumer of cad-IR documents for Navifuse.
+//! The single format-neutral consumer of cad-IR documents for RAi.
 //!
 //! Parser crates must translate source semantics into cad_ir::Document.
 //! This crate deliberately has no dependency on any parser or source format.
@@ -120,7 +120,7 @@ pub struct ConsumedScene {
     pub diagnostics: Vec<String>,
 }
 
-/// Validate and consume a format-neutral document into Navifuse's viewport scene.
+/// Validate and consume a format-neutral document into RAi's viewport scene.
 ///
 /// Geometry dispatch is based only on IR representation and document structure,
 /// never on source format. Product occurrences are preferred when present because
@@ -1171,9 +1171,8 @@ fn materialize_mesh(
         return None;
     }
 
-    // Navifuse's coordination and measurement APIs use millimeters. Convert
-    // known document units once at the consumer boundary; for Unknown, retain
-    // raw coordinates and keep unit-calibrated operations disabled upstream.
+    // Convert known document units once at the RAi consumer boundary; for
+    // Unknown, retain raw coordinates and keep unit-calibrated operations disabled.
     let coordinate_scale = document.units
         .convert_length(1.0, UnitSystem::Millimeter)
         .unwrap_or(1.0);
