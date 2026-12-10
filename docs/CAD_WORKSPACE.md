@@ -9,7 +9,9 @@
 
 ## Model tree responsibilities
 
-The imported model tree represents source hierarchy and placed instances. It owns search, visibility, selection, and fit-to-selection. It is not a parametric feature tree.
+The imported model tree represents source hierarchy and placed instances. It owns search, visibility, selection, and fit-to-selection. It is not a parametric feature tree. The future native Feature Tree belongs to the RAi parametric document and must remain a separate domain with stable feature IDs, dependencies, parameters, and recompute state.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the full document model and system boundaries.
 
 ## Property inspector responsibilities
 
