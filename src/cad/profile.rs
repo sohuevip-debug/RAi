@@ -271,19 +271,21 @@ pub fn parse_profile_text(source: &str) -> Result<SketchDefinition, String> {
             let entity_ids = fields[entity_start..entity_start + arity].iter().map(|s| (*s).to_string()).collect();
             let value = if dimensional {
                 let number = parse_number(fields[entity_start + arity], line_index)?;
-                let unit = if constraint_kind == SketchConstraintKind::Angle {
-                    match fields.get(entity_start + arity + 1).map(|s| s.to_ascii_lowercase()).as_deref() {
+                let (number, unit) = if constraint_kind == SketchConstraintKind::Angle {
+                    let unit = match fields.get(entity_start + arity + 1).map(|s| s.to_ascii_lowercase()).as_deref() {
                         None | Some("deg") | Some("degree") => ParameterUnit::Degree,
                         Some("rad") => ParameterUnit::Radian,
                         _ => return Err(format!("第 {} 行：角度单位仅支持 deg 或 rad", line_index + 1)),
-                    }
+                    };
+                    (number, unit)
                 } else {
-                    match fields.get(entity_start + arity + 1).map(|s| s.to_ascii_lowercase()).as_deref() {
-                        None | Some("mm") => ParameterUnit::Millimeter,
-                        Some("cm") => ParameterUnit::Centimeter,
-                        Some("m") => ParameterUnit::Meter,
+                    let (scale, unit) = match fields.get(entity_start + arity + 1).map(|s| s.to_ascii_lowercase()).as_deref() {
+                        None | Some("mm") => (1.0, ParameterUnit::Millimeter),
+                        Some("cm") => (10.0, ParameterUnit::Millimeter),
+                        Some("m") => (1000.0, ParameterUnit::Millimeter),
                         _ => return Err(format!("第 {} 行：长度单位仅支持 mm、cm 或 m", line_index + 1)),
-                    }
+                    };
+                    (number * scale, unit)
                 };
                 Some(ParameterValue::Scalar { value: number, unit })
             } else { None };
