@@ -708,8 +708,8 @@ impl NativeModelingSession {
             expected_order.push(modifier_tip.clone());
             visited_modifiers += 1;
         }
-        let modifier_count = usize::from(self.document.features.contains_key(&FeatureId::new(FILLET_ID)))
-            + usize::from(self.document.features.contains_key(&FeatureId::new(CHAMFER_ID)));
+        let modifier_count = (if self.document.features.contains_key(&FeatureId::new(FILLET_ID)) { 1 } else { 0 })
+            + (if self.document.features.contains_key(&FeatureId::new(CHAMFER_ID)) { 1 } else { 0 });
         if visited_modifiers != modifier_count {
             return Err("Fillet/Chamfer 必须依次引用前一个实体特征，不能形成断链或分叉。".into());
         }
