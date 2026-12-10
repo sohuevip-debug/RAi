@@ -102,7 +102,7 @@ The user-selected priority is Zoo first, with MitCad used to fill concrete gaps.
 
 ### Direct reuse candidates
 
-- `KittyCAD/ezpz`: MIT-licensed standalone Rust constraint solver. It has a more explicit geometric-input model (`DatumPoint`, `DatumLineSegment`, `DatumCircle`, `DatumCircularArc`), priority-weighted constraints, nonlinear solving, and optional freedom analysis. **Preferred candidate for the next solver adapter.** Before replacing the current MitCad adapter, map every RAi constraint semantic and add parity coverage. Keep the current MitCad solver as the stable fallback until the EZPZ adapter passes that static review; do not run builds/tests unless requested.
+- `KittyCAD/ezpz`: MIT-licensed standalone Rust constraint solver. It has explicit geometric inputs (`DatumPoint`, `DatumLineSegment`, `DatumCircle`, `DatumCircularArc`), priority-weighted constraints, nonlinear solving, and freedom analysis. Direct dependency `ezpz = 0.2.29` is now integrated through `src/cad/ezpz_solver.rs`. The adapter preserves RAi's sketch/document schema and uses EZPZ first; MitCad remains the fallback for line-to-line distance and unsupported tangent/equality combinations. EZPZ's underconstrained-variable count is reported separately from exact DOF, and its lack of a redundant-constraint count is surfaced honestly.
 - `KittyCAD/modeling-app`: MIT. Reuse selectively for KCL editor integration, UI interaction patterns, feature/command UX, and language tooling. Do not port its cloud-engine-dependent rendering/session runtime or replace RAi's egui/OCCT viewport.
 - `KittyCAD/modeling-app/rust/kcl-syntax`: MIT and comparatively small (lossless KCL syntax trees; its direct runtime dependency is `logos`). It is the preferred KCL component to evaluate for source parsing/formatting. Do not bring in the full `kcl-lib` merely to parse source: that package includes the Zoo KittyCAD client, engine, and large execution dependency graph.
 - `KittyCAD/modeling-api`: MIT Rust workspace, useful as a reference for typed command definitions, argument schemas, and session command organization. Do not make RAi's native modeling depend on the remote KittyCAD modeling API.
@@ -129,3 +129,14 @@ The user-selected priority is Zoo first, with MitCad used to fill concrete gaps.
 5. Keep Draftwright at reference-only status unless its AGPL implications are explicitly accepted and addressed.
 
 No build, test, or workflow was run or created for this change.
+
+
+## Zoo EZPZ adapter implementation (2026-12-11)
+
+- Added the MIT-licensed crates.io dependency `ezpz = 0.2.29` and preserved the upstream license text in `licenses/ZOO-EZPZ-MIT.txt`.
+- Added `src/cad/ezpz_solver.rs`, which translates RAi's stable sketch geometry into EZPZ datum points, line segments, circles and circular arcs; solves a copy; then maps results back into the RAi `SketchDefinition`.
+- EZPZ is the default backend for supported constraint semantics: horizontal, vertical, parallel, perpendicular, line equality, circle equality, line-circle/circle-circle tangency, concentricity, fixed geometry, radius, diameter, angle, point coincidence, line-line endpoint coincidence, and intrinsic arc validity.
+- MitCad remains the compatibility fallback for RAi's line-to-line distance constraint and constraint combinations not yet represented without semantic loss. The fallback is selected only for explicitly tagged `EZPZ_UNSUPPORTED` cases; numerical/convergence failures are not silently hidden by switching solvers.
+- The current RAi schema does not yet encode endpoint selectors. Coincident line endpoints therefore retain the transitional nearest-endpoint inference; ambiguous cases are routed to the MitCad fallback. Explicit endpoint selectors remain a schema-level follow-up, not a change to the persisted document architecture.
+- Diagnostics distinguish exact DOF (available from MitCad) from EZPZ's count of underconstrained variables. EZPZ does not expose a redundant-constraint count in its public API; the UI now reports that as unavailable instead of inventing a value.
+- No build or tests were run. Static source review only.
