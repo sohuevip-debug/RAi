@@ -364,7 +364,7 @@ impl NativeModelingSession {
         self.build_exact_profile_solid(&points, depth)
     }
 
-    fn current_extrusion_depth(&self) -> Result<f64, String> {
+    pub fn current_extrusion_depth(&self) -> Result<f64, String> {
         let extrude = self.document.features.get(&FeatureId::new(EXTRUDE_ID))
             .ok_or("文档中没有拉伸特征")?;
         let FeatureDefinition::Extrude { profile, distance, symmetric } = &extrude.definition else {
