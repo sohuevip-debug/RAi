@@ -109,8 +109,8 @@ pub enum FeatureDefinition {
         axis: AxisReference,
         angle: ParameterValue,
     },
-    /// Removes material from the top face of the target solid along -Z.
-    /// The profile is defined on the global XY plane.
+    /// Removes material from the target solid along the inward normal of its
+    /// sketch plane. GlobalXY preserves the legacy top-face (-Z) behavior.
     Pocket {
         target: FeatureId,
         profile: FeatureId,
