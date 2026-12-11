@@ -4492,6 +4492,7 @@ impl eframe::App for RaiApp {
                                     cad::FeatureDefinition::Sketch { .. } => "▧",
                                     cad::FeatureDefinition::Pocket { .. } => "⌑",
                                     cad::FeatureDefinition::LinearPocketPattern { .. } => "▦",
+                                    cad::FeatureDefinition::CircularPocketPattern { .. } => "◉",
                                     cad::FeatureDefinition::Revolve { .. } => "⟳",
                                     cad::FeatureDefinition::Fillet { .. } => "◜",
                                     cad::FeatureDefinition::Chamfer { .. } => "◢",
@@ -4531,6 +4532,8 @@ impl eframe::App for RaiApp {
                                     format!("切除深度：{depth:?}"),
                                 cad::FeatureDefinition::LinearPocketPattern { depth, count, spacing, direction, .. } =>
                                     format!("线性阵列：{count} 个 · 间距 {spacing:?} · 深度 {depth:?} · 方向 {direction:?}"),
+                                cad::FeatureDefinition::CircularPocketPattern { depth, count, center, .. } =>
+                                    format!("圆周阵列：{count} 个 · 深度 {depth:?} · 中心 {center:?} · 等角度 360°"),
                                 cad::FeatureDefinition::Fillet { radius, edges, .. } =>
                                     format!("圆角半径：{radius:?} · 持久边引用：{} 条", edges.len()),
                                 cad::FeatureDefinition::Chamfer { distance, edges, .. } =>
@@ -4578,6 +4581,7 @@ impl eframe::App for RaiApp {
                                 &feature.definition,
                                 cad::FeatureDefinition::Pocket { .. }
                                     | cad::FeatureDefinition::LinearPocketPattern { .. }
+                                    | cad::FeatureDefinition::CircularPocketPattern { .. }
                                     | cad::FeatureDefinition::Fillet { .. }
                                     | cad::FeatureDefinition::Chamfer { .. }
                             );
