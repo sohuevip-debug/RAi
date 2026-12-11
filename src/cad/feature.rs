@@ -321,7 +321,7 @@ mod tests {
         let face = TopologyReference {
             source_feature: target.clone(),
             kind: TopologyReferenceKind::Face,
-            persistent_name: "rai-face-v1:{\\"center\\":[0,0,0],\\"area_quanta\\":1}".into(),
+            persistent_name: r#"rai-face-v1:{"center":[0,0,0],"area_quanta":1}"#.into(),
         };
         let valid = FeatureDefinition::Pocket {
             target: target.clone(), profile: FeatureId::new("sketch"), depth: depth.clone(),
