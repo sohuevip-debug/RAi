@@ -1602,6 +1602,43 @@ mod tests {
     }
 
     #[test]
+    fn selected_downstream_pocket_can_be_edited_and_recomputed() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 100.0, height: 80.0, depth: 30.0,
+        }).unwrap();
+        let profile = |x: f64, radius: f64| SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![SketchEntity {
+                id: format!("hole-{x}-{radius}"),
+                geometry: SketchEntityGeometry::Circle {
+                    center: [x, 0.0],
+                    radius: ParameterValue::Scalar { value: radius, unit: ParameterUnit::Millimeter },
+                },
+            }],
+            constraints: Vec::new(),
+        };
+        session.create_pocket(profile(-20.0, 5.0), 10.0).unwrap();
+        let second = session.create_pocket(profile(20.0, 5.0), 15.0).unwrap();
+        let pocket_id = FeatureId::new("pocket-main-02");
+        let sketch_id = FeatureId::new("z-pocket-sketch-02");
+        assert_eq!(session.pocket_feature_for_editor(&sketch_id).unwrap(), Some(pocket_id.clone()));
+        let (loaded_sketch, loaded_depth) = session.pocket_parameters(&pocket_id).unwrap();
+        assert_eq!(loaded_depth, 15.0);
+        assert!(matches!(&loaded_sketch.entities[0].geometry,
+            SketchEntityGeometry::Circle { center, .. } if *center == [20.0, 0.0]));
+        let edited = session.edit_pocket_feature(&pocket_id, profile(25.0, 6.0), 15.0).unwrap();
+        assert!(edited.is_valid());
+        assert!(edited.volume() < second.volume());
+        assert!(matches!(&session.pocket_parameters(&pocket_id).unwrap().0.entities[0].geometry,
+            SketchEntityGeometry::Circle { center, .. } if *center == [25.0, 0.0]));
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - second.volume()).abs() < 1.0e-5);
+        let redone = session.redo().unwrap().unwrap();
+        assert!((redone.volume() - edited.volume()).abs() < 1.0e-5);
+    }
+
+    #[test]
     fn pocket_batch_is_failure_atomic() {
         let mut session = NativeModelingSession::new();
         session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
