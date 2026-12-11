@@ -137,17 +137,31 @@ impl NativeModelingSession {
         parent_id: impl Into<String>,
         offset_mm: f64,
     ) -> Result<(), String> {
+        self.create_angled_offset_datum_plane(id, name, parent_id, offset_mm, 0.0)
+    }
+
+    /// Creates a child plane with a normal offset and an in-plane angular attachment.
+    pub fn create_angled_offset_datum_plane(
+        &mut self,
+        id: impl Into<String>,
+        name: impl Into<String>,
+        parent_id: impl Into<String>,
+        offset_mm: f64,
+        rotation_degrees: f64,
+    ) -> Result<(), String> {
         let id = id.into();
         let name = name.into();
         let parent_id = parent_id.into();
-        if !offset_mm.is_finite() {
-            return Err("Datum Plane offset must be finite.".into());
+        if !offset_mm.is_finite() || !rotation_degrees.is_finite() {
+            return Err("Datum Plane offset and rotation angle must be finite.".into());
         }
         if self.document.datum_planes.contains_key(&id) {
             return Err(format!("Datum Plane '{}' already exists.", id));
         }
         let parent = self.document.resolved_datum_plane(&parent_id)?;
         let (_, _, _, normal) = parent.sketch_plane().frame()?;
+        let angle = rotation_degrees.to_radians();
+        let (sin, cos) = angle.sin_cos();
         let plane = DatumPlane {
             id: id.clone(),
             name,
@@ -156,8 +170,8 @@ impl NativeModelingSession {
                 parent.origin[1] + normal[1] * offset_mm,
                 parent.origin[2] + normal[2] * offset_mm,
             ],
-            u_axis: parent.u_axis,
-            v_axis: parent.v_axis,
+            u_axis: std::array::from_fn(|axis| parent.u_axis[axis] * cos + parent.v_axis[axis] * sin),
+            v_axis: std::array::from_fn(|axis| parent.v_axis[axis] * cos - parent.u_axis[axis] * sin),
         };
         plane.validate()?;
         let transaction_id = id.clone();
@@ -166,6 +180,7 @@ impl NativeModelingSession {
             document.datum_plane_attachments.insert(id, DatumPlaneAttachment {
                 parent_id,
                 offset_mm,
+                rotation_degrees,
             });
             Ok(())
         })
@@ -200,6 +215,28 @@ impl NativeModelingSession {
             document.datum_plane_attachments.get_mut(&id_owned)
                 .ok_or_else(|| format!("Datum Plane '{}' has no offset attachment.", id_owned))?
                 .offset_mm = offset_mm;
+            Ok(())
+        })
+    }
+
+    pub fn update_datum_plane_attachment(
+        &mut self,
+        id: &str,
+        offset_mm: f64,
+        rotation_degrees: f64,
+    ) -> Result<(), String> {
+        if !offset_mm.is_finite() || !rotation_degrees.is_finite() {
+            return Err("Datum Plane offset and rotation angle must be finite.".into());
+        }
+        if !self.document.datum_plane_attachments.contains_key(id) {
+            return Err(format!("Datum Plane '{}' has no parametric attachment.", id));
+        }
+        let id_owned = id.to_string();
+        self.edit_datum_plane_transaction(id, move |document| {
+            let attachment = document.datum_plane_attachments.get_mut(&id_owned)
+                .ok_or_else(|| format!("Datum Plane '{}' has no parametric attachment.", id_owned))?;
+            attachment.offset_mm = offset_mm;
+            attachment.rotation_degrees = rotation_degrees;
             Ok(())
         })
     }
@@ -3361,7 +3398,7 @@ mod tests {
         }).unwrap();
         session.create_offset_datum_plane("datum-b", "B", "datum-a", 10.0).unwrap();
         session.document.datum_plane_attachments.insert("datum-a".into(),
-            DatumPlaneAttachment { parent_id: "datum-b".into(), offset_mm: 10.0 });
+            DatumPlaneAttachment { parent_id: "datum-b".into(), offset_mm: 10.0, rotation_degrees: 0.0 });
         assert!(session.document.validate().is_err());
         assert!(session.document.resolved_datum_plane("datum-a").is_err());
     }
