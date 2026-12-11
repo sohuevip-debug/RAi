@@ -449,6 +449,9 @@ impl NativeModelingSession {
             self.document.validate().map_err(|error| error.to_string())?;
             self.validate_supported_document()?;
             let solid = self.rebuild_current_solid()?;
+            let node = self.document.features.get_mut(&feature_id).ok_or("末端修饰特征不存在")?;
+            node.state = FeatureState::UpToDate;
+            node.last_error = None;
             Ok(solid)
         })();
         match result {
@@ -1612,6 +1615,8 @@ mod tests {
         assert_eq!(updated_id, feature_id);
         assert!(updated_is_fillet);
         assert_eq!(updated_value, 1.5);
+        assert_eq!(session.document.features[&feature_id].state, FeatureState::UpToDate);
+        assert_eq!(session.document.features[&feature_id].last_error, None);
 
         let before_invalid_edit = session.document.clone();
         assert!(session.edit_terminal_modifier_parameter(f64::NAN).is_err());
