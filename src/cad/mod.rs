@@ -26,7 +26,10 @@ pub use feature::{
     ParameterUnit, ParameterValue, TopologyReference, TopologyReferenceKind,
 };
 pub use profile::{parse_profile_text, profile_to_text};
-pub use evaluator::{CadKernel, CadrumKernel, FeatureEvaluatorRegistry, recompute_document};
+pub use evaluator::{
+    CadKernel, CadrumKernel, FeatureEvaluatorRegistry, FeatureOutputCache,
+    FeatureOutputCacheStats, recompute_document, recompute_document_with_cache,
+};
 pub use sketch::{
     SketchConstraint, SketchConstraintKind, SketchDefinition, SketchEntity,
     SketchEntityGeometry, SketchPlane,
