@@ -4256,6 +4256,7 @@ impl eframe::App for RaiApp {
                                 match &feature.definition {
                                     cad::FeatureDefinition::Fillet { .. } => Some(format!("圆角：{}", feature.name)),
                                     cad::FeatureDefinition::Chamfer { .. } => Some(format!("倒角：{}", feature.name)),
+                                    cad::FeatureDefinition::Shell { .. } => Some(format!("抽壳：{}", feature.name)),
                                     _ => None,
                                 }
                             }).collect())
@@ -4674,6 +4675,7 @@ impl eframe::App for RaiApp {
                                     cad::FeatureDefinition::Revolve { .. } => "⟳",
                                     cad::FeatureDefinition::Fillet { .. } => "◜",
                                     cad::FeatureDefinition::Chamfer { .. } => "◢",
+                                    cad::FeatureDefinition::Shell { .. } => "▱",
                                     _ => "↥",
                                 };
                                 let selected = self.native_selected_feature_id.as_deref() == Some(entry.id.0.as_str());
@@ -4818,6 +4820,8 @@ impl eframe::App for RaiApp {
                                     format!("圆角半径：{radius:?} · 持久边引用：{} 条", edges.len()),
                                 cad::FeatureDefinition::Chamfer { distance, edges, .. } =>
                                     format!("倒角距离：{distance:?} · 持久边引用：{} 条", edges.len()),
+                                cad::FeatureDefinition::Shell { thickness, faces, .. } =>
+                                    format!("抽壳壁厚：{thickness:?} · 开口面引用：{} 个", faces.len()),
                                 cad::FeatureDefinition::Sketch { sketch } =>
                                     format!("草图实体：{} · 约束：{}", sketch.entities.len(), sketch.constraints.len()),
                                 cad::FeatureDefinition::Sweep { .. } => "扫掠特征".to_string(),
@@ -4907,6 +4911,7 @@ impl eframe::App for RaiApp {
                                     | cad::FeatureDefinition::CircularPocketPattern { .. }
                                     | cad::FeatureDefinition::Fillet { .. }
                                     | cad::FeatureDefinition::Chamfer { .. }
+                                    | cad::FeatureDefinition::Shell { .. }
                             );
                             if ui.add_enabled(
                                 is_deletable_terminal,
