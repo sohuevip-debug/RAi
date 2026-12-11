@@ -100,6 +100,9 @@ impl CadKernel for CadrumKernel {
         axis_direction: [f64; 3],
         angle_radians: f64,
     ) -> Result<Solid, String> {
+        if !matches!(&sketch.plane, super::sketch::SketchPlane::GlobalXy) {
+            return Err("当前 Revolve 仅支持 GlobalXY 草图；请先完成旋转轴与草图平面的统一变换。".into());
+        }
         if !angle_radians.is_finite() || angle_radians <= 0.0 || angle_radians > std::f64::consts::TAU + 1.0e-9 {
             return Err("旋转角度必须在 (0, 360°] 范围内。".into());
         }
