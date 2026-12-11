@@ -1265,6 +1265,40 @@ impl NativeModelingSession {
         match result { Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }, Err(error) => { self.document = before; Err(error) } }
     }
 
+    /// Read editable Shell parameters without exposing transient OCCT face indices.
+    pub fn shell_parameters(&self, feature_id: &FeatureId) -> Result<(f64, Vec<TopologyReference>), String> {
+        let node = self.document.features.get(feature_id)
+            .ok_or_else(|| format!("找不到抽壳特征：{}", feature_id.0))?;
+        let FeatureDefinition::Shell { thickness, faces, .. } = &node.definition else {
+            return Err("指定特征不是 Shell 抽壳特征。".into());
+        };
+        let thickness_mm = match thickness {
+            ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
+                if value.is_finite() && value.abs() > 1.0e-9 && value.abs() <= 1.0e6 => *value,
+            _ => return Err("Shell 壁厚参数必须是非零、有限的毫米数值。".into()),
+        };
+        Ok((thickness_mm, faces.clone()))
+    }
+
+    /// Edit Shell wall thickness while retaining its source and persistent opening-face
+    /// references. The shared feature transaction recomputes downstream history and
+    /// rolls back the entire edit if OCCT rejects the new thickness or topology.
+    pub fn edit_shell_thickness(&mut self, feature_id: &FeatureId, thickness_mm: f64) -> Result<Solid, String> {
+        if !thickness_mm.is_finite() || thickness_mm.abs() <= 1.0e-9 || thickness_mm.abs() > 1.0e6 {
+            return Err("Shell 壁厚必须是非零有限毫米数值，绝对值不得超过 1,000,000 mm。".into());
+        }
+        let node = self.document.features.get(feature_id)
+            .ok_or_else(|| format!("找不到抽壳特征：{}", feature_id.0))?;
+        let FeatureDefinition::Shell { source, faces, .. } = &node.definition else {
+            return Err("指定特征不是 Shell 抽壳特征。".into());
+        };
+        self.edit_feature_definition(feature_id, FeatureDefinition::Shell {
+            source: source.clone(),
+            thickness: ParameterValue::Scalar { value: thickness_mm, unit: ParameterUnit::Millimeter },
+            faces: faces.clone(),
+        })
+    }
+
     /// Edit one feature through the shared multi-feature transaction path.
     pub fn edit_feature_definition(
         &mut self,
@@ -2818,6 +2852,27 @@ mod tests {
         let undone = session.undo().unwrap().unwrap();
         assert!((undone.volume() - base.volume()).abs() < 1.0e-6);
         assert!(!session.document.features.values().any(|node| matches!(&node.definition, FeatureDefinition::Shell { .. })));
+    }
+
+    #[test]
+    fn shell_wall_thickness_can_be_edited_transactionally_and_undone() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters { width: 80.0, height: 50.0, depth: 30.0 }).unwrap();
+        let initial = session.create_shell(&[0], 2.0).unwrap();
+        let shell_id = session.document.bodies[&BodyId::new(BODY_ID)].tip.clone().unwrap();
+        let (stored, faces) = session.shell_parameters(&shell_id).unwrap();
+        assert_eq!(stored, 2.0);
+        assert_eq!(faces.len(), 1);
+        let edited = session.edit_shell_thickness(&shell_id, 3.0).unwrap();
+        assert!(edited.is_valid());
+        assert!((edited.volume() - initial.volume()).abs() > 1.0e-6);
+        assert_eq!(session.shell_parameters(&shell_id).unwrap().0, 3.0);
+        let revision = session.document.revision;
+        assert!(session.edit_shell_thickness(&shell_id, 0.0).is_err());
+        assert_eq!(session.document.revision, revision);
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - initial.volume()).abs() < 1.0e-6);
+        assert_eq!(session.shell_parameters(&shell_id).unwrap().0, 2.0);
     }
 
     #[test]
