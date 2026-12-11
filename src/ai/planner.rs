@@ -104,7 +104,7 @@ mod tests {
 
 impl FeaturePlan {
     /// Compile the reviewed typed intent into a native command; no geometry is executed here.
-    pub fn to_command(&self) -> crate::cad::command::CadCommand {
+    pub fn to_plan(&self) -> crate::cad::command::CadPlan {\n        crate::cad::command::CadPlan { commands: vec![self.to_command()] }\n    }\n\n    pub fn to_command(&self) -> crate::cad::command::CadCommand {
         match &self.request.intent {
             ModelingIntent::RectangularExtrusion { width_mm, height_mm, depth_mm } =>
                 crate::cad::command::CadCommand::CreateRectangularExtrusion {
