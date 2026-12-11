@@ -5383,7 +5383,12 @@ impl eframe::App for RaiApp {
                                 delete_selected_native_terminal_feature = true;
                             }
                             let feature_suppressed = feature.suppressed;
-                            let feature_can_toggle = is_body_tip && is_terminal_modifier
+                            let is_restorable_tip = feature_suppressed
+                                && feature.definition.dependencies().first().is_some_and(|predecessor| {
+                                    self.native_modeling.document.bodies.get(&feature.body)
+                                        .and_then(|body| body.tip.as_ref()) == Some(predecessor)
+                                });
+                            let feature_can_toggle = (is_body_tip || is_restorable_tip) && is_terminal_modifier
                                 && self.native_modeling.feature_tree_snapshot_for_body(&feature.body).ok().is_some_and(|snapshot| {
                                     snapshot.entries.iter().find(|entry| entry.id.0 == selected_id)
                                         .is_some_and(|entry| entry.downstream.is_empty())
