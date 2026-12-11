@@ -105,7 +105,7 @@ pub fn plan_from_text_with_selection(
         let mut feature_steps = vec![
             format!("创建 {:.3} × {:.3} mm 矩形底座", width, height),
             format!("沿 +Z 拉伸 {:.3} mm", depth),
-            format!("{pattern_label}：生成 {} 个独立圆孔草图", pockets.len()),
+            format!("{pattern_label}：保存一个原生 Pattern 特征，包含 {} 个实例", pockets.len()),
         ];
         for (index, hole) in pockets.iter().enumerate() {
             feature_steps.push(format!("孔 {}：中心 ({:.3}, {:.3}) mm，半径 {:.3} mm，Pocket 深度 {:.3} mm",
