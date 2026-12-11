@@ -22,6 +22,7 @@ pub enum CadCommand {
     CreateChamfer { edges: Vec<TopologyReference>, distance_mm: f64 },
     CreateBooleanFromSketch { tool_sketch: SketchDefinition, tool_depth_mm: f64, operation: BooleanOperation },
     CreateSweep { profile: SketchDefinition, path: SketchDefinition },
+    CreateLoft { sections: Vec<SketchDefinition>, offsets: Vec<[f64; 3]>, ruled: bool },
     EditFeatureDefinition { feature_id: FeatureId, definition: FeatureDefinition },
     EditFeatureDefinitions { changes: Vec<(FeatureId, FeatureDefinition)> },
     RenameFeature { feature_id: FeatureId, name: String },
@@ -40,6 +41,7 @@ impl CadCommand {
             Self::CreateChamfer { .. } => "倒角",
             Self::CreateBooleanFromSketch { .. } => "布尔运算",
             Self::CreateSweep { .. } => "扫掠",
+            Self::CreateLoft { .. } => "放样",
             Self::EditFeatureDefinition { .. } | Self::EditFeatureDefinitions { .. } => "编辑原生特征",
             Self::RenameFeature { .. } => "重命名特征",
         }
@@ -68,6 +70,8 @@ impl CadCommand {
                 session.create_boolean_from_sketch(tool_sketch.clone(), *tool_depth_mm, *operation),
             Self::CreateSweep { profile, path } =>
                 session.create_sweep(profile.clone(), path.clone()),
+            Self::CreateLoft { sections, offsets, ruled } =>
+                session.create_loft(sections.clone(), offsets.clone(), *ruled),
             Self::EditFeatureDefinition { feature_id, definition } =>
                 session.edit_feature_definition(feature_id, definition.clone()),
             Self::EditFeatureDefinitions { changes } =>
