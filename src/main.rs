@@ -4491,6 +4491,7 @@ impl eframe::App for RaiApp {
                                 let glyph = match &feature.definition {
                                     cad::FeatureDefinition::Sketch { .. } => "▧",
                                     cad::FeatureDefinition::Pocket { .. } => "⌑",
+                                    cad::FeatureDefinition::LinearPocketPattern { .. } => "▦",
                                     cad::FeatureDefinition::Revolve { .. } => "⟳",
                                     cad::FeatureDefinition::Fillet { .. } => "◜",
                                     cad::FeatureDefinition::Chamfer { .. } => "◢",
@@ -4528,6 +4529,8 @@ impl eframe::App for RaiApp {
                                     format!("旋转角度：{angle:?} · 轴原点 {:?} · 方向 {:?}", axis.origin, axis.direction),
                                 cad::FeatureDefinition::Pocket { depth, .. } =>
                                     format!("切除深度：{depth:?}"),
+                                cad::FeatureDefinition::LinearPocketPattern { depth, count, spacing, direction, .. } =>
+                                    format!("线性阵列：{count} 个 · 间距 {spacing:?} · 深度 {depth:?} · 方向 {direction:?}"),
                                 cad::FeatureDefinition::Fillet { radius, edges, .. } =>
                                     format!("圆角半径：{radius:?} · 持久边引用：{} 条", edges.len()),
                                 cad::FeatureDefinition::Chamfer { distance, edges, .. } =>
@@ -4574,6 +4577,7 @@ impl eframe::App for RaiApp {
                             let is_deletable_terminal = is_body_tip && matches!(
                                 &feature.definition,
                                 cad::FeatureDefinition::Pocket { .. }
+                                    | cad::FeatureDefinition::LinearPocketPattern { .. }
                                     | cad::FeatureDefinition::Fillet { .. }
                                     | cad::FeatureDefinition::Chamfer { .. }
                             );
