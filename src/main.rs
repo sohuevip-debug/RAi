@@ -934,6 +934,7 @@ struct RaiApp {
     native_revolve_angle: f64,
     native_fillet_radius: f64,
     native_chamfer_distance: f64,
+    native_modifier_edit_value: f64,
 }
 
 impl RaiApp {
@@ -1015,6 +1016,7 @@ impl RaiApp {
             native_revolve_angle: 360.0,
             native_fillet_radius: 2.0,
             native_chamfer_distance: 1.0,
+            native_modifier_edit_value: 1.0,
         };
         startup_log("GPU pipelines initialized; empty CAD workspace is ready.");
         app.status = "就绪：请打开模型文件".into();
@@ -1196,6 +1198,43 @@ impl RaiApp {
             }
             Err(error) => {
                 self.status = format!("Chamfer 失败，原生文档已回滚：{error}");
+                self.log(self.status.clone());
+            }
+        }
+    }
+
+    fn edit_terminal_native_modifier(&mut self) {
+        match self.native_modeling.edit_terminal_modifier_parameter(self.native_modifier_edit_value) {
+            Ok(solid) => {
+                self.apply_native_solid(solid);
+                self.native_selected_edge_indices.clear();
+                self.native_selected_edge_references.clear();
+                self.current_file = None;
+                self.status = format!("末端 Fillet/Chamfer 参数已更新为 {:.3} mm，并完成全链重算。",
+                    self.native_modifier_edit_value);
+                self.log(self.status.clone());
+            }
+            Err(error) => {
+                self.status = format!("修饰特征更新失败，文档已回滚：{error}");
+                self.log(self.status.clone());
+            }
+        }
+    }
+
+    fn delete_terminal_native_modifier(&mut self) {
+        match self.native_modeling.delete_terminal_modifier() {
+            Ok(solid) => {
+                self.apply_native_solid(solid);
+                self.native_selected_edge_indices.clear();
+                self.native_selected_edge_references.clear();
+                self.current_file = None;
+                self.native_modifier_edit_value = self.native_modeling
+                    .current_terminal_modifier().ok().flatten().map(|(_, _, value)| value).unwrap_or(1.0);
+                self.status = "已删除 Body 末端 Fillet/Chamfer，实体已回退并完成重算。".into();
+                self.log(self.status.clone());
+            }
+            Err(error) => {
+                self.status = format!("删除末端修饰特征失败，文档已回滚：{error}");
                 self.log(self.status.clone());
             }
         }
@@ -3741,6 +3780,21 @@ impl eframe::App for RaiApp {
                         let chamfer_count = self.native_modeling.document.features.values()
                             .filter(|feature| matches!(&feature.definition, cad::FeatureDefinition::Chamfer { .. })).count();
                         ui.label(format!("当前特征链：Fillet {fillet_count} 个 · Chamfer {chamfer_count} 个"));
+                        if let Ok(Some((feature_id, is_fillet, value))) = self.native_modeling.current_terminal_modifier() {
+                            ui.separator();
+                            ui.strong(format!("末端特征：{} · {}", if is_fillet { "Fillet" } else { "Chamfer" }, feature_id.0));
+                            if (self.native_modifier_edit_value - value).abs() < 1.0e-9 {
+                                self.native_modifier_edit_value = value;
+                            }
+                            ui.horizontal(|ui| {
+                                ui.label(if is_fillet { "圆角半径" } else { "倒角距离" });
+                                ui.add(egui::DragValue::new(&mut self.native_modifier_edit_value)
+                                    .speed(0.1).range(0.001..=1_000_000.0).suffix(" mm"));
+                                if ui.button("更新末端参数").clicked() { action = 13; }
+                                if ui.button("删除末端特征").clicked() { action = 14; }
+                            });
+                            ui.label("仅编辑/删除当前 Body 末端特征；中间特征需先移除其后的依赖特征。");
+                        }
                         ui.label("支持连续添加圆角/倒角；每次提交后需按新实体重新选择边。");
                     });
                     ui.collapsing("Pocket（拉伸切除）", |ui| {
@@ -3842,6 +3896,8 @@ impl eframe::App for RaiApp {
                 10 => self.commit_native_revolve(),
                 11 => self.commit_native_fillet(),
                 12 => self.commit_native_chamfer(),
+                13 => self.edit_terminal_native_modifier(),
+                14 => self.delete_terminal_native_modifier(),
                 _ => {}
             }
         }
