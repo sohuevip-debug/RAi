@@ -3361,6 +3361,67 @@ mod tests {
     }
 
     #[test]
+    fn attached_datum_plane_drives_occt_sketch_extrusion_and_parent_recompute() {
+        let mut session = NativeModelingSession::new();
+        session.create_datum_plane(DatumPlane {
+            id: "datum-parent".into(), name: "父基准面".into(),
+            origin: [0.0, 0.0, 0.0], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0],
+        }).unwrap();
+        session.create_offset_datum_plane("datum-child", "子基准面", "datum-parent", 20.0).unwrap();
+        let sketch = SketchDefinition {
+            plane: SketchPlane::Datum("datum-child".into()),
+            entities: vec![
+                SketchEntity { id: "a".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 0.0], end: [10.0, 0.0] } },
+                SketchEntity { id: "b".into(), geometry: SketchEntityGeometry::Line { start: [10.0, 0.0], end: [10.0, 8.0] } },
+                SketchEntity { id: "c".into(), geometry: SketchEntityGeometry::Line { start: [10.0, 8.0], end: [0.0, 8.0] } },
+                SketchEntity { id: "d".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 8.0], end: [0.0, 0.0] } },
+            ],
+            constraints: Vec::new(),
+        };
+        let first = session.create_sketch_extrusion(sketch, 12.0).unwrap();
+        assert!((first.volume() - 960.0).abs() < 1.0e-6);
+        assert!((first.bounding_box()[0].z - 20.0).abs() < 1.0e-6);
+
+        session.update_datum_plane(DatumPlane {
+            id: "datum-parent".into(), name: "父基准面".into(),
+            origin: [0.0, 0.0, 10.0], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0],
+        }).unwrap();
+        let moved = session.rebuild_current_solid().unwrap();
+        assert!((moved.volume() - first.volume()).abs() < 1.0e-6);
+        assert!((moved.bounding_box()[0].z - 30.0).abs() < 1.0e-6);
+        assert!(session.undo().unwrap().unwrap().is_valid());
+        assert!((session.rebuild_current_solid().unwrap().bounding_box()[0].z - 20.0).abs() < 1.0e-6);
+        assert!(session.redo().unwrap().unwrap().is_valid());
+        assert!((session.rebuild_current_solid().unwrap().bounding_box()[0].z - 30.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn pocket_uses_placed_sketch_plane_and_occt_cut_direction() {
+        let mut session = NativeModelingSession::new();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 80.0, height: 55.0, depth: 35.0,
+        }).unwrap();
+        let sketch = SketchDefinition {
+            plane: SketchPlane::Placed {
+                origin: [20.0, 15.0, 35.0],
+                u_axis: [1.0, 0.0, 0.0],
+                v_axis: [0.0, 1.0, 0.0],
+            },
+            entities: vec![
+                SketchEntity { id: "a".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 0.0], end: [20.0, 0.0] } },
+                SketchEntity { id: "b".into(), geometry: SketchEntityGeometry::Line { start: [20.0, 0.0], end: [20.0, 20.0] } },
+                SketchEntity { id: "c".into(), geometry: SketchEntityGeometry::Line { start: [20.0, 20.0], end: [0.0, 20.0] } },
+                SketchEntity { id: "d".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 20.0], end: [0.0, 0.0] } },
+            ],
+            constraints: Vec::new(),
+        };
+        let cut = session.create_pocket(sketch, 10.0).unwrap();
+        assert!(cut.is_valid());
+        assert!((cut.volume() - (base.volume() - 4_000.0)).abs() < 1.0e-5);
+        assert!(cut.volume() < base.volume());
+    }
+
+    #[test]
     fn document_datum_plane_drives_sketch_extrusion_and_edit_history() {
         let mut session = NativeModelingSession::new();
         session.create_datum_plane(DatumPlane {
