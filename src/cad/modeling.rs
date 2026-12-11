@@ -654,7 +654,6 @@ impl NativeModelingSession {
                 let node = self.document.features.get_mut(feature_id)
                     .ok_or_else(|| format!("找不到待编辑特征：{}", feature_id.0))?;
                 node.definition = definition.clone();
-                node.name = Self::feature_node_display_name(&definition);
             }
             for (feature_id, _) in &changes {
                 self.document.mark_dirty_from(feature_id).map_err(|error| error.to_string())?;
