@@ -75,3 +75,14 @@ This is a proposed boundary, not a commitment to create all files immediately.
 - Added isolated preview: clone the NativeModelingSession, execute the command on the clone, validate the OCCT B-Rep, and report volume and bounding box. The live document and undo stack remain unchanged.
 - Added explicit Apply after preview. Apply re-executes the same command against the live session through the existing native transaction. A source document revision check rejects stale previews.
 - Added command boundary tests for preview non-mutation, transactional apply/undo, and rejection when a new body cannot be created. Tests are authored but not run.
+
+
+## Multi-step native command plan milestone
+
+- Expanded the allow-listed native command API to cover rectangular extrusion, Revolve, Pocket, Fillet, and Chamfer. Topology-dependent commands require explicit persistent edge references; the planner never guesses edge indices or topology.
+- Added ordered `CadPlan` with per-step B-Rep validity, volume, bounding-box, and document-revision results.
+- Preview executes the complete sequence on a cloned `NativeModelingSession`; failure at any step leaves the active session untouched.
+- Apply requires the same command list and source document revision as the preview. It replays the reviewed sequence on a clone and replaces the active session only after every step succeeds.
+- Successful commands preserve native per-feature undo entries. A failed batch does not alter the original document or undo/redo history.
+- The current natural-language parser still generates only a rectangular extrusion plan. The richer command API is available to typed planners/UI workflows, but multi-operation language understanding and an LLM provider are not yet implemented.
+- Static code review only; builds and tests have not been run.
