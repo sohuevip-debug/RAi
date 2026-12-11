@@ -33,3 +33,8 @@ The native modeling session remains the authority for operation-specific validat
 - A topology-dependent command requires explicit persistent edge references captured from the viewport selection. The planner filters for Edge references and never guesses from transient indices.
 - Multi-step batch application is failure-atomic, while undo remains per native feature operation rather than one grouped undo record.
 - Tests are authored for mixed/global units, positioned and numbered Pocket plans, linear/circular pattern expansion, rounded-slot profile construction and preview, invalid counts, overlap and boundary rejection, native serial Pocket history/save-open/undo-redo, failure-atomic batches, branching rejection, selected downstream Pocket editing, and isolated multi-step B-Rep previews. No build or test has been run for this milestone.
+
+
+## Native linear Pocket Pattern
+
+The native CAD document supports `LinearPocketPattern` as one persisted feature node. It stores one seed sketch, depth, instance count (2–128), millimetre spacing, and a normalized XY direction. The evaluator translates the seed sketch for each instance and applies the cuts in order to the OCCT B-Rep. The feature participates in dependency/recompute, document serialization, undo/redo, and terminal deletion. This is distinct from the AI parser's expanded multi-Pocket plan; the native API is the editable feature-level implementation.
