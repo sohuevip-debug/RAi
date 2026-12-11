@@ -1845,19 +1845,18 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         }).collect();
         let operation_ids: std::collections::HashSet<_> =
             operation_nodes.iter().map(|node| node.id.clone()).collect();
-        let source_of = |definition: &FeatureDefinition| -> Option<&FeatureId> {
+        let source_of = |definition: &FeatureDefinition| -> Option<FeatureId> {
             match definition {
                 FeatureDefinition::Boolean { target, .. }
-                | FeatureDefinition::Pocket { target, .. } => Some(target),
+                | FeatureDefinition::Pocket { target, .. } => Some(target.clone()),
                 FeatureDefinition::Fillet { source, .. }
-                | FeatureDefinition::Chamfer { source, .. } => Some(source),
+                | FeatureDefinition::Chamfer { source, .. } => Some(source.clone()),
                 _ => None,
             }
         };
         let mut roots = operation_nodes.iter().filter_map(|node| {
             source_of(&node.definition)
-                .filter(|source| !operation_ids.contains(*source))
-                .cloned()
+                .filter(|source| !operation_ids.contains(source))
         });
         let mut chain_tip = roots.next().ok_or("加工历史缺少主实体起点。")?;
         if roots.next().is_some() {
@@ -1882,7 +1881,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         };
         loop {
             let next: Vec<_> = operation_nodes.iter().copied().filter(|node| {
-                source_of(&node.definition).is_some_and(|source| source == &chain_tip)
+                source_of(&node.definition).as_ref() == Some(&chain_tip)
             }).collect();
             if next.len() > 1 {
                 return Err("Pocket/Boolean/Fillet/Chamfer 历史不能分叉，必须按 Body 末端顺序串联。".into());
