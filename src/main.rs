@@ -1214,19 +1214,28 @@ impl RaiApp {
         }
     }
 
-    fn edit_terminal_native_modifier(&mut self) {
-        match self.native_modeling.edit_terminal_modifier_parameter(self.native_modifier_edit_value) {
+    fn edit_selected_native_modifier(&mut self) {
+        let Some(feature_id) = self.native_modifier_edit_feature_id.clone() else {
+            self.status = "请先从特征检查器载入一个 Fillet/Chamfer".into();
+            self.log(self.status.clone());
+            return;
+        };
+        match self.native_modeling.edit_modifier_parameter(
+            &cad::FeatureId::new(feature_id.clone()),
+            self.native_modifier_edit_value,
+        ) {
             Ok(solid) => {
                 self.apply_native_solid(solid);
                 self.native_selected_edge_indices.clear();
                 self.native_selected_edge_references.clear();
+                self.native_selected_feature_id = Some(feature_id.clone());
                 self.current_file = None;
-                self.status = format!("末端 Fillet/Chamfer 参数已更新为 {:.3} mm，并完成全链重算。",
+                self.status = format!("修饰特征 {feature_id} 参数已更新为 {:.3} mm；所有下游特征已重算并验证持久边引用。",
                     self.native_modifier_edit_value);
                 self.log(self.status.clone());
             }
             Err(error) => {
-                self.status = format!("修饰特征更新失败，文档已回滚：{error}");
+                self.status = format!("修饰特征更新失败，原文档已回滚：{error}");
                 self.log(self.status.clone());
             }
         }
@@ -1436,13 +1445,13 @@ impl RaiApp {
                 self.native_parameters.depth = self.native_modeling.current_extrusion_depth()?;
                 Ok("基础草图与拉伸深度已载入轮廓编辑器")
             })(),
-            _ => match self.native_modeling.current_terminal_modifier() {
-                Ok(Some((id, is_fillet, value))) if id.0 == feature_id => {
-                    self.native_modifier_edit_feature_id = Some(id.0);
+            _ => match self.native_modeling.modifier_parameter(&cad::FeatureId::new(feature_id.clone())) {
+                Ok(Some((is_fillet, value))) => {
+                    self.native_modifier_edit_feature_id = Some(feature_id.clone());
                     self.native_modifier_edit_value = value;
-                    Ok(if is_fillet { "末端圆角参数已载入编辑器" } else { "末端倒角参数已载入编辑器" })
+                    Ok(if is_fillet { "圆角参数已载入；提交时将重算全部下游特征" } else { "倒角参数已载入；提交时将重算全部下游特征" })
                 }
-                Ok(_) => Err("该特征当前没有独立编辑入口；中间圆角/倒角不能跳过依赖关系编辑".to_string()),
+                Ok(None) => Err("该特征当前没有可编辑的参数入口".to_string()),
                 Err(error) => Err(error),
             },
         };
@@ -3948,21 +3957,34 @@ impl eframe::App for RaiApp {
                         let chamfer_count = self.native_modeling.document.features.values()
                             .filter(|feature| matches!(&feature.definition, cad::FeatureDefinition::Chamfer { .. })).count();
                         ui.label(format!("当前特征链：Fillet {fillet_count} 个 · Chamfer {chamfer_count} 个"));
-                        if let Ok(Some((feature_id, is_fillet, value))) = self.native_modeling.current_terminal_modifier() {
+                        let editing_modifier = self.native_modifier_edit_feature_id.clone()
+                            .and_then(|id| self.native_modeling.modifier_parameter(&cad::FeatureId::new(id.clone()))
+                                .ok().flatten().map(|(is_fillet, value)| (id, is_fillet, value)))
+                            .or_else(|| self.native_modeling.current_terminal_modifier().ok().flatten()
+                                .map(|(id, is_fillet, value)| (id.0, is_fillet, value)));
+                        if let Some((feature_id, is_fillet, value)) = editing_modifier {
                             ui.separator();
-                            ui.strong(format!("末端特征：{} · {}", if is_fillet { "Fillet" } else { "Chamfer" }, feature_id.0));
-                            if self.native_modifier_edit_feature_id.as_deref() != Some(feature_id.0.as_str()) {
+                            let is_body_tip = self.native_modeling.document.bodies
+                                .get(&cad::BodyId::new("body-main"))
+                                .and_then(|body| body.tip.as_ref())
+                                .is_some_and(|tip| tip.0 == feature_id);
+                            ui.strong(format!("编辑特征：{} · {}", if is_fillet { "Fillet" } else { "Chamfer" }, feature_id));
+                            if self.native_modifier_edit_feature_id.as_deref() != Some(feature_id.as_str()) {
                                 self.native_modifier_edit_value = value;
-                                self.native_modifier_edit_feature_id = Some(feature_id.0.clone());
+                                self.native_modifier_edit_feature_id = Some(feature_id.clone());
                             }
                             ui.horizontal(|ui| {
                                 ui.label(if is_fillet { "圆角半径" } else { "倒角距离" });
                                 ui.add(egui::DragValue::new(&mut self.native_modifier_edit_value)
                                     .speed(0.1).range(0.001..=1_000_000.0).suffix(" mm"));
-                                if ui.button("更新末端参数").clicked() { action = 13; }
-                                if ui.button("删除末端特征").clicked() { action = 14; }
+                                if ui.button("更新所选参数").clicked() { action = 13; }
+                                if ui.add_enabled(is_body_tip, egui::Button::new("删除末端特征")).clicked() { action = 14; }
                             });
-                            ui.label("仅编辑/删除当前 Body 末端特征；中间特征需先移除其后的依赖特征。");
+                            ui.label(if is_body_tip {
+                                "提交后重算完整下游链；边引用必须唯一匹配。"
+                            } else {
+                                "正在编辑中间特征：提交会使所有下游特征失效并重新求值；任何拓扑引用失效都会整体回滚。"
+                            });
                         }
                         ui.label("支持连续添加圆角/倒角；每次提交后需按新实体重新选择边。");
                     });
@@ -4065,7 +4087,7 @@ impl eframe::App for RaiApp {
                 10 => self.commit_native_revolve(),
                 11 => self.commit_native_fillet(),
                 12 => self.commit_native_chamfer(),
-                13 => self.edit_terminal_native_modifier(),
+                13 => self.edit_selected_native_modifier(),
                 14 => self.delete_terminal_native_modifier(),
                 _ => {}
             }
