@@ -24,7 +24,7 @@ impl std::fmt::Display for PlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::EmptyRequest => write!(f, "请输入建模需求。"),
-            Self::UnsupportedIntent => write!(f, "当前解析器支持长方体/矩形拉伸，以及基于显式边选择的圆角/倒角。"),
+            Self::UnsupportedIntent => write!(f, "当前解析器支持长方体拉伸、中心圆形盲孔 Pocket，以及基于显式边选择的圆角/倒角。"),
             Self::MissingTopologySelection => write!(f, "请先在视口选择一个或多个原生实体边，再生成圆角/倒角计划；不允许自动猜测边。"),
             Self::MissingDimension(n) => write!(f, "缺少尺寸：{n}。请使用“宽=80mm 高=55mm 深=35mm”格式。"),
             Self::MissingUnit(n) => write!(f, "{n}未声明单位。请为每个尺寸写明 mm、cm 或 m；RAi 不会猜测单位。"),
@@ -231,6 +231,8 @@ mod tests {
         assert!(matches!(&plan.request.intent, ModelingIntent::RectangularExtrusionWithCircularPocket { .. }));
         let commands = plan.to_plan().commands;
         assert_eq!(commands.len(), 2);
+        let expected_volume = 80.0 * 60.0 * 20.0 - std::f64::consts::PI * 8.0_f64.powi(2) * 12.0;
+        assert!((plan.volume_mm3 - expected_volume).abs() < 1.0e-8);
         assert!(matches!(&commands[0], CadCommand::CreateRectangularExtrusion { .. }));
         assert!(matches!(&commands[1], CadCommand::CreatePocket { depth_mm, .. } if (*depth_mm - 12.0).abs() < f64::EPSILON));
         let session = NativeModelingSession::new();
@@ -239,6 +241,18 @@ mod tests {
         assert_eq!(preview.steps[0].label, "矩形拉伸");
         assert_eq!(preview.steps[1].label, "Pocket 切除");
         assert_eq!(session.document.features.len(), 0, "isolated preview must not mutate the active document");
+    }
+
+    #[test]
+    fn parses_pocket_dimensions_with_mixed_units() {
+        let plan = plan_from_text("长方体 宽=8cm 高=60mm 深=2cm 开孔半径=0.8cm 孔深=1.2cm").unwrap();
+        assert!(matches!(
+            &plan.request.intent,
+            ModelingIntent::RectangularExtrusionWithCircularPocket {
+                width_mm, height_mm, depth_mm, hole_radius_mm, pocket_depth_mm,
+            } if *width_mm == 80.0 && *height_mm == 60.0 && *depth_mm == 20.0
+                && *hole_radius_mm == 8.0 && *pocket_depth_mm == 12.0
+        ));
     }
 
     #[test]
