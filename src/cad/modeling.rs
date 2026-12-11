@@ -768,7 +768,8 @@ impl NativeModelingSession {
 
     pub fn create_pocket(&mut self, sketch: SketchDefinition, depth: f64) -> Result<Solid, String> {
         validate_depth(depth)?;
-        evaluate_profile(&sketch)?;
+        let resolved_sketch = self.resolve_sketch_plane(&sketch)?;
+        evaluate_profile(&resolved_sketch)?;
         self.validate_supported_document()?;
         if !self.document.bodies.contains_key(&BodyId::new(BODY_ID)) {
             return Err("Pocket 需要已有的主 Body。".into());
@@ -2091,7 +2092,8 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
                         return Err("Pocket 必须引用主 Body 中前一步实体和独立草图。".into());
                     }
                     let FeatureDefinition::Sketch { sketch } = &profile_node.definition else { unreachable!() };
-                    evaluate_profile(sketch)?;
+                    let resolved_sketch = self.resolve_sketch_plane(sketch)?;
+                    evaluate_profile(&resolved_sketch)?;
                     match depth {
                         ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => {}
                         _ => return Err("Pocket 深度必须是有效的正毫米数值。".into()),
@@ -2217,7 +2219,8 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
             let FeatureDefinition::Sketch { sketch } = &profile_node.definition else {
                 return Err("Pocket 轮廓特征类型不匹配".into());
             };
-            evaluate_profile(sketch)?;
+            let resolved_sketch = self.resolve_sketch_plane(sketch)?;
+            evaluate_profile(&resolved_sketch)?;
             match depth {
                 ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => {}
                 _ => return Err("Pocket 深度必须是有效的毫米数值参数".into()),
