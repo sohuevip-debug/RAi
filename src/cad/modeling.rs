@@ -3311,6 +3311,53 @@ mod tests {
     }
 
     #[test]
+    fn offset_datum_planes_follow_parent_updates_and_roundtrip() {
+        let mut session = NativeModelingSession::new();
+        session.create_datum_plane(DatumPlane {
+            id: "datum-base".into(), name: "基准面".into(),
+            origin: [1.0, 2.0, 3.0], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0],
+        }).unwrap();
+        session.create_offset_datum_plane("datum-offset", "偏移基准面", "datum-base", 25.0).unwrap();
+        let initial = session.document.resolved_datum_plane("datum-offset").unwrap();
+        assert_eq!(initial.origin, [1.0, 2.0, 28.0]);
+        assert_eq!(session.datum_plane_tree_entries().len(), 2);
+        assert!(session.delete_datum_plane("datum-base").is_err());
+
+        session.update_datum_plane(DatumPlane {
+            id: "datum-base".into(), name: "基准面".into(),
+            origin: [10.0, 20.0, 30.0], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0],
+        }).unwrap();
+        let moved = session.document.resolved_datum_plane("datum-offset").unwrap();
+        assert_eq!(moved.origin, [10.0, 20.0, 55.0]);
+
+        session.update_offset_datum_plane("datum-offset", 5.0).unwrap();
+        let adjusted = session.document.resolved_datum_plane("datum-offset").unwrap();
+        assert_eq!(adjusted.origin, [10.0, 20.0, 35.0]);
+
+        let json = session.document.to_json().unwrap();
+        let restored = CadDocument::from_json(&json).unwrap();
+        assert_eq!(restored.resolved_datum_plane("datum-offset").unwrap().origin, adjusted.origin);
+        assert!(session.undo().unwrap().is_none());
+        assert_eq!(session.document.resolved_datum_plane("datum-offset").unwrap().origin, moved.origin);
+        assert!(session.redo().unwrap().is_none());
+        assert_eq!(session.document.resolved_datum_plane("datum-offset").unwrap().origin, adjusted.origin);
+    }
+
+    #[test]
+    fn datum_plane_attachment_cycles_are_rejected() {
+        let mut session = NativeModelingSession::new();
+        session.create_datum_plane(DatumPlane {
+            id: "datum-a".into(), name: "A".into(),
+            origin: [0.0, 0.0, 0.0], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0],
+        }).unwrap();
+        session.create_offset_datum_plane("datum-b", "B", "datum-a", 10.0).unwrap();
+        session.document.datum_plane_attachments.insert("datum-a".into(),
+            DatumPlaneAttachment { parent_id: "datum-b".into(), offset_mm: 10.0 });
+        assert!(session.document.validate().is_err());
+        assert!(session.document.resolved_datum_plane("datum-a").is_err());
+    }
+
+    #[test]
     fn document_datum_plane_drives_sketch_extrusion_and_edit_history() {
         let mut session = NativeModelingSession::new();
         session.create_datum_plane(DatumPlane {
