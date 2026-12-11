@@ -116,6 +116,14 @@ pub fn resolve_edge_references(
             "at least one edge reference is required".into(),
         ));
     }
+    let mut unique = std::collections::HashSet::with_capacity(references.len());
+    for reference in references {
+        if !unique.insert(reference.persistent_name.as_str()) {
+            return Err(TopologyResolutionError::InvalidReference(
+                "the edge selection contains a duplicate persistent reference".into(),
+            ));
+        }
+    }
     references
         .iter()
         .map(|reference| resolve_edge_reference(source_feature, solid, reference))
@@ -215,6 +223,18 @@ mod tests {
         let resolved = resolve_edge_reference(&source, &cloned, &restored).unwrap();
         assert_eq!(fingerprint(edge).unwrap(), fingerprint(&resolved).unwrap());
         assert_ne!(edge.id(), resolved.id());
+    }
+
+    #[test]
+    fn resolving_edge_reference_set_rejects_duplicates_atomically() {
+        let solid = Solid::cube(DVec3::ZERO, DVec3::splat(10.0));
+        let source = FeatureId::new("extrude-main");
+        let reference = capture_edge_reference(source.clone(), solid.iter_edge().next().unwrap()).unwrap();
+
+        assert!(matches!(
+            resolve_edge_references(&source, &solid, &[reference.clone(), reference]),
+            Err(TopologyResolutionError::InvalidReference(_))
+        ));
     }
 
     #[test]
