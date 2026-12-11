@@ -150,3 +150,8 @@ The original domain foundation has since been connected to the first native mode
 - Added a first circular-extrusion AI intent: cylinder prompts accept explicit radius or diameter and extrusion depth, with mm/cm/m units or a declared global unit.
 - The planner builds an exact circle sketch and a native sketch-extrusion command; volume is analytically estimated, while actual acceptance still requires isolated OCCT B-Rep preview and explicit Apply.
 - Added focused parser/command-plan regression tests. They have not been executed; no build or test was run.
+
+
+### Terminal feature lifecycle
+
+Terminal Pocket patterns (linear/circular) and Fillet/Chamfer modifiers now share `NativeModelingSession::set_terminal_feature_suppressed`. Suppression preserves the feature definition and stable ID, moves the Body Tip to its source, validates and recomputes the resulting document, and commits one undo snapshot only after successful recompute. Restore requires exactly one suppressed supported feature whose source is the current Body Tip. The older pattern/modifier entry points remain as compatibility wrappers. Pocket suppression is intentionally not exposed yet because the current document validator still treats Pocket as an always-active chain node.
