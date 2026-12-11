@@ -1492,8 +1492,11 @@ impl RaiApp {
         self.native_modifier_edit_feature_id = None;
         self.native_pocket_edit_feature_id = None;
         self.native_pattern_edit_feature_id = None;
-        if let Some(node) = self.native_modeling.document.features.get(&cad::FeatureId::new(feature_id.clone())) {
-            match &node.definition {
+        let selected_definition = self.native_modeling.document.features
+            .get(&cad::FeatureId::new(feature_id.clone()))
+            .map(|node| node.definition.clone());
+        if let Some(definition) = selected_definition {
+            match definition {
                 cad::FeatureDefinition::LinearPocketPattern { .. } => {
                     match self.native_modeling.linear_pocket_pattern_parameters(&cad::FeatureId::new(feature_id.clone())) {
                         Ok((sketch, depth, count, spacing, direction)) => {
