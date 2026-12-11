@@ -1550,7 +1550,7 @@ mod tests {
         assert!(second.is_valid());
         assert!(second.volume() < first.volume());
         assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref().unwrap().0, "pocket-main-02");
-        assert_eq!(session.document.features[&FeatureId::new("pocket-main-2")].definition.dependencies(),
+        assert_eq!(session.document.features[&FeatureId::new("pocket-main-02")].definition.dependencies(),
             vec![FeatureId::new("pocket-main"), FeatureId::new("z-pocket-sketch-02")]);
         let json = session.document.to_json().unwrap();
         let restored = NativeModelingSession {
@@ -1586,7 +1586,7 @@ mod tests {
         assert_eq!(session.document, before);
         let solid = session.create_pockets(vec![(profile(-15.0), 8.0), (profile(15.0), 8.0)]).unwrap();
         assert!(solid.is_valid());
-        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref().unwrap().0, "pocket-main-2");
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref().unwrap().0, "pocket-main-02");
     }
 
     #[test]
