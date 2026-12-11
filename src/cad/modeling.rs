@@ -1918,6 +1918,62 @@ impl NativeModelingSession {
 
     /// Edit the seed profile and shared pattern parameters, then recompute all
     /// downstream features transactionally. Stale downstream topology rolls back.
+    pub fn edit_linear_pocket_pattern_all_bodies(
+        &mut self, pattern_id: &FeatureId, sketch: SketchDefinition, depth_mm: f64,
+        count: u32, spacing_mm: f64, direction: [f64; 2],
+    ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
+        validate_depth(depth_mm)?;
+        let resolved = self.resolve_sketch_plane(&sketch)?;
+        evaluate_profile(&resolved)?;
+        if !(2..=128).contains(&count) || !spacing_mm.is_finite() || spacing_mm <= 0.0 {
+            return Err("线性孔阵列数量须为 2–128，间距必须为正数。".into());
+        }
+        let length = direction[0].hypot(direction[1]);
+        if !length.is_finite() || direction.iter().any(|v| !v.is_finite()) || length <= 1.0e-12 {
+            return Err("线性孔阵列方向必须是有效的 XY 非零向量。".into());
+        }
+        let direction = [direction[0] / length, direction[1] / length];
+        let node = self.document.features.get(pattern_id).ok_or("找不到指定线性阵列特征")?;
+        let FeatureDefinition::LinearPocketPattern { target, profile, .. } = &node.definition else {
+            return Err("指定特征不是线性 Pocket 阵列".into());
+        };
+        let target = target.clone();
+        let profile_id = profile.clone();
+        self.edit_feature_definitions_all_bodies(vec![
+            (profile_id.clone(), FeatureDefinition::Sketch { sketch }),
+            (pattern_id.clone(), FeatureDefinition::LinearPocketPattern {
+                target, profile: profile_id,
+                depth: ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter },
+                count, spacing: ParameterValue::Scalar { value: spacing_mm, unit: ParameterUnit::Millimeter }, direction,
+            }),
+        ])
+    }
+
+    pub fn edit_circular_pocket_pattern_all_bodies(
+        &mut self, pattern_id: &FeatureId, sketch: SketchDefinition, depth_mm: f64,
+        count: u32, center: [f64; 2],
+    ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
+        validate_depth(depth_mm)?;
+        let resolved = self.resolve_sketch_plane(&sketch)?;
+        evaluate_profile(&resolved)?;
+        if !(2..=128).contains(&count) || center.iter().any(|value| !value.is_finite()) {
+            return Err("圆周孔阵列数量须为 2–128，中心坐标必须有限。".into());
+        }
+        let node = self.document.features.get(pattern_id).ok_or("找不到指定圆周阵列特征")?;
+        let FeatureDefinition::CircularPocketPattern { target, profile, .. } = &node.definition else {
+            return Err("指定特征不是圆周 Pocket 阵列".into());
+        };
+        let target = target.clone();
+        let profile_id = profile.clone();
+        self.edit_feature_definitions_all_bodies(vec![
+            (profile_id.clone(), FeatureDefinition::Sketch { sketch }),
+            (pattern_id.clone(), FeatureDefinition::CircularPocketPattern {
+                target, profile: profile_id,
+                depth: ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter }, count, center,
+            }),
+        ])
+    }
+
     pub fn edit_linear_pocket_pattern(
         &mut self, pattern_id: &FeatureId, sketch: SketchDefinition, depth_mm: f64,
         count: u32, spacing_mm: f64, direction: [f64; 2],
