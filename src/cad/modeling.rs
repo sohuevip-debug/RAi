@@ -4444,5 +4444,21 @@ mod tests {
         assert!((restored.bounding_box()[0].z - first_bounds[0].z).abs() < 1.0e-6);
     }
 
+    #[test]
+    fn datum_plane_rename_is_transactional_and_preserves_frame() {
+        let mut session = NativeModelingSession::new();
+        session.create_datum_plane(DatumPlane {
+            id: "rename-plane".into(), name: "Before".into(),
+            origin: [1.0, 2.0, 3.0], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0],
+        }).unwrap();
+        session.rename_datum_plane("rename-plane", "After").unwrap();
+        let renamed = session.document.datum_planes.get("rename-plane").unwrap();
+        assert_eq!(renamed.name, "After");
+        assert_eq!(renamed.origin, [1.0, 2.0, 3.0]);
+        assert!(session.rename_datum_plane("rename-plane", "  ").is_err());
+        session.undo().unwrap();
+        assert_eq!(session.document.datum_planes["rename-plane"].name, "Before");
+    }
+
 
 }
