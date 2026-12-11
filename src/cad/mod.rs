@@ -13,7 +13,7 @@ pub mod solver;
 pub mod modeling;
 pub mod command;
 pub use modeling::{
-    FeatureDependencyEntry, FeatureDeletionPlan, FeatureTreeEntry, FeatureTreeSnapshot,
+    DatumPlaneTreeEntry, FeatureDependencyEntry, FeatureDeletionPlan, FeatureTreeEntry, FeatureTreeSnapshot,
     NativeModelingSession, RectExtrudeParameters,
 };
 pub mod topology;
