@@ -964,7 +964,7 @@ impl NativeModelingSession {
                 return Err(if suppressed { "该修饰特征已经处于抑制状态".into() } else { "该修饰特征当前未被抑制".into() });
             }
             node.suppressed = suppressed;
-            node.state = FeatureState::UpToDate;
+            node.state = if suppressed { FeatureState::Suppressed } else { FeatureState::UpToDate };
             node.last_error = None;
             self.document.bodies.get_mut(&body_id).ok_or("原生文档缺少主体 Body")?.tip =
                 Some(if suppressed { source } else { target_id.clone() });
@@ -1656,6 +1656,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         let mut visited_linear_patterns = 0usize;
         let mut visited_circular_patterns = 0usize;
         let mut pattern_profiles = std::collections::HashSet::new();
+        let mut suppressed_pattern_terminal: Option<FeatureId> = None;
         loop {
             let next_patterns: Vec<_> = self.document.features.values().filter(|node| {
                 match &node.definition {
@@ -1668,8 +1669,8 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
                 return Err("同一实体特征不能分叉添加多个线性/圆周阵列。".into());
             }
             let Some(pattern_node) = next_patterns.first().copied() else { break; };
-            if has_revolve || pattern_node.body != body.id || pattern_node.suppressed {
-                return Err("线性/圆周阵列仅支持当前唯一 Body 的未抑制 Extrude/Pocket/Pattern 链。".into());
+            if has_revolve || pattern_node.body != body.id {
+                return Err("线性/圆周阵列仅支持当前唯一 Body 的 Extrude/Pocket/Pattern 链。".into());
             }
             let (target, profile) = match &pattern_node.definition {
                 FeatureDefinition::LinearPocketPattern { target, profile, depth, count, spacing, direction } => {
@@ -1711,6 +1712,17 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
             };
             evaluate_profile(sketch)?;
             expected_order.push(profile.clone());
+            if pattern_node.suppressed {
+                if suppressed_pattern_terminal.replace(pattern_node.id.clone()).is_some() {
+                    return Err("当前版本只允许抑制一个末端 Pocket 阵列。".into());
+                }
+                // A suppressed pattern remains in history but contributes no
+                // solid output. Its seed Sketch is still a real evaluated node.
+                break;
+            }
+            if suppressed_pattern_terminal.is_some() {
+                return Err("被抑制的 Pocket 阵列必须位于特征链末端。".into());
+            }
             expected_order.push(pattern_node.id.clone());
             chain_tip = pattern_node.id.clone();
         }
@@ -1720,6 +1732,13 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
             || visited_circular_patterns != circular_pattern_count
             || pattern_profiles.len() != visited_linear_patterns + visited_circular_patterns {
             return Err("线性/圆周阵列必须形成连续单链，且每个阵列拥有独立草图。".into());
+        }
+        if suppressed_pattern_terminal.is_some()
+            && self.document.features.values().any(|node| matches!(
+                &node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. }
+            ))
+        {
+            return Err("Pocket 阵列被抑制时，不允许在其输入实体上形成并行修饰分支。".into());
         }
         let base_tip = chain_tip.clone();
         let mut active_tip = base_tip.clone();
@@ -1753,7 +1772,12 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         if visited_modifiers != modifier_count {
             return Err("Fillet/Chamfer 必须依次引用前一个实体特征，不能形成断链或分叉。".into());
         }
-        let suppressed_count = if suppressed_terminal.is_some() { 1 } else { 0 };
+        if suppressed_pattern_terminal.is_some() && suppressed_terminal.is_some() {
+            return Err("当前版本不允许同时抑制 Pocket 阵列和末端 Fillet/Chamfer。".into());
+        }
+        let suppressed_count = usize::from(suppressed_pattern_terminal.is_some())
+            + usize::from(suppressed_terminal.is_some());
+        let suppressed_feature = suppressed_terminal.as_ref().or(suppressed_pattern_terminal.as_ref());
         if self.document.features.len() != expected_order.len() + suppressed_count {
             return Err("当前原生文档包含尚未支持的特征类型或特征链结构。".into());
         }
@@ -1776,7 +1800,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         } else { let _ = self.current_extrusion_depth()?; }
         let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
         if plan.ordered_features != expected_order { return Err("原生文档有效特征依赖顺序不符合当前建模链".into()); }
-        if plan.skipped_suppressed.len() != suppressed_count || plan.skipped_suppressed.first() != suppressed_terminal.as_ref() {
+        if plan.skipped_suppressed.len() != suppressed_count || plan.skipped_suppressed.first() != suppressed_feature {
             return Err("当前建模链包含不受支持的抑制特征".into());
         }
         Ok(())
