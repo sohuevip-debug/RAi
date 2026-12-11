@@ -932,6 +932,15 @@ struct RaiApp {
     native_pocket_profile_text: String,
     native_pocket_depth: f64,
     native_pocket_edit_feature_id: Option<String>,
+    native_pattern_edit_feature_id: Option<String>,
+    native_pattern_profile_text: String,
+    native_pattern_depth: f64,
+    native_pattern_count: u32,
+    native_pattern_spacing: f64,
+    native_pattern_direction_x: f64,
+    native_pattern_direction_y: f64,
+    native_pattern_center_x: f64,
+    native_pattern_center_y: f64,
     native_revolve_profile_text: String,
     native_revolve_axis_x: f64,
     native_revolve_axis_y: f64,
@@ -1022,6 +1031,15 @@ impl RaiApp {
             native_pocket_profile_text: "L,-10,-10,10,-10\nL,10,-10,10,10\nL,10,10,-10,10\nL,-10,10,-10,-10".into(),
             native_pocket_depth: 10.0,
             native_pocket_edit_feature_id: None,
+            native_pattern_edit_feature_id: None,
+            native_pattern_profile_text: String::new(),
+            native_pattern_depth: 10.0,
+            native_pattern_count: 4,
+            native_pattern_spacing: 20.0,
+            native_pattern_direction_x: 1.0,
+            native_pattern_direction_y: 0.0,
+            native_pattern_center_x: 0.0,
+            native_pattern_center_y: 0.0,
             native_revolve_profile_text: "L,10,0,30,0\nL,30,0,30,20\nL,30,20,10,20\nL,10,20,10,0".into(),
             native_revolve_axis_x: 0.0,
             native_revolve_axis_y: 0.0,
@@ -1430,6 +1448,39 @@ impl RaiApp {
         }
     }
 
+    fn commit_native_pattern_edit(&mut self) {
+        let Some(feature_id) = self.native_pattern_edit_feature_id.clone() else {
+            self.status = "请先载入一个线性或圆周阵列特征".into();
+            return;
+        };
+        let sketch = match cad::parse_profile_text(&self.native_pattern_profile_text) {
+            Ok(sketch) => sketch,
+            Err(error) => { self.status = format!("阵列种子草图解析失败：{error}"); self.log(self.status.clone()); return; }
+        };
+        let id = cad::FeatureId::new(feature_id.clone());
+        let result = match self.native_modeling.document.features.get(&id).map(|node| &node.definition) {
+            Some(cad::FeatureDefinition::LinearPocketPattern { .. }) => self.native_modeling.edit_linear_pocket_pattern(
+                &id, sketch, self.native_pattern_depth, self.native_pattern_count,
+                self.native_pattern_spacing, [self.native_pattern_direction_x, self.native_pattern_direction_y],
+            ),
+            Some(cad::FeatureDefinition::CircularPocketPattern { .. }) => self.native_modeling.edit_circular_pocket_pattern(
+                &id, sketch, self.native_pattern_depth, self.native_pattern_count,
+                [self.native_pattern_center_x, self.native_pattern_center_y],
+            ),
+            _ => { self.status = "所选特征已不再是阵列特征".into(); self.log(self.status.clone()); return; }
+        };
+        match result {
+            Ok(solid) => {
+                self.apply_native_solid(solid);
+                self.current_file = None;
+                self.native_selected_feature_id = Some(feature_id);
+                self.status = "阵列特征已更新；下游特征完成事务性重算，模型历史已记录可撤销状态".into();
+            }
+            Err(error) => self.status = format!("阵列编辑失败，原模型保持不变：{error}"),
+        }
+        self.log(self.status.clone());
+    }
+
     /// Load the selected native feature's persisted parameters into its matching editor.
     /// This is an editor hand-off only; the document and current OCCT solid are unchanged.
     fn load_selected_native_feature_into_editor(&mut self) {
@@ -1439,6 +1490,47 @@ impl RaiApp {
         };
         self.native_modifier_edit_feature_id = None;
         self.native_pocket_edit_feature_id = None;
+        self.native_pattern_edit_feature_id = None;
+        if let Some(node) = self.native_modeling.document.features.get(&cad::FeatureId::new(feature_id.clone())) {
+            match &node.definition {
+                cad::FeatureDefinition::LinearPocketPattern { .. } => {
+                    match self.native_modeling.linear_pocket_pattern_parameters(&cad::FeatureId::new(feature_id.clone())) {
+                        Ok((sketch, depth, count, spacing, direction)) => {
+                            self.native_pattern_profile_text = cad::profile_to_text(&sketch);
+                            self.native_pattern_depth = depth;
+                            self.native_pattern_count = count;
+                            self.native_pattern_spacing = spacing;
+                            self.native_pattern_direction_x = direction[0];
+                            self.native_pattern_direction_y = direction[1];
+                            self.native_pattern_edit_feature_id = Some(feature_id.clone());
+                            self.show_native_modeler = true;
+                            self.status = "线性阵列参数已载入特征检查器；可编辑种子轮廓、数量、间距和方向".into();
+                            self.log(self.status.clone());
+                            return;
+                        }
+                        Err(error) => { self.status = format!("载入线性阵列失败：{error}"); self.log(self.status.clone()); return; }
+                    }
+                }
+                cad::FeatureDefinition::CircularPocketPattern { .. } => {
+                    match self.native_modeling.circular_pocket_pattern_parameters(&cad::FeatureId::new(feature_id.clone())) {
+                        Ok((sketch, depth, count, center)) => {
+                            self.native_pattern_profile_text = cad::profile_to_text(&sketch);
+                            self.native_pattern_depth = depth;
+                            self.native_pattern_count = count;
+                            self.native_pattern_center_x = center[0];
+                            self.native_pattern_center_y = center[1];
+                            self.native_pattern_edit_feature_id = Some(feature_id.clone());
+                            self.show_native_modeler = true;
+                            self.status = "圆周阵列参数已载入特征检查器；可编辑种子轮廓、数量和阵列中心".into();
+                            self.log(self.status.clone());
+                            return;
+                        }
+                        Err(error) => { self.status = format!("载入圆周阵列失败：{error}"); self.log(self.status.clone()); return; }
+                    }
+                }
+                _ => {}
+            }
+        }
         let result: Result<&'static str, String> = match feature_id.as_str() {
             "revolve-main" | "sketch-profile" if self.native_modeling.document.features.contains_key(&cad::feature::FeatureId::new("revolve-main")) => (|| {
                 let profile = self.native_modeling.current_profile_text()?;
@@ -4354,6 +4446,8 @@ impl eframe::App for RaiApp {
         }
 
         let mut load_selected_native_feature = false;
+        let mut commit_native_pattern_edit = false;
+        let mut cancel_native_pattern_edit = false;
         let mut delete_selected_native_terminal_feature = false;
         let mut set_native_modifier_suppression: Option<(bool, String)> = None;
         let mut preview_cascade_delete_target: Option<String> = None;
@@ -4573,6 +4667,45 @@ impl eframe::App for RaiApp {
                             if ui.button("载入到建模编辑器").clicked() {
                                 load_selected_native_feature = true;
                             }
+                            let is_linear_pattern = matches!(&feature.definition, cad::FeatureDefinition::LinearPocketPattern { .. });
+                            let is_circular_pattern = matches!(&feature.definition, cad::FeatureDefinition::CircularPocketPattern { .. });
+                            if self.native_pattern_edit_feature_id.as_deref() == Some(selected_id.as_str()) && (is_linear_pattern || is_circular_pattern) {
+                                ui.separator();
+                                ui.strong("阵列参数编辑");
+                                ui.label("种子轮廓（XY 平面，单位 mm）");
+                                ui.add(egui::TextEdit::multiline(&mut self.native_pattern_profile_text).desired_rows(4).code_editor());
+                                ui.horizontal(|ui| {
+                                    ui.label("切除深度");
+                                    ui.add(egui::DragValue::new(&mut self.native_pattern_depth).speed(0.5).range(0.001..=1.0e6).suffix(" mm"));
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("实例数量");
+                                    ui.add(egui::DragValue::new(&mut self.native_pattern_count).range(2..=128));
+                                });
+                                if is_linear_pattern {
+                                    ui.horizontal(|ui| {
+                                        ui.label("间距");
+                                        ui.add(egui::DragValue::new(&mut self.native_pattern_spacing).speed(0.5).range(0.001..=1.0e6).suffix(" mm"));
+                                    });
+                                    ui.horizontal(|ui| {
+                                        ui.label("方向 X/Y");
+                                        ui.add(egui::DragValue::new(&mut self.native_pattern_direction_x).speed(0.01));
+                                        ui.add(egui::DragValue::new(&mut self.native_pattern_direction_y).speed(0.01));
+                                    });
+                                    ui.label("方向向量提交时归一化校验；不可为零向量。");
+                                } else {
+                                    ui.horizontal(|ui| {
+                                        ui.label("中心 X/Y");
+                                        ui.add(egui::DragValue::new(&mut self.native_pattern_center_x).speed(0.5).suffix(" mm"));
+                                        ui.add(egui::DragValue::new(&mut self.native_pattern_center_y).speed(0.5).suffix(" mm"));
+                                    });
+                                    ui.label("圆周阵列按 360° 等角度分布；起始角由种子轮廓位置确定。");
+                                }
+                                ui.horizontal(|ui| {
+                                    if ui.button("应用并重算").clicked() { commit_native_pattern_edit = true; }
+                                    if ui.button("取消编辑").clicked() { cancel_native_pattern_edit = true; }
+                                });
+                            }
                             let is_body_tip = self.native_modeling.document.bodies
                                 .get(&cad::BodyId::new("body-main"))
                                 .and_then(|body| body.tip.as_ref())
@@ -4655,6 +4788,13 @@ impl eframe::App for RaiApp {
 
         if load_selected_native_feature {
             self.load_selected_native_feature_into_editor();
+        }
+        if commit_native_pattern_edit {
+            self.commit_native_pattern_edit();
+        }
+        if cancel_native_pattern_edit {
+            self.native_pattern_edit_feature_id = None;
+            self.status = "已取消阵列参数编辑；模型未发生变化".into();
         }
         if delete_selected_native_terminal_feature {
             self.delete_selected_native_terminal_feature();
