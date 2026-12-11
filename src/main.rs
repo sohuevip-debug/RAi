@@ -1274,7 +1274,7 @@ impl RaiApp {
         };
         match result {
             Ok(solid) => {
-                self.apply_native_solid(solid);
+                self.apply_native_body_solids(self.native_modeling.current_body_solids().unwrap_or_default());
                 if creating_first_feature {
                     self.current_file = None;
                 }
@@ -1299,9 +1299,14 @@ impl RaiApp {
             return;
         }
         let count = self.native_selected_edge_references.len();
-        match self.native_modeling.create_fillet_from_references(&self.native_selected_edge_references, self.native_fillet_radius) {
-            Ok(solid) => {
-                self.apply_native_solid(solid);
+        match self.native_modeling.active_body_id().cloned()
+            .ok_or_else(|| "请先激活目标 Body。".to_string())
+            .and_then(|body_id| self.native_modeling.create_fillet_on_body(&body_id, &self.native_selected_edge_references, self.native_fillet_radius)) {
+            Ok(_solid) => {
+                match self.native_modeling.current_body_solids() {
+                    Ok(solids) => self.apply_native_body_solids(solids),
+                    Err(error) => { self.status = format!("Fillet 已提交但视口重算失败：{error}"); return; }
+                }
                 self.current_file = None;
                 self.status = format!("Fillet 已提交：{count} 条边，半径 {:.3} mm；实体体积 {:.3} mm³",
                     self.native_fillet_radius, self.models.first().map_or(0.0, |model| model.volume));
@@ -1317,8 +1322,10 @@ impl RaiApp {
     fn commit_native_shell(&mut self) {
         if self.native_selected_face_references.is_empty() { self.status = "请先选择一个或多个开口面。".into(); return; }
         let count = self.native_selected_face_references.len();
-        match self.native_modeling.create_shell_from_references(&self.native_selected_face_references, self.native_shell_thickness) {
-            Ok(solid) => { self.apply_native_solid(solid); self.current_file = None; self.status = format!("OCCT 抽壳已提交：{count} 个开口面，壁厚 {:+.3} mm", self.native_shell_thickness); self.log(self.status.clone()); }
+        match self.native_modeling.active_body_id().cloned()
+            .ok_or_else(|| "请先激活目标 Body。".to_string())
+            .and_then(|body_id| self.native_modeling.create_shell_on_body(&body_id, &self.native_selected_face_references, self.native_shell_thickness)) {
+            Ok(_solid) => { self.apply_native_body_solids(self.native_modeling.current_body_solids().unwrap_or_default()); self.current_file = None; self.status = format!("OCCT 抽壳已提交：{count} 个开口面，壁厚 {:+.3} mm", self.native_shell_thickness); self.log(self.status.clone()); }
             Err(error) => { self.status = format!("抽壳失败，建模事务已回滚：{error}"); self.log(self.status.clone()); }
         }
     }
@@ -1329,9 +1336,14 @@ impl RaiApp {
             return;
         }
         let count = self.native_selected_edge_references.len();
-        match self.native_modeling.create_chamfer_from_references(&self.native_selected_edge_references, self.native_chamfer_distance) {
-            Ok(solid) => {
-                self.apply_native_solid(solid);
+        match self.native_modeling.active_body_id().cloned()
+            .ok_or_else(|| "请先激活目标 Body。".to_string())
+            .and_then(|body_id| self.native_modeling.create_chamfer_on_body(&body_id, &self.native_selected_edge_references, self.native_chamfer_distance)) {
+            Ok(_solid) => {
+                match self.native_modeling.current_body_solids() {
+                    Ok(solids) => self.apply_native_body_solids(solids),
+                    Err(error) => { self.status = format!("Chamfer 已提交但视口重算失败：{error}"); return; }
+                }
                 self.current_file = None;
                 self.status = format!("Chamfer 已提交：{count} 条边，距离 {:.3} mm；实体体积 {:.3} mm³",
                     self.native_chamfer_distance, self.models.first().map_or(0.0, |model| model.volume));
@@ -1531,20 +1543,35 @@ impl RaiApp {
             self.native_modeling.edit_pocket_feature_with_extent(
                 &cad::FeatureId::new(feature_id), sketch, self.native_pocket_depth, extent,
             )
-        } else if self.native_pocket_up_to_face {
-            match self.native_selected_face_references.as_slice() {
-                [face] => self.native_modeling.create_pocket_with_termination_face(sketch, face.clone()),
-                [] => Err("Up To Face 需要先启用面选择并在视口中选择一个终止面。".into()),
-                _ => Err("Up To Face 目前要求且只允许选择一个终止面。".into()),
-            }
-        } else if self.native_pocket_through_all {
-            self.native_modeling.create_through_all_pocket(sketch)
         } else {
-            self.native_modeling.create_pocket(sketch, self.native_pocket_depth)
+            match self.native_modeling.active_body_id().cloned() {
+                Some(body_id) => {
+                    let termination = if self.native_pocket_up_to_face {
+                        match self.native_selected_face_references.as_slice() {
+                            [face] => Some(Ok(face.clone())),
+                            [] => Some(Err("Up To Face 需要先选择一个终止面。".to_string())),
+                            _ => Some(Err("Up To Face 目前只允许一个终止面。".to_string())),
+                        }
+                    } else { None };
+                    match termination {
+                        Some(Ok(face)) => self.native_modeling.create_pocket_on_body(
+                            &body_id, sketch, self.native_pocket_depth, extent, Some(face),
+                        ),
+                        Some(Err(error)) => Err(error),
+                        None => self.native_modeling.create_pocket_on_body(
+                            &body_id, sketch, self.native_pocket_depth, extent, None,
+                        ),
+                    }
+                }
+                None => Err("请先在 Body 树中激活要切除的零件。".into()),
+            }
         };
         match result {
-            Ok(solid) => {
-                self.apply_native_solid(solid);
+            Ok(_solid) => {
+                match self.native_modeling.current_body_solids() {
+                    Ok(solids) => self.apply_native_body_solids(solids),
+                    Err(error) => { self.status = format!("Pocket 已提交但视口重算失败：{error}"); return; }
+                }
                 self.native_pocket_edit_feature_id = None;
                 self.current_file = None;
                 let extent_label = if self.native_pocket_up_to_face {
@@ -3478,7 +3505,9 @@ impl RaiApp {
                             self.native_selected_edge_references.clear();
                             "原生边选择已清空".into()
                         } else {
-                            match self.native_modeling.capture_current_edge_references(&self.native_selected_edge_indices) {
+                            match self.native_modeling.active_body_id().cloned()
+                                .ok_or_else(|| "请先在 Body 树中激活要编辑的零件。".to_string())
+                                .and_then(|body_id| self.native_modeling.capture_body_edge_references(&body_id, &self.native_selected_edge_indices)) {
                                 Ok(references) => {
                                     let count = references.len();
                                     self.native_selected_edge_references = references;
@@ -3509,7 +3538,9 @@ impl RaiApp {
                         if let Some(face_index) = face_index {
                             if let Some(pos) = self.native_selected_face_indices.iter().position(|i| *i == face_index) { self.native_selected_face_indices.remove(pos); }
                             else { self.native_selected_face_indices.push(face_index); self.native_selected_face_indices.sort_unstable(); }
-                            match self.native_modeling.capture_current_face_references(&self.native_selected_face_indices) {
+                            match self.native_modeling.active_body_id().cloned()
+                                .ok_or_else(|| "请先在 Body 树中激活要编辑的零件。".to_string())
+                                .and_then(|body_id| self.native_modeling.capture_body_face_references(&body_id, &self.native_selected_face_indices)) {
                                 Ok(refs) => { self.native_selected_face_references = refs; self.status = format!("已选 {} 个 OCCT 面，持久引用已捕获", self.native_selected_face_references.len()); }
                                 Err(error) => { self.native_selected_face_indices.clear(); self.native_selected_face_references.clear(); self.status = format!("面引用不唯一或已失效，已清空：{error}"); }
                             }

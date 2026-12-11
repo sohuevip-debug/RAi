@@ -548,6 +548,146 @@ impl NativeModelingSession {
         }
     }
 
+    /// Append an OCCT solid-producing feature to an explicitly selected Body.
+    /// The operation is atomic: document, Body tip, and cache roll back together.
+    fn append_feature_to_body(
+        &mut self,
+        body_id: &BodyId,
+        feature_id: FeatureId,
+        feature_name: String,
+        definition: FeatureDefinition,
+    ) -> Result<Solid, String> {
+        let body = self.document.bodies.get(body_id)
+            .ok_or_else(|| format!("Body '{}' 不存在。", body_id.0))?;
+        let previous_tip = body.tip.clone().ok_or_else(|| format!("Body '{}' 尚无实体 Tip。", body_id.0))?;
+        if !definition.dependencies().contains(&previous_tip) {
+            return Err("新特征必须显式依赖目标 Body 当前 Tip。".into());
+        }
+        if self.document.features.contains_key(&feature_id) {
+            return Err(format!("Feature ID '{}' 已存在。", feature_id.0));
+        }
+        let before = self.document.clone();
+        let result = (|| {
+            self.document.features.insert(feature_id.clone(), FeatureNode {
+                id: feature_id.clone(), body: body_id.clone(), name: feature_name,
+                definition, suppressed: false, state: FeatureState::Dirty, last_error: None,
+            });
+            self.document.bodies.get_mut(body_id).expect("Body validated").tip = Some(feature_id.clone());
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            let mut solids = self.rebuild_current_body_solids()?;
+            solids.remove(body_id).ok_or_else(|| format!("Body '{}' 重算后没有 OCCT 实体。", body_id.0))
+        })();
+        match result {
+            Ok(solid) => {
+                self.undo.push(before);
+                self.redo.clear();
+                self.active_body_id = Some(body_id.clone());
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                self.output_cache.borrow_mut().clear();
+                Err(error)
+            }
+        }
+    }
+
+    pub fn create_pocket_on_body(
+        &mut self, body_id: &BodyId, sketch: SketchDefinition, depth_mm: f64,
+        extent: PocketExtent, termination_face: Option<TopologyReference>,
+    ) -> Result<Solid, String> {
+        if extent != PocketExtent::UpToFace { validate_depth(depth_mm)?; }
+        let resolved = self.resolve_sketch_plane(&sketch)?;
+        evaluate_profile(&resolved)?;
+        let target = self.document.bodies.get(body_id)
+            .and_then(|body| body.tip.clone())
+            .ok_or_else(|| format!("Body '{}' 没有可切除的实体 Tip。", body_id.0))?;
+        if let Some(face) = &termination_face {
+            if extent != PocketExtent::UpToFace || face.source_feature != target
+                || face.kind != TopologyReferenceKind::Face {
+                return Err("Pocket 终止面必须是目标 Body 当前 Tip 的持久化 Face 引用。".into());
+            }
+        } else if extent == PocketExtent::UpToFace {
+            return Err("Up To Face 必须提供持久化终止面引用。".into());
+        }
+        let sketch_id = self.next_pocket_feature_id(&format!("{}-pocket-sketch", body_id.0));
+        let pocket_id = self.next_pocket_feature_id(&format!("{}-pocket", body_id.0));
+        let sketch_node = FeatureNode {
+            id: sketch_id.clone(), body: body_id.clone(), name: format!("{} Pocket 草图", body_id.0),
+            definition: FeatureDefinition::Sketch { sketch },
+            suppressed: false, state: FeatureState::Dirty, last_error: None,
+        };
+        let definition = FeatureDefinition::Pocket {
+            target, profile: sketch_id.clone(),
+            depth: ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter },
+            extent, termination_face,
+        };
+        let before = self.document.clone();
+        let result = (|| {
+            self.document.features.insert(sketch_id, sketch_node);
+            self.append_feature_to_body(body_id, pocket_id.clone(),
+                format!("{} Pocket", body_id.0), definition)
+        })();
+        match result {
+            Ok(solid) => {
+                let _ = self.undo.pop();
+                self.undo.push(before);
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                self.output_cache.borrow_mut().clear();
+                Err(error)
+            }
+        }
+    }
+
+    pub fn create_fillet_on_body(
+        &mut self, body_id: &BodyId, edges: &[TopologyReference], radius_mm: f64,
+    ) -> Result<Solid, String> {
+        validate_depth(radius_mm)?;
+        let source = self.document.bodies.get(body_id).and_then(|body| body.tip.clone())
+            .ok_or_else(|| format!("Body '{}' 没有实体 Tip。", body_id.0))?;
+        if edges.is_empty() || edges.iter().any(|r| r.source_feature != source || r.kind != TopologyReferenceKind::Edge) {
+            return Err("Fillet 边引用必须全部属于目标 Body 当前 Tip。".into());
+        }
+        let id = self.next_modifier_feature_id(&format!("{}-fillet", body_id.0));
+        self.append_feature_to_body(body_id, id, format!("{} Fillet", body_id.0),
+            FeatureDefinition::Fillet { source, radius: ParameterValue::Scalar { value: radius_mm, unit: ParameterUnit::Millimeter }, edges: edges.to_vec() })
+    }
+
+    pub fn create_chamfer_on_body(
+        &mut self, body_id: &BodyId, edges: &[TopologyReference], distance_mm: f64,
+    ) -> Result<Solid, String> {
+        validate_depth(distance_mm)?;
+        let source = self.document.bodies.get(body_id).and_then(|body| body.tip.clone())
+            .ok_or_else(|| format!("Body '{}' 没有实体 Tip。", body_id.0))?;
+        if edges.is_empty() || edges.iter().any(|r| r.source_feature != source || r.kind != TopologyReferenceKind::Edge) {
+            return Err("Chamfer 边引用必须全部属于目标 Body 当前 Tip。".into());
+        }
+        let id = self.next_modifier_feature_id(&format!("{}-chamfer", body_id.0));
+        self.append_feature_to_body(body_id, id, format!("{} Chamfer", body_id.0),
+            FeatureDefinition::Chamfer { source, distance: ParameterValue::Scalar { value: distance_mm, unit: ParameterUnit::Millimeter }, edges: edges.to_vec() })
+    }
+
+    pub fn create_shell_on_body(
+        &mut self, body_id: &BodyId, faces: &[TopologyReference], thickness_mm: f64,
+    ) -> Result<Solid, String> {
+        if !thickness_mm.is_finite() || thickness_mm.abs() <= 1.0e-9 || thickness_mm.abs() > 1.0e6 {
+            return Err("Shell 壁厚必须是非零有限毫米数值。".into());
+        }
+        let source = self.document.bodies.get(body_id).and_then(|body| body.tip.clone())
+            .ok_or_else(|| format!("Body '{}' 没有实体 Tip。", body_id.0))?;
+        if faces.iter().any(|r| r.source_feature != source || r.kind != TopologyReferenceKind::Face) {
+            return Err("Shell 开口面引用必须属于目标 Body 当前 Tip。".into());
+        }
+        let id = self.next_modifier_feature_id(&format!("{}-shell", body_id.0));
+        self.append_feature_to_body(body_id, id, format!("{} Shell", body_id.0),
+            FeatureDefinition::Shell { source, thickness: ParameterValue::Scalar { value: thickness_mm, unit: ParameterUnit::Millimeter }, faces: faces.to_vec() })
+    }
+
+
     pub fn create_rectangle_extrusion(&mut self, parameters: RectExtrudeParameters) -> Result<Solid, String> {
         validate_parameters(parameters)?;
         if !self.document.features.is_empty() || !self.document.bodies.is_empty() {
@@ -2570,6 +2710,70 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         let mut names = HashSet::with_capacity(references.len());
         if references.iter().any(|(_, reference)| !names.insert(reference.persistent_name.as_str())) {
             return Err("所选面存在几何重合，无法生成唯一引用；请缩小选择范围。".into());
+        }
+        references.sort_by_key(|(index, _)| *index);
+        Ok(references.into_iter().map(|(_, reference)| reference).collect())
+    }
+
+    pub fn capture_body_edge_references(
+        &self, body_id: &BodyId, edge_indices: &[usize],
+    ) -> Result<Vec<TopologyReference>, String> {
+        use std::collections::HashSet;
+        self.document.validate().map_err(|error| error.to_string())?;
+        if edge_indices.is_empty() { return Err("请至少选择一条原生实体边。".into()); }
+        let mut unique = HashSet::with_capacity(edge_indices.len());
+        if edge_indices.iter().any(|index| !unique.insert(*index)) {
+            return Err("原生边选择包含重复索引。".into());
+        }
+        let source_feature = self.document.bodies.get(body_id)
+            .and_then(|body| body.tip.clone())
+            .ok_or_else(|| format!("Body '{}' 没有实体 Tip。", body_id.0))?;
+        let solid = self.current_body_solid(body_id)?;
+        let mut references = Vec::with_capacity(edge_indices.len());
+        let mut found = HashSet::with_capacity(edge_indices.len());
+        for (index, edge) in solid.iter_edge().enumerate() {
+            if unique.contains(&index) {
+                references.push((index, capture_edge_reference(source_feature.clone(), edge)
+                    .map_err(|error| error.to_string())?));
+                found.insert(index);
+            }
+        }
+        if found.len() != unique.len() { return Err("Body 边选择索引已失效，请重新选择。".into()); }
+        let mut names = HashSet::with_capacity(references.len());
+        if references.iter().any(|(_, reference)| !names.insert(reference.persistent_name.as_str())) {
+            return Err("所选边存在几何重合，无法生成唯一持久拓扑引用。".into());
+        }
+        references.sort_by_key(|(index, _)| *index);
+        Ok(references.into_iter().map(|(_, reference)| reference).collect())
+    }
+
+    pub fn capture_body_face_references(
+        &self, body_id: &BodyId, face_indices: &[usize],
+    ) -> Result<Vec<TopologyReference>, String> {
+        use std::collections::HashSet;
+        self.document.validate().map_err(|error| error.to_string())?;
+        if face_indices.is_empty() { return Err("请至少选择一个原生实体面。".into()); }
+        let mut unique = HashSet::with_capacity(face_indices.len());
+        if face_indices.iter().any(|index| !unique.insert(*index)) {
+            return Err("原生面选择包含重复索引。".into());
+        }
+        let source_feature = self.document.bodies.get(body_id)
+            .and_then(|body| body.tip.clone())
+            .ok_or_else(|| format!("Body '{}' 没有实体 Tip。", body_id.0))?;
+        let solid = self.current_body_solid(body_id)?;
+        let mut references = Vec::with_capacity(face_indices.len());
+        let mut found = HashSet::with_capacity(face_indices.len());
+        for (index, face) in solid.iter_face().enumerate() {
+            if unique.contains(&index) {
+                references.push((index, capture_face_reference(source_feature.clone(), face)
+                    .map_err(|error| error.to_string())?));
+                found.insert(index);
+            }
+        }
+        if found.len() != unique.len() { return Err("Body 面选择索引已失效，请重新选择。".into()); }
+        let mut names = HashSet::with_capacity(references.len());
+        if references.iter().any(|(_, reference)| !names.insert(reference.persistent_name.as_str())) {
+            return Err("所选面存在几何重合，无法生成唯一持久拓扑引用。".into());
         }
         references.sort_by_key(|(index, _)| *index);
         Ok(references.into_iter().map(|(_, reference)| reference).collect())
@@ -5199,6 +5403,38 @@ mod tests {
         assert_eq!(rebuilt.len(), 2);
         assert!((rebuilt[&first_id].volume() - 1_000.0).abs() < 1.0e-6);
         assert!((rebuilt[&BodyId::new("body-bracket")].volume() - 576.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn body_scoped_modifier_keeps_other_body_geometry_and_history_independent() {
+        let mut session = NativeModelingSession::new();
+        let first = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 10.0, depth: 5.0,
+        }).unwrap();
+        let first_id = BodyId::new(BODY_ID);
+        let second_id = BodyId::new("body-scoped-modifier");
+        let second = session.create_body_rectangle_extrusion(
+            second_id.0.clone(), "第二零件",
+            RectExtrudeParameters { width: 12.0, height: 8.0, depth: 6.0 },
+        ).unwrap();
+        let first_volume = first.volume();
+        let second_volume = second.volume();
+        let edges = session.capture_body_edge_references(&second_id, &[0]).unwrap();
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].source_feature, session.document.bodies[&second_id].tip.clone().unwrap());
+        let modified = session.create_fillet_on_body(&second_id, &edges, 1.0).unwrap();
+        assert!(modified.is_valid());
+        assert!(modified.volume() < second_volume);
+        let solids = session.current_body_solids().unwrap();
+        assert_eq!(solids.len(), 2);
+        assert!((solids[&first_id].volume() - first_volume).abs() < 1.0e-6);
+        assert!((solids[&second_id].volume() - modified.volume()).abs() < 1.0e-6);
+        assert_eq!(session.document.features[&session.document.bodies[&first_id].tip.clone().unwrap()].body, first_id);
+        assert_eq!(session.document.features[&session.document.bodies[&second_id].tip.clone().unwrap()].body, second_id);
+        assert!(session.undo_bodies().unwrap().is_some());
+        let undone = session.current_body_solids().unwrap();
+        assert!((undone[&second_id].volume() - second_volume).abs() < 1.0e-6);
+        assert!((undone[&first_id].volume() - first_volume).abs() < 1.0e-6);
     }
 
 }
