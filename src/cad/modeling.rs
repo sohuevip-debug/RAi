@@ -489,6 +489,66 @@ impl NativeModelingSession {
         }
     }
 
+    /// Create a new independent Body from an arbitrary closed planar profile.
+    /// The polygon is stored as a native Sketch feature and extruded by OCCT.
+    pub fn create_body_profile_extrusion(
+        &mut self, body_id: impl Into<String>, body_name: impl Into<String>,
+        points: Vec<[f64; 2]>, depth_mm: f64,
+    ) -> Result<Solid, String> {
+        validate_profile_extrusion(&points, depth_mm)?;
+        let body_id = BodyId::new(body_id);
+        let body_name = body_name.into();
+        if body_id.0.trim().is_empty() || body_name.trim().is_empty() {
+            return Err("Body ID 和名称不能为空。".into());
+        }
+        if self.document.bodies.contains_key(&body_id) {
+            return Err(format!("Body '{}' 已存在。", body_id.0));
+        }
+        let sketch_id = FeatureId::new(format!("{}-sketch", body_id.0));
+        let extrude_id = FeatureId::new(format!("{}-extrude", body_id.0));
+        if self.document.features.contains_key(&sketch_id) || self.document.features.contains_key(&extrude_id) {
+            return Err(format!("Body '{}' 的特征 ID 与现有文档冲突。", body_id.0));
+        }
+        let sketch = polygon_sketch(&points)?;
+        let before = self.document.clone();
+        let result = (|| {
+            self.document.bodies.insert(body_id.clone(), Body {
+                id: body_id.clone(), name: body_name, tip: Some(extrude_id.clone()),
+            });
+            self.document.features.insert(sketch_id.clone(), FeatureNode {
+                id: sketch_id.clone(), body: body_id.clone(), name: format!("{} 轮廓草图", body_id.0),
+                definition: FeatureDefinition::Sketch { sketch },
+                suppressed: false, state: FeatureState::Dirty, last_error: None,
+            });
+            self.document.features.insert(extrude_id.clone(), FeatureNode {
+                id: extrude_id, body: body_id.clone(), name: format!("{} 拉伸", body_id.0),
+                definition: FeatureDefinition::Extrude {
+                    profile: sketch_id,
+                    distance: ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter },
+                    symmetric: false,
+                },
+                suppressed: false, state: FeatureState::Dirty, last_error: None,
+            });
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            let mut solids = self.rebuild_current_body_solids()?;
+            solids.remove(&body_id).ok_or_else(|| format!("新建 Body '{}' 未产生 OCCT 实体。", body_id.0))
+        })();
+        match result {
+            Ok(solid) => {
+                self.undo.push(before);
+                self.redo.clear();
+                self.active_body_id = Some(body_id);
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                self.output_cache.borrow_mut().clear();
+                Err(error)
+            }
+        }
+    }
+
     pub fn create_body_rectangle_extrusion(
         &mut self, body_id: impl Into<String>, body_name: impl Into<String>,
         parameters: RectExtrudeParameters,
@@ -641,6 +701,29 @@ impl NativeModelingSession {
                 Err(error)
             }
         }
+    }
+
+    /// Boolean two independently modeled Bodies through the OCCT evaluator.
+    /// The target Body receives the Boolean feature; the tool Body and its
+    /// original feature history remain independently addressable and visible.
+    pub fn boolean_bodies(
+        &mut self, target_body_id: &BodyId, tool_body_id: &BodyId,
+        operation: super::feature::BooleanOperation,
+    ) -> Result<Solid, String> {
+        if target_body_id == tool_body_id {
+            return Err("Boolean 的目标 Body 与工具 Body 必须不同。".into());
+        }
+        let target = self.document.bodies.get(target_body_id)
+            .and_then(|body| body.tip.clone())
+            .ok_or_else(|| format!("目标 Body '{}' 没有实体 Tip。", target_body_id.0))?;
+        let tool = self.document.bodies.get(tool_body_id)
+            .and_then(|body| body.tip.clone())
+            .ok_or_else(|| format!("工具 Body '{}' 没有实体 Tip。", tool_body_id.0))?;
+        let id = self.next_modifier_feature_id(&format!("{}-boolean", target_body_id.0));
+        self.append_feature_to_body(
+            target_body_id, id, format!("{} Boolean（{operation:?}）", target_body_id.0),
+            FeatureDefinition::Boolean { target, tool, operation },
+        )
     }
 
     pub fn create_fillet_on_body(
@@ -5435,6 +5518,34 @@ mod tests {
         let undone = session.current_body_solids().unwrap();
         assert!((undone[&second_id].volume() - second_volume).abs() < 1.0e-6);
         assert!((undone[&first_id].volume() - first_volume).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn body_profile_extrusion_and_boolean_between_bodies_use_independent_occt_outputs() {
+        let mut session = NativeModelingSession::new();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 10.0, depth: 5.0,
+        }).unwrap();
+        let target_id = BodyId::new(BODY_ID);
+        let tool_id = BodyId::new("polygon-tool-body");
+        let tool = session.create_body_profile_extrusion(
+            tool_id.0.clone(), "多边形工具",
+            vec![[0.0, 0.0], [8.0, 0.0], [6.0, 6.0], [0.0, 6.0]], 4.0,
+        ).unwrap();
+        assert!(tool.is_valid());
+        assert!(tool.volume() > 0.0);
+        assert_eq!(session.body_tree_entries().len(), 2);
+        let tool_tip = session.document.bodies[&tool_id].tip.clone();
+        let result = session.boolean_bodies(
+            &target_id, &tool_id, super::super::feature::BooleanOperation::Cut,
+        ).unwrap();
+        assert!(result.is_valid());
+        assert!(result.volume() < base.volume());
+        assert_eq!(session.document.bodies[&tool_id].tip, tool_tip);
+        let bodies = session.current_body_solids().unwrap();
+        assert_eq!(bodies.len(), 2);
+        assert!((bodies[&target_id].volume() - result.volume()).abs() < 1.0e-6);
+        assert!((bodies[&tool_id].volume() - tool.volume()).abs() < 1.0e-6);
     }
 
 }
