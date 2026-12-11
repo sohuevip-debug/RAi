@@ -144,6 +144,21 @@ impl NativeModelingSession {
         Ok(())
     }
 
+    fn mark_recomputed_features(&mut self) -> Result<(), String> {
+        let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
+        for id in plan.ordered_features {
+            let node = self.document.features.get_mut(&id).ok_or_else(|| format!("重算后特征节点丢失：{}", id.0))?;
+            node.state = FeatureState::UpToDate;
+            node.last_error = None;
+        }
+        for id in plan.skipped_suppressed {
+            let node = self.document.features.get_mut(&id).ok_or_else(|| format!("抑制特征节点丢失：{}", id.0))?;
+            node.state = FeatureState::Suppressed;
+            node.last_error = None;
+        }
+        self.document.validate().map_err(|error| error.to_string())
+    }
+
     /// Create an empty native Body. Geometry is still produced exclusively by OCCT
     /// evaluators; this operation only establishes an independent feature-history owner.
     pub fn create_body(&mut self, id: impl Into<String>, name: impl Into<String>) -> Result<BodyId, String> {
@@ -532,6 +547,7 @@ impl NativeModelingSession {
             self.document.revision = self.document.revision.saturating_add(1);
             self.document.validate().map_err(|error| error.to_string())?;
             let mut solids = self.rebuild_current_body_solids()?;
+            self.mark_recomputed_features()?;
             solids.remove(&body_id).ok_or_else(|| format!("新建 Body '{}' 未产生 OCCT 实体。", body_id.0))
         })();
         match result {
@@ -591,6 +607,7 @@ impl NativeModelingSession {
             self.document.revision = self.document.revision.saturating_add(1);
             self.document.validate().map_err(|error| error.to_string())?;
             let mut solids = self.rebuild_current_body_solids()?;
+            self.mark_recomputed_features()?;
             solids.remove(&body_id).ok_or_else(|| format!("新建 Body '{}' 未产生 OCCT 实体。", body_id.0))
         })();
         match result {
@@ -636,18 +653,7 @@ impl NativeModelingSession {
             self.document.revision = self.document.revision.saturating_add(1);
             self.document.validate().map_err(|error| error.to_string())?;
             let solids = self.rebuild_current_body_solids()?;
-            let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
-            for id in plan.ordered_features {
-                let node = self.document.features.get_mut(&id).ok_or("重算后特征节点丢失")?;
-                node.state = FeatureState::UpToDate;
-                node.last_error = None;
-            }
-            for id in plan.skipped_suppressed {
-                let node = self.document.features.get_mut(&id).ok_or("抑制特征节点丢失")?;
-                node.state = FeatureState::Suppressed;
-                node.last_error = None;
-            }
-            self.document.validate().map_err(|error| error.to_string())?;
+            self.mark_recomputed_features()?;
             Ok(solids)
         })();
         match result {
@@ -751,6 +757,7 @@ impl NativeModelingSession {
             self.document.revision = self.document.revision.saturating_add(1);
             self.document.validate().map_err(|error| error.to_string())?;
             let mut solids = self.rebuild_current_body_solids()?;
+            self.mark_recomputed_features()?;
             solids.remove(body_id).ok_or_else(|| format!("Body '{}' 重算后没有 OCCT 实体。", body_id.0))
         })();
         match result {
@@ -877,7 +884,7 @@ impl NativeModelingSession {
         }
         let source = self.document.bodies.get(body_id).and_then(|body| body.tip.clone())
             .ok_or_else(|| format!("Body '{}' 没有实体 Tip。", body_id.0))?;
-        if faces.iter().any(|r| r.source_feature != source || r.kind != TopologyReferenceKind::Face) {
+        if faces.is_empty() || faces.iter().any(|r| r.source_feature != source || r.kind != TopologyReferenceKind::Face) {
             return Err("Shell 开口面引用必须属于目标 Body 当前 Tip。".into());
         }
         let id = self.next_modifier_feature_id(&format!("{}-shell", body_id.0));
