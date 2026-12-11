@@ -136,6 +136,10 @@ The MitCad solver is vendored from revision `0aac068e57630ff8189792266a720de7d63
 Terminal Fillet/Chamfer features can be suppressed and restored without deleting feature history. While suppressed, Body.tip points to the previous active solid feature. Restoring the modifier re-resolves its stored persistent edge references and recomputes transactionally; stale or ambiguous references roll back the operation. Base features and intermediate modifiers cannot be suppressed.
 
 
+## Persistent topology reference v2
+
+New edge references use the `rai-edge-v2` token. In addition to the nine orientation-independent, equally spaced geometric samples, v2 stores a quantized total arc length as an independent discriminator. This reduces accidental rebinding when two candidate edges have similar sampled positions but different lengths. Existing `rai-edge-v1` references remain readable; v1 has no length discriminator and retains its original point-only matching behavior. Resolution still requires exactly one match and never falls back to explorer order. A regression test covers v1 compatibility and v2 length rejection. Tests have not been executed.
+
 ## Intermediate modifier editing
 
 Any active Fillet/Chamfer in the serial modifier chain can be edited by feature ID. Editing invalidates that node and all transitive dependents, then recomputes the complete graph. Downstream persistent edge references must resolve uniquely against the changed upstream solid; stale or ambiguous references cause full transaction rollback. RAi does not guess or silently rebind an edge.
