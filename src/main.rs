@@ -1519,6 +1519,9 @@ impl RaiApp {
     }
 
     fn sync_native_editors_from_document(&mut self) {
+        if self.native_modeling.document.features.is_empty() {
+            self.native_parameters = RectExtrudeParameters::default();
+        }
         if let Ok(parameters) = self.native_modeling.current_parameters() {
             self.native_parameters = parameters;
         }
@@ -1593,6 +1596,7 @@ impl RaiApp {
                 self.native_cascade_delete_preview = None;
                 self.native_modifier_edit_feature_id = None;
                 self.current_file = None;
+                self.sync_native_editors_from_document();
                 self.rebuild_mesh();
                 self.status = "已撤销首次建模，原生文档恢复为空".into();
             }
@@ -1626,6 +1630,7 @@ impl RaiApp {
                 self.native_cascade_delete_preview = None;
                 self.native_modifier_edit_feature_id = None;
                 self.current_file = None;
+                self.sync_native_editors_from_document();
                 self.rebuild_mesh();
                 self.status = "重做后原生文档为空".into();
             }
