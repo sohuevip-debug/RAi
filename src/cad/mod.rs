@@ -23,7 +23,7 @@ pub use document::{
 };
 pub use feature::{
     AxisReference, BodyId, BooleanOperation, FeatureDefinition, FeatureId, FeatureNode,
-    ParameterUnit, ParameterValue, TopologyReference, TopologyReferenceKind,
+    ParameterUnit, ParameterValue, PocketExtent, TopologyReference, TopologyReferenceKind,
 };
 pub use profile::{parse_profile_text, profile_to_text};
 pub use evaluator::{
