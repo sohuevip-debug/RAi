@@ -2693,6 +2693,9 @@ impl RaiApp {
             self.camera.distance = 1700.0;
             self.camera.target = eye - direction * self.camera.distance;
             self.edge_selection_mode = false;
+            self.face_selection_mode = false;
+            self.native_selected_face_indices.clear();
+            self.native_selected_face_references.clear();
             self.selected_face = None;
             self.selected_edge = None;
             self.native_selected_edge_indices.clear();
@@ -3194,6 +3197,8 @@ impl RaiApp {
                     self.selected_edge = None;
                     self.native_selected_edge_indices.clear();
                     self.native_selected_edge_references.clear();
+                    self.native_selected_face_indices.clear();
+                    self.native_selected_face_references.clear();
                     if let Some(index) = self.selected_model { self.mark_model_dirty(index); }
                     self.geometry_dirty = true;
                     self.render_dirty = true;
@@ -3407,8 +3412,14 @@ impl RaiApp {
                     self.selected_edge = None;
                     self.native_selected_edge_indices.clear();
                     self.native_selected_edge_references.clear();
-                    self.status = self.selected_face
-                        .map(|face| format!("已选择 Face #{face}"))
+                } else {
+                    self.selected_face = self.pick_face(rect, pos);
+                    self.selected_edge = None;
+                    self.native_selected_edge_indices.clear();
+                    self.native_selected_edge_references.clear();
+                    self.native_selected_face_indices.clear();
+                    self.native_selected_face_references.clear();
+                    self.status = self.selected_face.map(|face| format!("已选择 Face #{face}"))
                         .unwrap_or_else(|| "未选中拓扑面".into());
                 }
                 if let Some(index) = self.selected_model { self.mark_model_dirty(index); }
