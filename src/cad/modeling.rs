@@ -579,7 +579,7 @@ impl NativeModelingSession {
         }
         let pocket_profiles: Vec<_> = impacted.iter().filter_map(|id| {
             self.document.features.get(id).and_then(|node| match &node.definition {
-                FeatureDefinition::Pocket { profile, .. } => Some(profile.clone()),
+                FeatureDefinition::Pocket { profile, .. } | FeatureDefinition::LinearPocketPattern { profile, .. } => Some(profile.clone()),
                 _ => None,
             })
         }).collect();
@@ -835,11 +835,27 @@ impl NativeModelingSession {
             FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. }
         );
         let is_pocket = matches!(definition, FeatureDefinition::Pocket { .. });
+        let is_pattern = matches!(definition, FeatureDefinition::LinearPocketPattern { .. });
         if is_modifier {
             return self.delete_terminal_modifier();
         }
+        if is_pattern {
+            let FeatureDefinition::LinearPocketPattern { target, profile, .. } = definition else { unreachable!() };
+            let target = target.clone(); let profile = profile.clone();
+            let before = self.document.clone();
+            let result = (|| {
+                self.document.features.remove(&tip);
+                self.document.features.remove(&profile);
+                self.document.bodies.get_mut(&body_id).ok_or("原生文档缺少主体 Body")?.tip = Some(target);
+                self.document.revision = self.document.revision.saturating_add(1);
+                self.document.validate().map_err(|e| e.to_string())?;
+                self.validate_supported_document()?;
+                self.rebuild_current_solid()
+            })();
+            return match result { Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }, Err(error) => { self.document = before; Err(error) } };
+        }
         if !is_pocket {
-            return Err("为保护基础实体及其依赖，目前只允许删除末端 Pocket 或末端 Fillet/Chamfer。".into());
+            return Err("为保护基础实体及其依赖，目前只允许删除末端 Pocket、线性阵列或末端 Fillet/Chamfer。".into());
         }
         if tip != FeatureId::new(POCKET_ID)
             || self.document.features.len() != 4
@@ -1487,6 +1503,50 @@ fn rectangle_dimensions(sketch: &SketchDefinition) -> Result<(f64, f64), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn linear_pocket_pattern_is_one_native_feature_and_roundtrips() {
+        let mut session = NativeModelingSession::new();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters { width: 100.0, height: 40.0, depth: 20.0 }).unwrap();
+        let sketch = SketchDefinition { plane: SketchPlane::GlobalXy, entities: vec![SketchEntity {
+            id: "seed-hole".into(),
+            geometry: SketchEntityGeometry::Circle { center: [-20.0, 0.0], radius: ParameterValue::Scalar { value: 3.0, unit: ParameterUnit::Millimeter } },
+        }], constraints: Vec::new() };
+        let patterned = session.create_linear_pocket_pattern(sketch, 10.0, 3, 20.0, [1.0, 0.0]).unwrap();
+        assert!(patterned.is_valid());
+        let expected_removed = 3.0 * std::f64::consts::PI * 9.0 * 10.0;
+        assert!((patterned.volume() - (base.volume() - expected_removed)).abs() < 1.0e-5);
+        let patterns: Vec<_> = session.document.features.values().filter(|node| matches!(&node.definition, FeatureDefinition::LinearPocketPattern { .. })).collect();
+        assert_eq!(patterns.len(), 1);
+        assert_eq!(session.document.features.values().filter(|node| matches!(&node.definition, FeatureDefinition::Pocket { .. })).count(), 0);
+        let graph = session.feature_dependency_graph().unwrap();
+        assert!(graph.iter().any(|entry| entry.kind == "Linear Pattern" && entry.is_body_tip));
+        let json = session.document.to_json().unwrap();
+        let persisted = CadDocument::from_json(&json).unwrap();
+        let restored = NativeModelingSession { document: persisted, undo: Vec::new(), redo: Vec::new() }.rebuild_current_solid().unwrap();
+        assert!((restored.volume() - patterned.volume()).abs() < 1.0e-6);
+        let deleted = session.delete_terminal_feature().unwrap();
+        assert!((deleted.volume() - base.volume()).abs() < 1.0e-6);
+        assert!(!session.document.features.values().any(|node| matches!(&node.definition, FeatureDefinition::LinearPocketPattern { .. })));
+        assert!(session.undo().unwrap().unwrap().is_valid());
+        assert!(session.document.features.values().any(|node| matches!(&node.definition, FeatureDefinition::LinearPocketPattern { .. })));
+    }
+
+    #[test]
+    fn linear_pocket_pattern_rejects_invalid_parameters_without_mutation() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let sketch = SketchDefinition { plane: SketchPlane::GlobalXy, entities: vec![SketchEntity {
+            id: "seed-hole".into(),
+            geometry: SketchEntityGeometry::Circle { center: [0.0, 0.0], radius: ParameterValue::Scalar { value: 2.0, unit: ParameterUnit::Millimeter } },
+        }], constraints: Vec::new() };
+        let before = session.document.clone();
+        assert!(session.create_linear_pocket_pattern(sketch.clone(), 5.0, 1, 10.0, [1.0, 0.0]).is_err());
+        assert!(session.create_linear_pocket_pattern(sketch.clone(), 5.0, 3, 0.0, [1.0, 0.0]).is_err());
+        assert!(session.create_linear_pocket_pattern(sketch, 5.0, 3, 10.0, [0.0, 0.0]).is_err());
+        assert_eq!(session.document, before);
+    }
+
+
     #[test]
     fn revolve_creates_persistent_native_body_and_roundtrips_history() {
         let mut session = NativeModelingSession::new();
