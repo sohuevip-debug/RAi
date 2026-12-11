@@ -3104,6 +3104,46 @@ mod tests {
     }
 
     #[test]
+    fn placed_sketch_extrusion_commits_to_feature_tree_and_roundtrips() {
+        let inv_sqrt2 = std::f64::consts::FRAC_1_SQRT_2;
+        let sketch = SketchDefinition {
+            plane: super::super::sketch::SketchPlane::Placed {
+                origin: [10.0, 20.0, 30.0],
+                u_axis: [inv_sqrt2, inv_sqrt2, 0.0],
+                v_axis: [0.0, 0.0, 1.0],
+            },
+            entities: vec![
+                SketchEntity { id: "a".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 0.0], end: [10.0, 0.0] } },
+                SketchEntity { id: "b".into(), geometry: SketchEntityGeometry::Line { start: [10.0, 0.0], end: [10.0, 8.0] } },
+                SketchEntity { id: "c".into(), geometry: SketchEntityGeometry::Line { start: [10.0, 8.0], end: [0.0, 8.0] } },
+                SketchEntity { id: "d".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 8.0], end: [0.0, 0.0] } },
+            ],
+            constraints: Vec::new(),
+        };
+        let mut session = NativeModelingSession::new();
+        let solid = session.create_sketch_extrusion(sketch, 12.0).unwrap();
+        assert!(solid.is_valid());
+        assert!((solid.volume() - 960.0).abs() < 1.0e-6);
+        assert_eq!(session.document.features.len(), 2);
+        assert!(session.document.to_json().unwrap().contains("\"placed\""));
+
+        let undone = session.undo().unwrap();
+        assert!(undone.is_none());
+        assert!(session.document.features.is_empty());
+        let redone = session.redo().unwrap().unwrap();
+        assert!((redone.volume() - 960.0).abs() < 1.0e-6);
+        let json = session.document.to_json().unwrap();
+        let restored_document = CadDocument::from_json(&json).unwrap();
+        let restored = NativeModelingSession {
+            document: restored_document,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            output_cache: std::cell::RefCell::new(super::super::evaluator::FeatureOutputCache::default()),
+        };
+        assert!((restored.rebuild_current_solid().unwrap().volume() - 960.0).abs() < 1.0e-6);
+    }
+
+    #[test]
     fn mixed_curve_profile_with_circular_hole_builds_exact_occt_solid() {
         let sketch = crate::cad::parse_profile_text(
             "L,0,0,100,0\nL,100,0,100,100\nL,100,100,0,100\nL,0,100,0,0\nC,50,50,10"
