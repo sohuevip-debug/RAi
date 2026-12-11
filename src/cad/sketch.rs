@@ -48,6 +48,35 @@ impl SketchPlane {
     }
 }
 
+
+/// Persistent document-owned construction plane. Its local X/Y axes define
+/// the sketch coordinate frame; the normal is derived from their cross product.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DatumPlane {
+    pub id: String,
+    pub name: String,
+    pub origin: [f64; 3],
+    pub u_axis: [f64; 3],
+    pub v_axis: [f64; 3],
+}
+
+impl DatumPlane {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.id.trim().is_empty() || self.name.trim().is_empty() {
+            return Err("Datum Plane ID and name must not be empty.".into());
+        }
+        SketchPlane::Placed {
+            origin: self.origin, u_axis: self.u_axis, v_axis: self.v_axis,
+        }.validate()
+    }
+
+    pub fn sketch_plane(&self) -> SketchPlane {
+        SketchPlane::Placed {
+            origin: self.origin, u_axis: self.u_axis, v_axis: self.v_axis,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SketchEntity {
     pub id: String,
@@ -109,7 +138,7 @@ pub struct SketchDefinition {
 
 impl SketchDefinition {
     pub fn validate(&self) -> Result<(), String> {
-        self.plane.validate()?;
+        if !matches!(&self.plane, SketchPlane::Datum(_)) { self.plane.validate()?; }
         let mut entity_ids = HashSet::new();
         for entity in &self.entities {
             if entity.id.trim().is_empty() {
