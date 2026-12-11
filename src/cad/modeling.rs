@@ -1300,7 +1300,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
     pub fn open_profile_document(path: &std::path::Path) -> Result<(Self, Solid), String> {
         let json = std::fs::read_to_string(path).map_err(|error| format!("读取 .rai 文件失败：{error}"))?;
         let document = CadDocument::from_json(&json).map_err(|error| error.to_string())?;
-        let session = Self { document, undo: Vec::new(), redo: Vec::new() };
+        let session = Self { document, undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
         session.validate_supported_document()?;
         let solid = session.rebuild_current_solid()?;
         Ok((session, solid))
@@ -1336,7 +1336,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
 
     pub fn undo(&mut self) -> Result<Option<Solid>, String> {
         let previous = self.undo.last().cloned().ok_or("没有可撤销的建模操作")?;
-        let candidate = Self { document: previous, undo: Vec::new(), redo: Vec::new() };
+        let candidate = Self { document: previous, undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
         let rebuilt = if candidate.document.features.is_empty() { None } else { Some(candidate.rebuild_current_solid()?) };
         let current = std::mem::replace(&mut self.document, candidate.document);
         let _ = self.undo.pop();
@@ -1346,7 +1346,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
 
     pub fn redo(&mut self) -> Result<Option<Solid>, String> {
         let next = self.redo.last().cloned().ok_or("没有可重做的建模操作")?;
-        let candidate = Self { document: next, undo: Vec::new(), redo: Vec::new() };
+        let candidate = Self { document: next, undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
         let rebuilt = if candidate.document.features.is_empty() { None } else { Some(candidate.rebuild_current_solid()?) };
         let current = std::mem::replace(&mut self.document, candidate.document);
         let _ = self.redo.pop();
@@ -1364,7 +1364,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
     pub fn open(path: &std::path::Path) -> Result<(Self, Solid, RectExtrudeParameters), String> {
         let json = std::fs::read_to_string(path).map_err(|error| format!("读取 .rai 文件失败：{error}"))?;
         let document = CadDocument::from_json(&json).map_err(|error| error.to_string())?;
-        let session = Self { document, undo: Vec::new(), redo: Vec::new() };
+        let session = Self { document, undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
         session.validate_supported_document()?;
         let parameters = session.current_parameters()?;
         let solid = session.rebuild_current_solid()?;
@@ -1855,7 +1855,7 @@ mod tests {
         assert!(graph.iter().any(|entry| entry.kind == "Linear Pattern" && entry.is_body_tip));
         let json = session.document.to_json().unwrap();
         let persisted = CadDocument::from_json(&json).unwrap();
-        let restored = NativeModelingSession { document: persisted, undo: Vec::new(), redo: Vec::new() }.rebuild_current_solid().unwrap();
+        let restored = NativeModelingSession { document: persisted, undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), }.rebuild_current_solid().unwrap();
         assert!((restored.volume() - patterned.volume()).abs() < 1.0e-6);
         let deleted = session.delete_terminal_feature().unwrap();
         assert!((deleted.volume() - base.volume()).abs() < 1.0e-6);
@@ -1955,7 +1955,7 @@ mod tests {
         assert!(session.feature_dependency_graph().unwrap().iter().any(|entry| entry.kind == "Circular Pattern" && entry.is_body_tip));
         let json = session.document.to_json().unwrap();
         let persisted = CadDocument::from_json(&json).unwrap();
-        let restored = NativeModelingSession { document: persisted, undo: Vec::new(), redo: Vec::new() }.rebuild_current_solid().unwrap();
+        let restored = NativeModelingSession { document: persisted, undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), }.rebuild_current_solid().unwrap();
         assert!((restored.volume() - patterned.volume()).abs() < 1.0e-6);
         let deleted = session.delete_terminal_feature().unwrap();
         assert!((deleted.volume() - base.volume()).abs() < 1.0e-6);
@@ -2049,7 +2049,7 @@ mod tests {
         let restored = NativeModelingSession {
             document: CadDocument::from_json(&json).unwrap(),
             undo: Vec::new(),
-            redo: Vec::new(),
+            redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()),
         };
         let rebuilt = restored.rebuild_current_solid().unwrap();
         assert!((rebuilt.volume() - solid.volume()).abs() < 1.0e-5);
@@ -2128,7 +2128,7 @@ mod tests {
         let json = session.document.to_json().unwrap();
         let restored_document = CadDocument::from_json(&json).unwrap();
         let restored = NativeModelingSession {
-            document: restored_document, undo: Vec::new(), redo: Vec::new(),
+            document: restored_document, undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()),
         };
         let rebuilt = restored.rebuild_current_solid().unwrap();
         assert!((rebuilt.volume() - cut.volume()).abs() < 1.0e-5);
@@ -2198,7 +2198,7 @@ mod tests {
         let json = session.document.to_json().unwrap();
         let restored = NativeModelingSession {
             document: CadDocument::from_json(&json).unwrap(),
-            undo: Vec::new(), redo: Vec::new(),
+            undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()),
         };
         let rebuilt = restored.rebuild_current_solid().unwrap();
         assert!((rebuilt.volume() - second.volume()).abs() < 1.0e-5);
@@ -2300,7 +2300,7 @@ mod tests {
             },
             suppressed: false, state: FeatureState::UpToDate, last_error: None,
         });
-        let invalid = NativeModelingSession { document: branched, undo: Vec::new(), redo: Vec::new() };
+        let invalid = NativeModelingSession { document: branched, undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
         assert!(invalid.validate_supported_document().is_err());
     }
 
@@ -2627,7 +2627,7 @@ mod tests {
         assert!((redone.volume() - second.volume()).abs() < 1.0e-5);
         let json = session.document.to_json().unwrap();
         let document = CadDocument::from_json(&json).unwrap();
-        let restored = NativeModelingSession { document, undo: Vec::new(), redo: Vec::new() };
+        let restored = NativeModelingSession { document, undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
         let rebuilt = restored.rebuild_current_solid().unwrap();
         assert!((rebuilt.volume() - second.volume()).abs() < 1.0e-5);
         assert!(restored.current_profile_text().unwrap().contains("C,"));
@@ -2679,7 +2679,7 @@ mod tests {
         let solid = session.create_profile_extrusion(points, 8.0).unwrap();
         let json = session.document.to_json().unwrap();
         let document = CadDocument::from_json(&json).unwrap();
-        let restored = NativeModelingSession { document, undo: Vec::new(), redo: Vec::new() };
+        let restored = NativeModelingSession { document, undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
         let rebuilt = restored.rebuild_current_solid().unwrap();
         assert!((rebuilt.volume() - solid.volume()).abs() < 1.0e-6);
         let path = std::env::temp_dir().join(format!("rai-profile-{}.step", std::process::id()));
@@ -2723,7 +2723,7 @@ mod tests {
         session.create_rectangle_extrusion(parameters).unwrap();
         let json = session.document.to_json().unwrap();
         let document = CadDocument::from_json(&json).unwrap();
-        let restored = NativeModelingSession { document, undo: Vec::new(), redo: Vec::new() };
+        let restored = NativeModelingSession { document, undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
         assert_eq!(restored.current_parameters().unwrap(), parameters);
         assert!((restored.rebuild_current_solid().unwrap().volume() - 370_845.0).abs() < 1.0e-6);
     }
@@ -2816,7 +2816,7 @@ mod tests {
         let restored = NativeModelingSession {
             document: CadDocument::from_json(&json).unwrap(),
             undo: Vec::new(),
-            redo: Vec::new(),
+            redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()),
         };
         let rebuilt = restored.rebuild_current_solid().unwrap();
         assert!((rebuilt.volume() - chamfered.volume()).abs() < 1.0e-5);
@@ -2966,7 +2966,7 @@ mod tests {
         let persisted = NativeModelingSession {
             document: CadDocument::from_json(&json).unwrap(),
             undo: Vec::new(),
-            redo: Vec::new(),
+            redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()),
         };
         let persisted_solid = persisted.rebuild_current_solid().unwrap();
         assert!((persisted_solid.volume() - base.volume()).abs() < 1.0e-6);
