@@ -3390,6 +3390,63 @@ mod tests {
     }
 
     #[test]
+    fn angular_datum_attachments_compose_and_roundtrip_with_history() {
+        let mut session = NativeModelingSession::new();
+        session.create_datum_plane(DatumPlane {
+            id: "angle-base".into(), name: "基准面".into(),
+            origin: [1.0, 2.0, 3.0], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0],
+        }).unwrap();
+        session.create_angled_offset_datum_plane(
+            "angle-child", "旋转基准面", "angle-base", 5.0, 90.0,
+        ).unwrap();
+        let child = session.document.resolved_datum_plane("angle-child").unwrap();
+        assert!((child.u_axis[0]).abs() < 1.0e-10);
+        assert!((child.u_axis[1] - 1.0).abs() < 1.0e-10);
+        assert!((child.v_axis[0] + 1.0).abs() < 1.0e-10);
+        assert!((child.v_axis[1]).abs() < 1.0e-10);
+        assert_eq!(child.origin, [1.0, 2.0, 8.0]);
+
+        session.create_angled_offset_datum_plane(
+            "angle-grandchild", "二级基准面", "angle-child", 7.0, -90.0,
+        ).unwrap();
+        let grandchild = session.document.resolved_datum_plane("angle-grandchild").unwrap();
+        assert!((grandchild.u_axis[0] - 1.0).abs() < 1.0e-10);
+        assert!((grandchild.u_axis[1]).abs() < 1.0e-10);
+        assert_eq!(grandchild.origin, [1.0, 2.0, 15.0]);
+
+        session.update_datum_plane_attachment("angle-child", 10.0, 45.0).unwrap();
+        let updated = session.document.resolved_datum_plane("angle-child").unwrap();
+        assert!((updated.origin[2] - 13.0).abs() < 1.0e-10);
+        assert!((updated.u_axis[0] - std::f64::consts::FRAC_1_SQRT_2).abs() < 1.0e-10);
+        assert!((updated.u_axis[1] - std::f64::consts::FRAC_1_SQRT_2).abs() < 1.0e-10);
+
+        let json = session.document.to_json().unwrap();
+        let restored = CadDocument::from_json(&json).unwrap();
+        assert_eq!(
+            restored.datum_plane_attachments["angle-child"].rotation_degrees,
+            45.0
+        );
+        assert!(session.undo().unwrap().is_none());
+        assert_eq!(
+            session.document.datum_plane_attachments["angle-child"].rotation_degrees,
+            90.0
+        );
+        assert!(session.redo().unwrap().is_none());
+        assert_eq!(
+            session.document.datum_plane_attachments["angle-child"].rotation_degrees,
+            45.0
+        );
+    }
+
+    #[test]
+    fn legacy_datum_attachment_without_angle_defaults_to_zero() {
+        let attachment: DatumPlaneAttachment = serde_json::from_str(
+            r#"{"parent_id":"base","offset_mm":12.5}"#
+        ).unwrap();
+        assert_eq!(attachment.rotation_degrees, 0.0);
+    }
+
+    #[test]
     fn datum_plane_attachment_cycles_are_rejected() {
         let mut session = NativeModelingSession::new();
         session.create_datum_plane(DatumPlane {
