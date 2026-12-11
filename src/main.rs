@@ -2205,7 +2205,7 @@ impl RaiApp {
 
     fn open_step(&mut self) {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("三维模型", &["step", "stp", "rvt", "rvm", "rwd", "nwd", "nwc", "vue", "glb", "ipt", "iam", "sldprt", "sldasm"])
+            .add_filter("三维模型", &["step", "stp", "rvt", "rvm", "nwd", "nwc", "vue", "glb", "gltf", "sldprt", "sldasm"])
             .pick_file()
         else { return; };
         self.open_model_path(path);
@@ -2230,7 +2230,7 @@ impl RaiApp {
         }
         self.current_file = Some(path.clone());
         let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
-        if extension == "rvt" || extension == "rvm" || extension == "nwd" || extension == "nwc" || extension == "vue" || extension == "glb" || extension == "ipt" || extension == "iam" || extension == "sldprt" || extension == "sldasm" {
+        if extension == "rvt" || extension == "rvm" || extension == "nwd" || extension == "nwc" || extension == "vue" || extension == "glb" || extension == "gltf" || extension == "sldprt" || extension == "sldasm" {
             self.open_interchange(path);
             return;
         }
