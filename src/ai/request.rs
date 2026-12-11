@@ -43,6 +43,7 @@ pub enum ModelingIntent {
     RectangularExtrusionWithBooleanTool { width_mm: f64, height_mm: f64, depth_mm: f64, tool_width_mm: f64, tool_height_mm: f64, tool_depth_mm: f64, tool_center_x_mm: f64, tool_center_y_mm: f64, operation: BooleanOperation },
     RectangularExtrusion { width_mm: f64, height_mm: f64, depth_mm: f64 },
     CircularExtrusion { radius_mm: f64, depth_mm: f64 },
+    RectangularExtrusionWithThroughAllPocket { width_mm: f64, height_mm: f64, depth_mm: f64, hole_radius_mm: f64, hole_center_x_mm: f64, hole_center_y_mm: f64 },
     RectangularExtrusionWithCircularPocket {
         width_mm: f64, height_mm: f64, depth_mm: f64,
         hole_radius_mm: f64, pocket_depth_mm: f64,
