@@ -1555,8 +1555,7 @@ impl NativeModelingSession {
                 FeatureDefinition::LinearPocketPattern { target, .. }
                 | FeatureDefinition::CircularPocketPattern { target, .. } => Some(target.clone()),
                 FeatureDefinition::Fillet { source, .. }
-                | FeatureDefinition::Chamfer { source, .. }
-                | FeatureDefinition::Shell { source, .. } => Some(source.clone()),
+                | FeatureDefinition::Chamfer { source, .. } => Some(source.clone()),
                 _ => None,
             }
         };
