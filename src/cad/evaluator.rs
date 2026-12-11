@@ -156,9 +156,6 @@ impl CadKernel for CadrumKernel {
         axis_direction: [f64; 3],
         angle_radians: f64,
     ) -> Result<Solid, String> {
-        if !matches!(&sketch.plane, super::sketch::SketchPlane::GlobalXy) {
-            return Err("当前 Revolve 仅支持 GlobalXY 草图；请先完成旋转轴与草图平面的统一变换。".into());
-        }
         if !angle_radians.is_finite() || angle_radians <= 0.0 || angle_radians > std::f64::consts::TAU + 1.0e-9 {
             return Err("旋转角度必须在 (0, 360°] 范围内。".into());
         }
@@ -168,7 +165,7 @@ impl CadKernel for CadrumKernel {
             return Err("旋转轴必须具有有限原点和非零方向。".into());
         }
         let profile = evaluate_profile(sketch)?;
-        let edges = build_profile_edges(&profile)?;
+        let edges = build_profile_edges_on_plane(&profile, &sketch.plane)?;
         let solid = Solid::revolve(&edges, origin, direction.normalize(), angle_radians)
             .map_err(|error| format!("OCCT 旋转失败：{error:?}"))?
             .color("#8aa9c9");
