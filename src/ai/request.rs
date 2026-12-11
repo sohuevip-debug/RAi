@@ -24,6 +24,8 @@ impl LengthUnit {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ModelingIntent {
     RectangularExtrusion { width_mm: f64, height_mm: f64, depth_mm: f64 },
+    FilletSelectedEdges { radius_mm: f64 },
+    ChamferSelectedEdges { distance_mm: f64 },
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelingRequest {
