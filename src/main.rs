@@ -4667,6 +4667,13 @@ impl eframe::App for RaiApp {
                             ui.horizontal(|ui| {
                                 ui.label("▱");
                                 ui.label(&plane.name);
+                                if let Some(attachment) = self.native_modeling.document.datum_plane_attachments.get(&plane.id) {
+                                    ui.label(egui::RichText::new(format!(
+                                        "相对 {} · {:+.3} mm", attachment.parent_id, attachment.offset_mm
+                                    )).weak().size(10.0));
+                                } else {
+                                    ui.label(egui::RichText::new("固定基准").weak().size(10.0));
+                                }
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     ui.label(egui::RichText::new(format!("{consumers} 草图引用")).weak().size(10.0));
                                 });
