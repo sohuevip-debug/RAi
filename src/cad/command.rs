@@ -21,6 +21,7 @@ pub enum CadCommand {
     CreateFillet { edges: Vec<TopologyReference>, radius_mm: f64 },
     CreateChamfer { edges: Vec<TopologyReference>, distance_mm: f64 },
     EditFeatureDefinition { feature_id: FeatureId, definition: FeatureDefinition },
+    EditFeatureDefinitions { changes: Vec<(FeatureId, FeatureDefinition)> },
 }
 
 impl CadCommand {
@@ -34,7 +35,7 @@ impl CadCommand {
             Self::CreateCircularPocketPattern { .. } => "圆周 Pocket 阵列",
             Self::CreateFillet { .. } => "圆角",
             Self::CreateChamfer { .. } => "倒角",
-            Self::EditFeatureDefinition { .. } => "编辑原生特征",
+            Self::EditFeatureDefinition { .. } | Self::EditFeatureDefinitions { .. } => "编辑原生特征",
         }
     }
 
@@ -59,6 +60,8 @@ impl CadCommand {
                 session.create_chamfer_from_references(edges, *distance_mm),
             Self::EditFeatureDefinition { feature_id, definition } =>
                 session.edit_feature_definition(feature_id, definition.clone()),
+            Self::EditFeatureDefinitions { changes } =>
+                session.edit_feature_definitions(changes.clone()),
         }
     }
 }
