@@ -210,3 +210,44 @@ fn validate_point(point: &[f64; 2]) -> Result<(), String> {
         Err("Sketch coordinates must be finite.".into())
     }
 }
+
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+
+    #[test]
+    fn placed_plane_accepts_orthonormal_oblique_frame() {
+        let plane = SketchPlane::Placed {
+            origin: [12.0, -4.0, 8.0],
+            u_axis: [std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2, 0.0],
+            v_axis: [0.0, 0.0, 1.0],
+        };
+        assert!(plane.validate().is_ok());
+    }
+
+    #[test]
+    fn placed_plane_rejects_non_orthonormal_and_non_finite_frames() {
+        let non_orthogonal = SketchPlane::Placed {
+            origin: [0.0, 0.0, 0.0],
+            u_axis: [1.0, 0.0, 0.0],
+            v_axis: [1.0, 1.0, 0.0],
+        };
+        assert!(non_orthogonal.validate().is_err());
+
+        let non_finite = SketchPlane::Placed {
+            origin: [f64::NAN, 0.0, 0.0],
+            u_axis: [1.0, 0.0, 0.0],
+            v_axis: [0.0, 1.0, 0.0],
+        };
+        assert!(non_finite.validate().is_err());
+    }
+
+    #[test]
+    fn legacy_plane_serialization_remains_unchanged() {
+        let plane = SketchPlane::GlobalXy;
+        let json = serde_json::to_string(&plane).unwrap();
+        assert_eq!(json, r#"{"kind":"global_xy"}"#);
+        assert_eq!(serde_json::from_str::<SketchPlane>(&json).unwrap(), plane);
+    }
+}
