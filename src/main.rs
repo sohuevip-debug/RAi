@@ -4160,10 +4160,10 @@ impl eframe::App for RaiApp {
                 .show(ui.ctx(), |ui| {
                     ui.heading("自然语言需求 → 类型化 CAD 命令 → 隔离 B-Rep 预览");
                     ui.label(egui::RichText::new("本地确定性解析器；尚未连接大模型。预览在独立 NativeModelingSession 副本中执行，不修改当前文档。").weak());
-                    ui.label("当前支持：长方体拉伸、指定 XY 位置的单孔或编号多孔盲孔 Pocket，以及对视口已选原生边执行圆角/倒角。所有尺寸必须明确声明 mm、cm 或 m。");
+                    ui.label("当前支持：长方体拉伸、单孔/编号多孔、线性孔阵列、圆周孔阵列，以及对视口已选原生边执行圆角/倒角。阵列会展开为独立 Pocket 特征；长度单位必须明确声明 mm、cm 或 m。");
                     ui.label(format!("当前捕获的原生边选择：{} 条。圆角/倒角不会猜测边；请先在视口选择实体边。", self.native_selected_edge_references.len()));
                     let response = ui.add(egui::TextEdit::multiline(&mut self.ai_prompt)
-                        .hint_text("例如：长方体 宽=80mm 高=60mm 深=20mm 开孔半径=8mm 孔深=12mm 孔中心X=15mm 孔中心Y=-10mm\n多孔示例：孔1X=-20mm 孔1Y=0mm 孔1半径=5mm 孔1深度=10mm 孔2X=20mm 孔2Y=0mm 孔2半径=5mm 孔2深度=15mm\n选中实体边后：圆角 半径=2mm\n选中实体边后：倒角 距离=1.5mm")
+                        .hint_text("例如：长方体 宽=80mm 高=60mm 深=20mm 开孔半径=8mm 孔深=12mm 孔中心X=15mm 孔中心Y=-10mm\n多孔示例：孔1X=-20mm 孔1Y=0mm 孔1半径=5mm 孔1深度=10mm 孔2X=20mm 孔2Y=0mm 孔2半径=5mm 孔2深度=15mm\n线性阵列：线性孔阵列 数量=4 间距=20mm 方向=X 起点X=-30mm 起点Y=0mm 孔半径=4mm 孔深=12mm\n圆周阵列：圆周孔阵列 数量=6 分布半径=35mm 起始角=30deg 孔半径=4mm 孔深=10mm\n选中实体边后：圆角 半径=2mm\n选中实体边后：倒角 距离=1.5mm")
                         .desired_rows(4).desired_width(f32::INFINITY));
                     if response.changed() { self.ai_preview = None; }
                     ui.horizontal(|ui| {
