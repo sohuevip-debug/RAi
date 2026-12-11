@@ -875,35 +875,53 @@ impl NativeModelingSession {
     /// Suppress or restore the terminal Fillet/Chamfer without deleting its history.
     /// The Body tip always points at the last active solid feature; restoration reruns
     /// the stored persistent edge references and rolls back if they no longer resolve.
-    pub fn set_terminal_modifier_suppressed(&mut self, suppressed: bool) -> Result<Solid, String> {
+    /// Suppress or restore the current terminal solid feature without deleting its
+    /// definition. The Body tip moves to the feature's source while suppressed and
+    /// returns to the feature on restore. Only a terminal feature can be toggled:
+    /// this prevents silently invalidating downstream topology references.
+    pub fn set_terminal_feature_suppressed(&mut self, suppressed: bool) -> Result<Solid, String> {
         self.validate_supported_document()?;
         let body_id = BodyId::new(BODY_ID);
-        let body_tip = self.document.bodies.get(&body_id).and_then(|body| body.tip.clone())
+        let body_tip = self.document.bodies.get(&body_id)
+            .and_then(|body| body.tip.clone())
             .ok_or("原生主体没有有效末端实体特征")?;
+
+        let source_of = |definition: &FeatureDefinition| -> Option<FeatureId> {
+            match definition {
+                FeatureDefinition::Pocket { target, .. }
+                | FeatureDefinition::LinearPocketPattern { target, .. }
+                | FeatureDefinition::CircularPocketPattern { target, .. } => Some(target.clone()),
+                FeatureDefinition::Fillet { source, .. }
+                | FeatureDefinition::Chamfer { source, .. } => Some(source.clone()),
+                _ => None,
+            }
+        };
+        let supported = |definition: &FeatureDefinition| source_of(definition).is_some();
+
         let target_id = if suppressed {
             let node = self.document.features.get(&body_tip).ok_or("Body 末端特征不存在")?;
-            if node.suppressed || !matches!(&node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. }) {
-                return Err("当前 Body 末端不是可抑制的有效 Fillet/Chamfer".into());
+            if node.suppressed || !supported(&node.definition) {
+                return Err("当前 Body 末端不是可抑制的 Pocket、孔阵列、Fillet 或 Chamfer".into());
             }
             node.id.clone()
         } else {
-            let candidates: Vec<_> = self.document.features.values().filter(|node| {
-                node.suppressed && matches!(&node.definition,
-                    FeatureDefinition::Fillet { source, .. } | FeatureDefinition::Chamfer { source, .. }
-                    if source == &body_tip)
-            }).map(|node| node.id.clone()).collect();
-            if candidates.len() != 1 { return Err("找不到唯一可恢复的末端抑制圆角/倒角".into()); }
+            let candidates: Vec<_> = self.document.features.values()
+                .filter(|node| node.suppressed && supported(&node.definition)
+                    && source_of(&node.definition).as_ref() == Some(&body_tip))
+                .map(|node| node.id.clone())
+                .collect();
+            if candidates.len() != 1 {
+                return Err("找不到唯一可恢复的末端抑制特征".into());
+            }
             candidates[0].clone()
         };
+
         let before = self.document.clone();
         let result = (|| {
-            let node = self.document.features.get_mut(&target_id).ok_or("目标修饰特征不存在")?;
-            let source = match &node.definition {
-                FeatureDefinition::Fillet { source, .. } | FeatureDefinition::Chamfer { source, .. } => source.clone(),
-                _ => return Err("目标特征不是 Fillet/Chamfer".into()),
-            };
+            let node = self.document.features.get_mut(&target_id).ok_or("目标特征不存在")?;
+            let source = source_of(&node.definition).ok_or("目标特征不是可抑制的实体特征")?;
             if node.suppressed == suppressed {
-                return Err(if suppressed { "该修饰特征已经处于抑制状态".into() } else { "该修饰特征当前未被抑制".into() });
+                return Err(if suppressed { "该特征已经处于抑制状态".into() } else { "该特征当前未被抑制".into() });
             }
             node.suppressed = suppressed;
             node.state = if suppressed { FeatureState::Suppressed } else { FeatureState::UpToDate };
@@ -921,62 +939,14 @@ impl NativeModelingSession {
         }
     }
 
-    /// Suppress or restore a terminal Linear/Circular Pocket Pattern while preserving its history.
-    /// Only the current Body tip can be toggled; downstream features must be removed first.
+    /// Backward-compatible entry point; all terminal feature kinds share one lifecycle.
+    pub fn set_terminal_modifier_suppressed(&mut self, suppressed: bool) -> Result<Solid, String> {
+        self.set_terminal_feature_suppressed(suppressed)
+    }
+
+    /// Backward-compatible entry point for Pocket patterns.
     pub fn set_terminal_pattern_suppressed(&mut self, suppressed: bool) -> Result<Solid, String> {
-        self.validate_supported_document()?;
-        let body_id = BodyId::new(BODY_ID);
-        let body_tip = self.document.bodies.get(&body_id)
-            .and_then(|body| body.tip.clone())
-            .ok_or("原生主体没有有效末端实体特征")?;
-        let is_pattern = |definition: &FeatureDefinition| matches!(
-            definition,
-            FeatureDefinition::LinearPocketPattern { .. } | FeatureDefinition::CircularPocketPattern { .. }
-        );
-        let target_id = if suppressed {
-            let node = self.document.features.get(&body_tip).ok_or("Body 末端特征不存在")?;
-            if node.suppressed || !is_pattern(&node.definition) {
-                return Err("当前 Body 末端不是可抑制的有效 Pocket 阵列".into());
-            }
-            node.id.clone()
-        } else {
-            let candidates: Vec<_> = self.document.features.values().filter(|node| {
-                node.suppressed && match &node.definition {
-                    FeatureDefinition::LinearPocketPattern { target, .. }
-                    | FeatureDefinition::CircularPocketPattern { target, .. } => target == &body_tip,
-                    _ => false,
-                }
-            }).map(|node| node.id.clone()).collect();
-            if candidates.len() != 1 {
-                return Err("找不到唯一可恢复的末端抑制 Pocket 阵列".into());
-            }
-            candidates[0].clone()
-        };
-        let before = self.document.clone();
-        let result = (|| {
-            let node = self.document.features.get_mut(&target_id).ok_or("目标阵列特征不存在")?;
-            let source = match &node.definition {
-                FeatureDefinition::LinearPocketPattern { target, .. }
-                | FeatureDefinition::CircularPocketPattern { target, .. } => target.clone(),
-                _ => return Err("目标特征不是 Pocket 阵列".into()),
-            };
-            if node.suppressed == suppressed {
-                return Err(if suppressed { "该阵列已经处于抑制状态".into() } else { "该阵列当前未被抑制".into() });
-            }
-            node.suppressed = suppressed;
-            node.state = if suppressed { FeatureState::Suppressed } else { FeatureState::UpToDate };
-            node.last_error = None;
-            self.document.bodies.get_mut(&body_id).ok_or("原生文档缺少主体 Body")?.tip =
-                Some(if suppressed { source } else { target_id.clone() });
-            self.document.revision = self.document.revision.saturating_add(1);
-            self.document.validate().map_err(|error| error.to_string())?;
-            self.validate_supported_document()?;
-            self.rebuild_current_solid()
-        })();
-        match result {
-            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
-            Err(error) => { self.document = before; Err(error) }
-        }
+        self.set_terminal_feature_suppressed(suppressed)
     }
 
     pub fn current_terminal_modifier(&self) -> Result<Option<(FeatureId, bool, f64)>, String> {
