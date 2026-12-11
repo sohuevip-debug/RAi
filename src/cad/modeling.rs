@@ -324,16 +324,13 @@ impl NativeModelingSession {
     pub fn create_fillet(&mut self, edge_indices: &[usize], radius_mm: f64) -> Result<Solid, String> {
         validate_depth(radius_mm)?;
         self.validate_supported_document()?;
-        if self.document.features.contains_key(&FeatureId::new(FILLET_ID)) {
-            return Err("当前原生文档已有 Fillet；请先撤销该特征再重新创建。".into());
-        }
         let before = self.document.clone();
         let result = (|| {
             let body_id = BodyId::new(BODY_ID);
             let source = self.document.bodies.get(&body_id)
                 .and_then(|body| body.tip.clone()).ok_or("原生主体没有末端实体特征")?;
             let edges = self.capture_current_edge_references(edge_indices)?;
-            let id = FeatureId::new(FILLET_ID);
+            let id = self.next_modifier_feature_id(FILLET_ID);
             self.document.features.insert(id.clone(), FeatureNode {
                 id: id.clone(), body: body_id.clone(), name: format!("圆角（R {radius_mm:.3} mm）"),
                 definition: FeatureDefinition::Fillet {
@@ -357,16 +354,13 @@ impl NativeModelingSession {
     pub fn create_chamfer(&mut self, edge_indices: &[usize], distance_mm: f64) -> Result<Solid, String> {
         validate_depth(distance_mm)?;
         self.validate_supported_document()?;
-        if self.document.features.contains_key(&FeatureId::new(CHAMFER_ID)) {
-            return Err("当前原生文档已有 Chamfer；请先撤销该特征再重新创建。".into());
-        }
         let before = self.document.clone();
         let result = (|| {
             let body_id = BodyId::new(BODY_ID);
             let source = self.document.bodies.get(&body_id)
                 .and_then(|body| body.tip.clone()).ok_or("原生主体没有末端实体特征")?;
             let edges = self.capture_current_edge_references(edge_indices)?;
-            let id = FeatureId::new(CHAMFER_ID);
+            let id = self.next_modifier_feature_id(CHAMFER_ID);
             self.document.features.insert(id.clone(), FeatureNode {
                 id: id.clone(), body: body_id.clone(), name: format!("倒角（{distance_mm:.3} mm）"),
                 definition: FeatureDefinition::Chamfer {
@@ -383,6 +377,20 @@ impl NativeModelingSession {
         match result {
             Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
             Err(error) => { self.document = before; Err(error) }
+        }
+    }
+
+    fn next_modifier_feature_id(&self, base_id: &str) -> FeatureId {
+        if !self.document.features.contains_key(&FeatureId::new(base_id)) {
+            return FeatureId::new(base_id);
+        }
+        let mut suffix = 2usize;
+        loop {
+            let candidate = FeatureId::new(format!("{base_id}-{suffix}"));
+            if !self.document.features.contains_key(&candidate) {
+                return candidate;
+            }
+            suffix += 1;
         }
     }
 
@@ -692,15 +700,17 @@ impl NativeModelingSession {
         let mut modifier_tip = base_tip;
         let mut visited_modifiers = 0usize;
         loop {
-            let next = [FILLET_ID, CHAMFER_ID].into_iter().find_map(|id| {
-                let node = self.document.features.get(&FeatureId::new(id))?;
-                let source = match &node.definition {
-                    FeatureDefinition::Fillet { source, .. } | FeatureDefinition::Chamfer { source, .. } => source,
-                    _ => return None,
-                };
-                (source == &modifier_tip).then_some(node)
-            });
-            let Some(node) = next else { break; };
+            let next_nodes: Vec<_> = self.document.features.values().filter(|node| {
+                match &node.definition {
+                    FeatureDefinition::Fillet { source, .. }
+                    | FeatureDefinition::Chamfer { source, .. } => source == &modifier_tip,
+                    _ => false,
+                }
+            }).collect();
+            if next_nodes.len() > 1 {
+                return Err("同一实体特征不能分叉添加多个 Fillet/Chamfer；请按当前 Body 末端顺序串联。".into());
+            }
+            let Some(node) = next_nodes.first().copied() else { break; };
             if node.body != body.id || node.id == modifier_tip {
                 return Err("圆角/倒角特征的 Body 或依赖关系无效".into());
             }
@@ -708,8 +718,9 @@ impl NativeModelingSession {
             expected_order.push(modifier_tip.clone());
             visited_modifiers += 1;
         }
-        let modifier_count = (if self.document.features.contains_key(&FeatureId::new(FILLET_ID)) { 1 } else { 0 })
-            + (if self.document.features.contains_key(&FeatureId::new(CHAMFER_ID)) { 1 } else { 0 });
+        let modifier_count = self.document.features.values().filter(|node| {
+            matches!(node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. })
+        }).count();
         if visited_modifiers != modifier_count {
             return Err("Fillet/Chamfer 必须依次引用前一个实体特征，不能形成断链或分叉。".into());
         }
