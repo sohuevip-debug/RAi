@@ -692,6 +692,63 @@ mod tests {
     }
 
     #[test]
+    fn feature_output_cache_reuses_unchanged_nodes_and_invalidates_dependents() {
+        let body_id = BodyId::new("body-cache");
+        let sketch_id = FeatureId::new("sketch-cache");
+        let extrude_id = FeatureId::new("extrude-cache");
+        let sketch = SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![
+                SketchEntity { id: "bottom".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 0.0], end: [10.0, 0.0] } },
+                SketchEntity { id: "right".into(), geometry: SketchEntityGeometry::Line { start: [10.0, 0.0], end: [10.0, 8.0] } },
+                SketchEntity { id: "top".into(), geometry: SketchEntityGeometry::Line { start: [10.0, 8.0], end: [0.0, 8.0] } },
+                SketchEntity { id: "left".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 8.0], end: [0.0, 0.0] } },
+            ],
+            constraints: Vec::new(),
+        };
+        let mut document = CadDocument::new("cache-test", "Cache test", CadLengthUnit::Millimeter);
+        document.bodies.insert(body_id.clone(), Body {
+            id: body_id.clone(), name: "Body".into(), tip: Some(extrude_id.clone()),
+        });
+        document.features.insert(sketch_id.clone(), FeatureNode {
+            id: sketch_id.clone(), body: body_id.clone(), name: "Sketch".into(),
+            definition: FeatureDefinition::Sketch { sketch },
+            suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+        document.features.insert(extrude_id.clone(), FeatureNode {
+            id: extrude_id.clone(), body: body_id, name: "Extrude".into(),
+            definition: FeatureDefinition::Extrude {
+                profile: sketch_id,
+                distance: ParameterValue::Scalar { value: 10.0, unit: ParameterUnit::Millimeter },
+                symmetric: false,
+            },
+            suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+
+        let mut cache = FeatureOutputCache::default();
+        let first = recompute_document_with_cache(&document, &mut cache).unwrap();
+        assert!(first.is_valid());
+        assert_eq!(cache.stats(), FeatureOutputCacheStats { hits: 0, misses: 2, retained_outputs: 2 });
+
+        let second = recompute_document_with_cache(&document, &mut cache).unwrap();
+        assert!(second.is_valid());
+        assert_eq!(cache.stats(), FeatureOutputCacheStats { hits: 2, misses: 0, retained_outputs: 2 });
+
+        let FeatureDefinition::Extrude { distance, .. } =
+            &mut document.features.get_mut(&extrude_id).unwrap().definition else {
+                panic!("expected Extrude definition");
+            };
+        *distance = ParameterValue::Scalar { value: 12.0, unit: ParameterUnit::Millimeter };
+        let edited = recompute_document_with_cache(&document, &mut cache).unwrap();
+        assert!(edited.is_valid());
+        assert_eq!(cache.stats(), FeatureOutputCacheStats { hits: 1, misses: 1, retained_outputs: 2 });
+        assert!(edited.volume() > second.volume());
+
+        cache.clear();
+        assert_eq!(cache.stats(), FeatureOutputCacheStats::default());
+    }
+
+    #[test]
     fn revolve_feature_rebuilds_through_the_registered_occt_evaluator() {
         let body_id = BodyId::new("body-main");
         let sketch_id = FeatureId::new("sketch-profile");
