@@ -1000,45 +1000,21 @@ impl NativeModelingSession {
         let Some((is_fillet, _)) = self.modifier_parameter(feature_id)? else {
             return Err("指定特征不是可编辑的 Fillet/Chamfer".into());
         };
-        let before = self.document.clone();
-        let result = (|| {
-            {
-                let node = self.document.features.get_mut(feature_id).ok_or("修饰特征不存在")?;
-                match &mut node.definition {
-                    FeatureDefinition::Fillet { radius, .. } => {
-                        *radius = ParameterValue::Scalar { value: value_mm, unit: ParameterUnit::Millimeter };
-                        node.name = format!("圆角（R {value_mm:.3} mm）");
-                    }
-                    FeatureDefinition::Chamfer { distance, .. } => {
-                        *distance = ParameterValue::Scalar { value: value_mm, unit: ParameterUnit::Millimeter };
-                        node.name = format!("倒角（{value_mm:.3} mm）");
-                    }
-                    _ => return Err("指定特征不是 Fillet/Chamfer".into()),
-                }
-                node.state = FeatureState::Dirty;
-                node.last_error = None;
+        let node = self.document.features.get(feature_id).ok_or("修饰特征不存在")?;
+        let mut definition = node.definition.clone();
+        match &mut definition {
+            FeatureDefinition::Fillet { radius, .. } => {
+                *radius = ParameterValue::Scalar { value: value_mm, unit: ParameterUnit::Millimeter };
             }
-            let affected = self.document.mark_dirty_from(feature_id)
-                .map_err(|error| error.to_string())?;
-            self.document.revision = self.document.revision.saturating_add(1);
-            self.document.validate().map_err(|error| error.to_string())?;
-            self.validate_supported_document()?;
-            let solid = self.rebuild_current_solid().map_err(|error| {
-                format!("{} 修改后，下游特征重算失败；未自动替换边引用：{error}",
-                    if is_fillet { "Fillet" } else { "Chamfer" })
-            })?;
-            for id in affected {
-                if let Some(node) = self.document.features.get_mut(&id) {
-                    node.state = FeatureState::UpToDate;
-                    node.last_error = None;
-                }
+            FeatureDefinition::Chamfer { distance, .. } => {
+                *distance = ParameterValue::Scalar { value: value_mm, unit: ParameterUnit::Millimeter };
             }
-            Ok(solid)
-        })();
-        match result {
-            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
-            Err(error) => { self.document = before; Err(error) }
+            _ => return Err("指定特征不是 Fillet/Chamfer".into()),
         }
+        self.edit_feature_definition(feature_id, definition).map_err(|error| {
+            format!("{} 修改后，下游特征重算失败；未自动替换边引用：{error}",
+                if is_fillet { "Fillet" } else { "Chamfer" })
+        })
     }
 
     /// Update the terminal modifier parameter without changing its captured edge references.
@@ -1304,31 +1280,21 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
             return self.create_profile_extrusion(points, depth);
         }
         self.validate_supported_document()?;
-        let before = self.document.clone();
-        let result = (|| {
-            let sketch_node = self.document.features.get_mut(&FeatureId::new(SKETCH_ID)).ok_or("找不到草图轮廓特征")?;
-            let FeatureDefinition::Sketch { sketch } = &mut sketch_node.definition else {
-                return Err("草图特征类型不匹配".to_string());
-            };
-            *sketch = polygon_sketch(&points)?;
-            sketch_node.name = format!("草图（{} 边轮廓）", points.len());
-            sketch_node.state = FeatureState::UpToDate;
-            sketch_node.last_error = None;
-            let extrude_node = self.document.features.get_mut(&FeatureId::new(EXTRUDE_ID)).ok_or("找不到拉伸特征")?;
-            let FeatureDefinition::Extrude { distance, .. } = &mut extrude_node.definition else {
-                return Err("拉伸特征类型不匹配".to_string());
-            };
-            *distance = ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter };
-            extrude_node.state = FeatureState::UpToDate;
-            extrude_node.last_error = None;
-            self.document.revision = self.document.revision.saturating_add(1);
-            self.document.validate().map_err(|error| error.to_string())?;
-            self.rebuild_current_solid()
-        })();
-        match result {
-            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
-            Err(error) => { self.document = before; Err(error) }
-        }
+        let sketch_id = FeatureId::new(SKETCH_ID);
+        let extrude_id = FeatureId::new(EXTRUDE_ID);
+        let extrude_node = self.document.features.get(&extrude_id).ok_or("找不到拉伸特征")?;
+        let FeatureDefinition::Extrude { profile, symmetric, .. } = &extrude_node.definition else {
+            return Err("拉伸特征类型不匹配".into());
+        };
+        let extrusion = FeatureDefinition::Extrude {
+            profile: profile.clone(),
+            distance: ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter },
+            symmetric: *symmetric,
+        };
+        self.edit_feature_definitions(vec![
+            (sketch_id, FeatureDefinition::Sketch { sketch: polygon_sketch(&points)? }),
+            (extrude_id, extrusion),
+        ])
     }
 
     pub fn edit_sketch_extrusion(&mut self, sketch: SketchDefinition, depth: f64) -> Result<Solid, String> {
@@ -1338,31 +1304,21 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
             return self.create_sketch_extrusion(sketch, depth);
         }
         self.validate_supported_document()?;
-        let before = self.document.clone();
-        let result = (|| {
-            let sketch_node = self.document.features.get_mut(&FeatureId::new(SKETCH_ID)).ok_or("找不到草图轮廓特征")?;
-            let FeatureDefinition::Sketch { sketch: target } = &mut sketch_node.definition else {
-                return Err("草图特征类型不匹配".to_string());
-            };
-            *target = sketch.clone();
-            sketch_node.name = format!("草图（{} 个曲线实体）", sketch.entities.len());
-            sketch_node.state = FeatureState::UpToDate;
-            sketch_node.last_error = None;
-            let extrude_node = self.document.features.get_mut(&FeatureId::new(EXTRUDE_ID)).ok_or("找不到拉伸特征")?;
-            let FeatureDefinition::Extrude { distance, .. } = &mut extrude_node.definition else {
-                return Err("拉伸特征类型不匹配".to_string());
-            };
-            *distance = ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter };
-            extrude_node.state = FeatureState::UpToDate;
-            extrude_node.last_error = None;
-            self.document.revision = self.document.revision.saturating_add(1);
-            self.document.validate().map_err(|error| error.to_string())?;
-            self.rebuild_current_solid()
-        })();
-        match result {
-            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
-            Err(error) => { self.document = before; Err(error) }
-        }
+        let sketch_id = FeatureId::new(SKETCH_ID);
+        let extrude_id = FeatureId::new(EXTRUDE_ID);
+        let extrude_node = self.document.features.get(&extrude_id).ok_or("找不到拉伸特征")?;
+        let FeatureDefinition::Extrude { profile, symmetric, .. } = &extrude_node.definition else {
+            return Err("拉伸特征类型不匹配".into());
+        };
+        let extrusion = FeatureDefinition::Extrude {
+            profile: profile.clone(),
+            distance: ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter },
+            symmetric: *symmetric,
+        };
+        self.edit_feature_definitions(vec![
+            (sketch_id, FeatureDefinition::Sketch { sketch }),
+            (extrude_id, extrusion),
+        ])
     }
 
     pub fn open_profile_document(path: &std::path::Path) -> Result<(Self, Solid), String> {
@@ -1380,30 +1336,26 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
             return self.create_rectangle_extrusion(parameters);
         }
         self.validate_supported_document()?;
-        let before = self.document.clone();
-        let result = (|| {
-            let sketch_node = self.document.features.get_mut(&FeatureId::new(SKETCH_ID)).ok_or("找不到矩形草图特征")?;
-            let FeatureDefinition::Sketch { sketch } = &mut sketch_node.definition else {
-                return Err("草图特征类型不匹配".to_string());
-            };
-            *sketch = rectangle_sketch(parameters.width, parameters.height);
-            sketch_node.state = FeatureState::UpToDate;
-            sketch_node.last_error = None;
-            let extrude_node = self.document.features.get_mut(&FeatureId::new(EXTRUDE_ID)).ok_or("找不到拉伸特征")?;
-            let FeatureDefinition::Extrude { distance, .. } = &mut extrude_node.definition else {
-                return Err("拉伸特征类型不匹配".to_string());
-            };
-            *distance = ParameterValue::Scalar { value: parameters.depth, unit: ParameterUnit::Millimeter };
-            extrude_node.state = FeatureState::UpToDate;
-            extrude_node.last_error = None;
-            self.document.revision = self.document.revision.saturating_add(1);
-            self.document.validate().map_err(|error| error.to_string())?;
-            self.rebuild_current_solid()
-        })();
-        match result {
-            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
-            Err(error) => { self.document = before; Err(error) }
-        }
+        let sketch_id = FeatureId::new(SKETCH_ID);
+        let extrude_id = FeatureId::new(EXTRUDE_ID);
+        let extrude_node = self.document.features.get(&extrude_id).ok_or("找不到拉伸特征")?;
+        let FeatureDefinition::Extrude { profile, symmetric, .. } = &extrude_node.definition else {
+            return Err("拉伸特征类型不匹配".into());
+        };
+        let extrusion = FeatureDefinition::Extrude {
+            profile: profile.clone(),
+            distance: ParameterValue::Scalar {
+                value: parameters.depth,
+                unit: ParameterUnit::Millimeter,
+            },
+            symmetric: *symmetric,
+        };
+        self.edit_feature_definitions(vec![
+            (sketch_id, FeatureDefinition::Sketch {
+                sketch: rectangle_sketch(parameters.width, parameters.height),
+            }),
+            (extrude_id, extrusion),
+        ])
     }
 
     pub fn undo(&mut self) -> Result<Option<Solid>, String> {
