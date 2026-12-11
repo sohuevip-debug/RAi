@@ -1160,12 +1160,12 @@ impl RaiApp {
     }
 
     fn commit_native_fillet(&mut self) {
-        if self.native_selected_edge_indices.is_empty() {
+        if self.native_selected_edge_references.is_empty() {
             self.status = "请先在原生实体上选择一条或多条边。".into();
             return;
         }
-        let count = self.native_selected_edge_indices.len();
-        match self.native_modeling.create_fillet(&self.native_selected_edge_indices, self.native_fillet_radius) {
+        let count = self.native_selected_edge_references.len();
+        match self.native_modeling.create_fillet_from_references(&self.native_selected_edge_references, self.native_fillet_radius) {
             Ok(solid) => {
                 self.apply_native_solid(solid);
                 self.current_file = None;
@@ -1181,12 +1181,12 @@ impl RaiApp {
     }
 
     fn commit_native_chamfer(&mut self) {
-        if self.native_selected_edge_indices.is_empty() {
+        if self.native_selected_edge_references.is_empty() {
             self.status = "请先在原生实体上选择一条或多条边。".into();
             return;
         }
-        let count = self.native_selected_edge_indices.len();
-        match self.native_modeling.create_chamfer(&self.native_selected_edge_indices, self.native_chamfer_distance) {
+        let count = self.native_selected_edge_references.len();
+        match self.native_modeling.create_chamfer_from_references(&self.native_selected_edge_references, self.native_chamfer_distance) {
             Ok(solid) => {
                 self.apply_native_solid(solid);
                 self.current_file = None;
