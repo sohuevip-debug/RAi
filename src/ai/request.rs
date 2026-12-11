@@ -21,6 +21,14 @@ impl LengthUnit {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CircularPocketParameters {
+    pub center_x_mm: f64,
+    pub center_y_mm: f64,
+    pub radius_mm: f64,
+    pub depth_mm: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ModelingIntent {
     RectangularExtrusion { width_mm: f64, height_mm: f64, depth_mm: f64 },
@@ -28,6 +36,10 @@ pub enum ModelingIntent {
         width_mm: f64, height_mm: f64, depth_mm: f64,
         hole_radius_mm: f64, pocket_depth_mm: f64,
         hole_center_x_mm: f64, hole_center_y_mm: f64,
+    },
+    RectangularExtrusionWithMultiplePockets {
+        width_mm: f64, height_mm: f64, depth_mm: f64,
+        pockets: Vec<CircularPocketParameters>,
     },
     FilletSelectedEdges { radius_mm: f64 },
     ChamferSelectedEdges { distance_mm: f64 },
