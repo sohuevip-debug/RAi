@@ -931,6 +931,7 @@ struct RaiApp {
     native_profile_text: String,
     native_pocket_profile_text: String,
     native_pocket_depth: f64,
+    native_pocket_through_all: bool,
     native_pocket_edit_feature_id: Option<String>,
     native_pattern_edit_feature_id: Option<String>,
     native_pattern_profile_text: String,
@@ -1032,6 +1033,7 @@ impl RaiApp {
             native_profile_text: "0,0\n80,0\n80,55\n0,55".into(),
             native_pocket_profile_text: "L,-10,-10,10,-10\nL,10,-10,10,10\nL,10,10,-10,10\nL,-10,10,-10,-10".into(),
             native_pocket_depth: 10.0,
+            native_pocket_through_all: false,
             native_pocket_edit_feature_id: None,
             native_pattern_edit_feature_id: None,
             native_pattern_profile_text: String::new(),
@@ -1430,6 +1432,8 @@ impl RaiApp {
             self.native_modeling.edit_pocket_feature(
                 &cad::FeatureId::new(feature_id), sketch, self.native_pocket_depth,
             )
+        } else if self.native_pocket_through_all {
+            self.native_modeling.create_through_all_pocket(sketch)
         } else {
             self.native_modeling.create_pocket(sketch, self.native_pocket_depth)
         };
@@ -1567,6 +1571,8 @@ impl RaiApp {
                     self.native_pocket_profile_text = self.native_modeling.pocket_profile_text(&pocket_id)?;
                     let (_, depth) = self.native_modeling.pocket_parameters(&pocket_id)?;
                     self.native_pocket_depth = depth;
+                    self.native_pocket_through_all = self.native_modeling.pocket_extent(&pocket_id)?
+                        == cad::PocketExtent::ThroughAll;
                     self.native_pocket_edit_feature_id = Some(pocket_id.0);
                     Ok("选中 Pocket 的草图与深度已载入编辑器")
                 })(),
@@ -4172,9 +4178,11 @@ impl eframe::App for RaiApp {
                             .desired_width(ui.available_width())
                             .hint_text("L,-10,-10,10,-10\nL,10,-10,10,10\nL,10,10,-10,10\nL,-10,10,-10,-10"));
                         ui.horizontal(|ui| {
+                            ui.checkbox(&mut self.native_pocket_through_all, "贯穿目标实体（Through All）");
                             ui.label("切除深度");
-                            ui.add(egui::DragValue::new(&mut self.native_pocket_depth)
-                                .speed(0.5).range(0.001..=1_000_000.0).suffix(" mm"));
+                            ui.add_enabled(!self.native_pocket_through_all,
+                                egui::DragValue::new(&mut self.native_pocket_depth)
+                                    .speed(0.5).range(0.001..=1_000_000.0).suffix(" mm"));
                             let can_create_or_edit_pocket =
                                 self.native_pocket_edit_feature_id.is_some()
                                 || self.native_modeling.can_append_pocket();
