@@ -20,6 +20,18 @@ use cad_ir_consumer::{
     consume as consume_ir_document, ConsumedExactGeometry, ConsumedModelRef, ConsumedScene,
 };
 
+const MODEL_FILE_FILTER_EXTENSIONS: &[&str] = &[
+    "step", "stp", "rvt", "rvm", "nwd", "nwc", "vue", "glb", "gltf", "sldprt", "sldasm",
+];
+
+const INTERCHANGE_EXTENSIONS: &[&str] = &[
+    "rvt", "rvm", "nwd", "nwc", "vue", "glb", "gltf", "sldprt", "sldasm",
+];
+
+fn is_interchange_extension(extension: &str) -> bool {
+    INTERCHANGE_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
+}
+
 /// Apply an IR placed-instance transform to a local OCCT solid for STEP export.
 /// STEP output is millimetre-based here; unsupported affine transforms are rejected
 /// instead of silently exporting local-space or distorted geometry.
@@ -2205,7 +2217,7 @@ impl RaiApp {
 
     fn open_step(&mut self) {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("三维模型", &["step", "stp", "rvt", "rvm", "nwd", "nwc", "vue", "glb", "gltf", "sldprt", "sldasm"])
+            .add_filter("三维模型", MODEL_FILE_FILTER_EXTENSIONS)
             .pick_file()
         else { return; };
         self.open_model_path(path);
@@ -2230,7 +2242,7 @@ impl RaiApp {
         }
         self.current_file = Some(path.clone());
         let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
-        if extension == "rvt" || extension == "rvm" || extension == "nwd" || extension == "nwc" || extension == "vue" || extension == "glb" || extension == "gltf" || extension == "sldprt" || extension == "sldasm" {
+        if is_interchange_extension(&extension) {
             self.open_interchange(path);
             return;
         }
@@ -5669,6 +5681,23 @@ mod model_tree_tests {
         let mut item = model(hierarchy, name);
         item.hierarchy_keys = keys.iter().map(|key| (*key).to_string()).collect();
         item
+    }
+
+    #[test]
+    fn model_file_picker_and_interchange_dispatch_share_supported_extensions() {
+        for extension in INTERCHANGE_EXTENSIONS {
+            assert!(MODEL_FILE_FILTER_EXTENSIONS.contains(extension));
+            assert!(is_interchange_extension(extension));
+            assert!(is_interchange_extension(&extension.to_ascii_uppercase()));
+        }
+        for extension in ["step", "stp"] {
+            assert!(MODEL_FILE_FILTER_EXTENSIONS.contains(&extension));
+            assert!(!is_interchange_extension(extension));
+        }
+        for unsupported in ["rwd", "ipt", "iam", "obj", "ifc"] {
+            assert!(!MODEL_FILE_FILTER_EXTENSIONS.contains(&unsupported));
+            assert!(!is_interchange_extension(unsupported));
+        }
     }
 
     #[test]
