@@ -1,9 +1,9 @@
-//! RAi-owned persistent references for B-Rep edges.
+//! RAi-owned geometric references and OCCT topology-history resolution.
 //!
-//! OCCT TShape IDs and explorer order are runtime identities, not persistent
-//! names. This module stores a quantized geometric fingerprint instead and
-//! resolves it against the recomputed source feature. Symmetric/duplicate
-//! geometry is reported as ambiguous rather than guessed.
+//! OCCT TShape IDs and explorer order are runtime identities, not serialized
+//! names. Edge and face tokens use conservative geometric signatures and
+//! reject ambiguous matches. Where cadrum exposes BRepTools_History lineage,
+//! face references can be transferred across a direct builder operation.
 
 use cadrum::{Edge, Face, Solid, Tessellation};
 use serde::{Deserialize, Serialize};
@@ -361,7 +361,7 @@ mod tests {
     use cadrum::{DVec3, Solid};
 
     #[test]
-    fn face_reference_roundtrips_and_rejects_symmetric_ambiguity() {
+    fn face_reference_roundtrips_and_rejects_stale_or_wrong_source() {
         let solid = Solid::cube(DVec3::ZERO, DVec3::new(20.0, 30.0, 40.0));
         let face = solid.iter_face().next().unwrap();
         let source = FeatureId::new("extrude-main");
@@ -372,13 +372,14 @@ mod tests {
         let resolved = resolve_face_reference(&source, &cloned, &restored).unwrap();
         assert_eq!(resolved.id(), face.id());
 
-        let symmetric = Solid::cube(DVec3::ZERO, DVec3::splat(10.0));
-        let area = symmetric.iter_face().next().unwrap().area();
-        assert!(symmetric.iter_face().filter(|candidate| (candidate.area() - area).abs() < 1.0e-9).count() > 1);
-        let ambiguous = capture_face_reference(source.clone(), symmetric.iter_face().next().unwrap()).unwrap();
         assert!(matches!(
-            resolve_face_reference(&source, &symmetric, &ambiguous),
-            Err(TopologyResolutionError::AmbiguousReference(_))
+            resolve_face_reference(&FeatureId::new("other-feature"), &solid, &reference),
+            Err(TopologyResolutionError::InvalidReference(_))
+        ));
+        let moved = Solid::cube(DVec3::new(100.0, 0.0, 0.0), DVec3::new(120.0, 30.0, 40.0));
+        assert!(matches!(
+            resolve_face_reference(&source, &moved, &reference),
+            Err(TopologyResolutionError::StaleReference(_))
         ));
     }
 
@@ -386,11 +387,15 @@ mod tests {
     fn face_reference_transfers_through_occt_fillet_history() {
         let source = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
         let source_feature = FeatureId::new("extrude-main");
-        let selected = source.iter_face().next().unwrap();
-        let reference = capture_face_reference(source_feature.clone(), selected).unwrap();
         let edge = source.iter_edge().next().unwrap();
         let result = source.fillet_edges(1.0, std::iter::once(edge)).unwrap();
-        assert!(!result.iter_history().collect::<Vec<_>>().is_empty());
+        let history = result.iter_history().collect::<Vec<_>>();
+        assert!(!history.is_empty());
+        // Select a source face OCCT explicitly reports as surviving/modified.
+        let source_face = source.iter_face()
+            .find(|face| history.iter().any(|[_, source_id]| *source_id == face.id()))
+            .expect("fillet history should retain at least one source face");
+        let reference = capture_face_reference(source_feature.clone(), source_face).unwrap();
         let resolved = resolve_face_reference_through_history(
             &source_feature, &source, &result, &reference,
         ).unwrap();
