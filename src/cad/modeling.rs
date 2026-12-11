@@ -84,6 +84,16 @@ pub struct DatumPlaneTreeEntry {
     pub referenced_sketches: Vec<FeatureId>,
 }
 
+/// Stable Body-level projection for the model tree and Body selector.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyTreeEntry {
+    pub id: BodyId,
+    pub name: String,
+    pub tip: Option<FeatureId>,
+    pub feature_count: usize,
+    pub is_active: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeatureDeletionPlan {
     pub target: FeatureId,
@@ -209,6 +219,62 @@ impl NativeModelingSession {
         Ok(plan.ordered_features.into_iter()
             .filter(|id| self.document.features.get(id).is_some_and(|node| &node.body == body_id))
             .collect())
+    }
+
+    pub fn body_tree_entries(&self) -> Vec<BodyTreeEntry> {
+        self.document.bodies.values().map(|body| BodyTreeEntry {
+            id: body.id.clone(),
+            name: body.name.clone(),
+            tip: body.tip.clone(),
+            feature_count: self.document.features.values()
+                .filter(|feature| feature.body == body.id).count(),
+            is_active: self.active_body_id() == Some(&body.id),
+        }).collect()
+    }
+
+    /// Body-scoped Feature Tree projection. Unlike the legacy single-body
+    /// inspector, this read model works on a multi-Body document and preserves
+    /// document dependency order without flattening Body ownership.
+    pub fn feature_tree_snapshot_for_body(&self, body_id: &BodyId) -> Result<FeatureTreeSnapshot, String> {
+        let body = self.document.bodies.get(body_id)
+            .ok_or_else(|| format!("Body '{}' 不存在。", body_id.0))?;
+        let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
+        let mut ordered = plan.ordered_features;
+        ordered.extend(plan.skipped_suppressed);
+        let body_order: Vec<_> = ordered.into_iter()
+            .filter(|id| self.document.features.get(id).is_some_and(|node| &node.body == body_id))
+            .collect();
+        let mut depths = std::collections::HashMap::<FeatureId, usize>::new();
+        let mut entries = Vec::with_capacity(body_order.len());
+        for (ordinal, id) in body_order.iter().enumerate() {
+            let node = self.document.features.get(id)
+                .ok_or_else(|| format!("Feature Tree 引用了不存在的特征：{}", id.0))?;
+            let dependencies = node.definition.dependencies();
+            let depth = dependencies.iter()
+                .filter_map(|dependency| depths.get(dependency))
+                .map(|parent_depth| parent_depth.saturating_add(1))
+                .max().unwrap_or(0);
+            depths.insert(id.clone(), depth);
+            let downstream = body_order.iter().filter(|candidate| {
+                self.document.features.get(*candidate).is_some_and(|other| {
+                    other.definition.dependencies().iter().any(|dependency| dependency == id)
+                })
+            }).cloned().collect();
+            entries.push(FeatureTreeEntry {
+                id: id.clone(), name: node.name.clone(),
+                kind: Self::feature_kind_label(&node.definition), ordinal, depth,
+                dependencies, downstream, state: node.state,
+                last_error: node.last_error.clone(),
+                is_body_tip: body.tip.as_ref() == Some(id),
+                is_suppressed: node.suppressed,
+            });
+        }
+        Ok(FeatureTreeSnapshot {
+            document_revision: self.document.revision,
+            body_id: body.id.clone(), body_tip: body.tip.clone(),
+            recompute_cache: self.recompute_cache_stats(),
+            entries, construction_planes: self.datum_plane_tree_entries(),
+        })
     }
 
     /// Creates a persistent construction plane in the native document.
