@@ -92,6 +92,51 @@ pub fn plan_from_text_with_selection(
             selected_topology: selected_edges,
         });
     }
+    if ["圆柱", "圆形拉伸", "圆柱拉伸", "cylinder", "circular extrusion"].iter().any(|needle| lower.contains(needle)) {
+        let global_unit = parse_global_unit(&lower);
+        let radius = if ["直径", "diameter", "dia"].iter().any(|key| lower.contains(key)) {
+            dimension_mm(source, &["直径", "diameter", "dia"], global_unit, "圆柱直径")? * 0.5
+        } else {
+            dimension_mm(source, &["半径", "radius"], global_unit, "圆柱半径")?
+        };
+        let depth = dimension_mm(source, &["拉伸深度", "深度", "depth", "height", "高度", "高"], global_unit, "拉伸深度")?;
+        if !radius.is_finite() || radius <= 0.0 || radius > 500_000.0 {
+            return Err(PlanError::OutOfRange("圆柱半径"));
+        }
+        if !depth.is_finite() || depth <= 0.0 || depth > 1_000_000.0 {
+            return Err(PlanError::OutOfRange("圆柱拉伸深度"));
+        }
+        let volume = std::f64::consts::PI * radius * radius * depth;
+        let sketch = SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![SketchEntity {
+                id: "ai-cylinder-profile".into(),
+                geometry: SketchEntityGeometry::Circle {
+                    center: [0.0, 0.0],
+                    radius: ParameterValue::Scalar { value: radius, unit: ParameterUnit::Millimeter },
+                },
+            }],
+            constraints: Vec::new(),
+        };
+        return Ok(FeaturePlan {
+            request: ModelingRequest {
+                source_text: source.to_string(),
+                intent: ModelingIntent::CircularExtrusion { radius_mm: radius, depth_mm: depth },
+                assumptions: vec![
+                    "在全局 XY 平面创建以原点为中心的精确圆形草图，再沿 +Z 拉伸。".into(),
+                    "直径输入会换算为半径；所有长度统一换算为毫米。".into(),
+                    "未推断材料、配合、公差或工程标准；最终形体以隔离 OCCT B-Rep 预览为准。".into(),
+                ],
+            },
+            feature_steps: vec![
+                format!("创建圆形 Sketch：半径 {:.3} mm（直径 {:.3} mm）", radius, radius * 2.0),
+                format!("沿 +Z 拉伸 {:.3} mm", depth),
+                "校验 OCCT B-Rep 有效性和实体体积".into(),
+            ],
+            volume_mm3: volume,
+            selected_topology: Vec::new(),
+        });
+    }
     if !["长方体", "矩形拉伸", "矩形 拉伸", "box", "rectangular extrusion"]
         .iter().any(|needle| lower.contains(needle)) { return Err(PlanError::UnsupportedIntent); }
     let global_unit = parse_global_unit(&lower);
@@ -1073,6 +1118,31 @@ mod tests {
     }
 
     #[test]
+    fn parses_cylinder_extrusion_and_builds_native_sketch_command() {
+        let plan = plan_from_text("圆柱 直径=40mm 拉伸深度=75mm").unwrap();
+        assert!(matches!(&plan.request.intent,
+            ModelingIntent::CircularExtrusion { radius_mm, depth_mm }
+                if (*radius_mm - 20.0).abs() < f64::EPSILON && (*depth_mm - 75.0).abs() < f64::EPSILON));
+        let commands = plan.to_plan().commands;
+        assert_eq!(commands.len(), 1);
+        assert!(matches!(&commands[0], CadCommand::CreateSketchExtrusion { depth_mm, sketch }
+            if *depth_mm == 75.0 && matches!(&sketch.entities[0].geometry,
+                SketchEntityGeometry::Circle { center, radius }
+                    if *center == [0.0, 0.0] && matches!(radius, ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if *value == 20.0))));
+        assert!((plan.volume_mm3 - std::f64::consts::PI * 20.0 * 20.0 * 75.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn parses_cylinder_radius_and_global_units_without_guessing() {
+        let plan = plan_from_text("单位=cm 圆柱 半径=1.5 高度=8").unwrap();
+        assert!(matches!(&plan.request.intent,
+            ModelingIntent::CircularExtrusion { radius_mm, depth_mm }
+                if *radius_mm == 15.0 && *depth_mm == 80.0));
+        assert!(plan_from_text("圆柱 直径=40 拉伸深度=75mm").is_err());
+        assert!(plan_from_text("圆柱 直径=40mm 拉伸深度=0mm").is_err());
+    }
+
+    #[test]
     fn rejects_unsupported_intent() {
         assert_eq!(plan_from_text("创建一个齿轮").unwrap_err(), PlanError::UnsupportedIntent);
     }
@@ -1096,6 +1166,22 @@ impl FeaturePlan {
     /// Compile the reviewed intent into an ordered native command plan.
     pub fn to_plan(&self) -> CadPlan {
         let commands = match &self.request.intent {
+            ModelingIntent::CircularExtrusion { radius_mm, depth_mm } => vec![
+                CadCommand::CreateSketchExtrusion {
+                    sketch: SketchDefinition {
+                        plane: SketchPlane::GlobalXy,
+                        entities: vec![SketchEntity {
+                            id: "ai-cylinder-profile".into(),
+                            geometry: SketchEntityGeometry::Circle {
+                                center: [0.0, 0.0],
+                                radius: ParameterValue::Scalar { value: *radius_mm, unit: ParameterUnit::Millimeter },
+                            },
+                        }],
+                        constraints: Vec::new(),
+                    },
+                    depth_mm: *depth_mm,
+                },
+            ],
             ModelingIntent::RectangularExtrusion { width_mm, height_mm, depth_mm } => vec![
                 CadCommand::CreateRectangularExtrusion {
                     parameters: crate::cad::modeling::RectExtrudeParameters {
