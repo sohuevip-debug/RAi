@@ -956,6 +956,7 @@ struct RaiApp {
     native_selected_datum_plane_id: Option<String>,
     native_datum_offset_text: String,
     native_datum_rotation_text: String,
+    native_datum_name_text: String,
     native_feature_rename_id: Option<String>,
     native_feature_rename_text: String,
     native_cascade_delete_preview: Option<String>,
@@ -1061,6 +1062,7 @@ impl RaiApp {
             native_selected_datum_plane_id: None,
             native_datum_offset_text: String::new(),
             native_datum_rotation_text: String::new(),
+            native_datum_name_text: String::new(),
             native_feature_rename_id: None,
             native_feature_rename_text: String::new(),
             native_cascade_delete_preview: None,
@@ -4515,6 +4517,7 @@ impl eframe::App for RaiApp {
         let mut delete_selected_native_terminal_feature = false;
         let mut commit_datum_plane_attachment: Option<String> = None;
         let mut delete_datum_plane: Option<String> = None;
+        let mut rename_datum_plane: Option<String> = None;
         let mut set_native_modifier_suppression: Option<(bool, String)> = None;
         let mut preview_cascade_delete_target: Option<String> = None;
         let mut confirm_cascade_delete_target: Option<String> = None;
@@ -4690,6 +4693,7 @@ impl eframe::App for RaiApp {
                             ui.horizontal(|ui| {
                                 if ui.selectable_label(selected, format!("▱ {}", plane.name)).clicked() {
                                     self.native_selected_datum_plane_id = Some(plane.id.clone());
+                                    self.native_datum_name_text = plane.name.clone();
                                     if let Some(attachment) = self.native_modeling.document.datum_plane_attachments.get(&plane.id) {
                                         self.native_datum_offset_text = format!("{:.6}", attachment.offset_mm);
                                         self.native_datum_rotation_text = format!("{:.6}", attachment.rotation_degrees);
@@ -4712,6 +4716,13 @@ impl eframe::App for RaiApp {
                                 ui.separator();
                                 ui.strong(format!("基准面属性 · {}", plane.name));
                                 ui.label(format!("ID：{id}"));
+                                ui.horizontal(|ui| {
+                                    ui.label("名称");
+                                    ui.text_edit_singleline(&mut self.native_datum_name_text);
+                                    if ui.button("重命名").clicked() {
+                                        rename_datum_plane = Some(id.clone());
+                                    }
+                                });
                                 if let Some(attachment) = self.native_modeling.document.datum_plane_attachments.get(&id) {
                                     ui.label(format!("父基准面：{}", attachment.parent_id));
                                     ui.horizontal(|ui| {
@@ -4964,6 +4975,16 @@ impl eframe::App for RaiApp {
                     Err(error) => self.status = format!("基准面更新失败，模型保持原状：{error}"),
                 },
                 Err(_) => self.status = "偏移和角度必须是有效数字。".into(),
+            }
+            self.log(self.status.clone());
+        }
+        if let Some(id) = rename_datum_plane {
+            match self.native_modeling.rename_datum_plane(&id, self.native_datum_name_text.trim()) {
+                Ok(()) => {
+                    self.current_file = None;
+                    self.status = format!("基准面 {id} 已重命名；几何坐标和依赖关系保持不变。");
+                }
+                Err(error) => self.status = format!("基准面重命名失败：{error}"),
             }
             self.log(self.status.clone());
         }
