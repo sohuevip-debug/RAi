@@ -2865,6 +2865,36 @@ mod tests {
     }
 
     #[test]
+    fn revolve_supports_translated_oblique_placed_sketch_plane() {
+        let mut session = NativeModelingSession::new();
+        let mut sketch = crate::cad::parse_profile_text(
+            "L,10,0,30,0\\nL,30,0,30,20\\nL,30,20,10,20\\nL,10,20,10,0"
+        ).unwrap();
+        sketch.plane = SketchPlane::Placed {
+            origin: [5.0, 0.0, 7.0],
+            u_axis: [1.0, 0.0, 0.0],
+            v_axis: [0.0, 0.0, 1.0],
+        };
+        let axis = AxisReference {
+            origin: [5.0, 0.0, 7.0],
+            direction: [0.0, 0.0, 1.0],
+        };
+        let solid = session.create_revolve(sketch, axis, 360.0).unwrap();
+        assert!(solid.is_valid());
+        let expected = std::f64::consts::PI * (30.0_f64.powi(2) - 10.0_f64.powi(2)) * 20.0;
+        assert!((solid.volume() - expected).abs() < expected * 1.0e-6);
+        let json = session.document.to_json().unwrap();
+        let restored = NativeModelingSession {
+            document: CadDocument::from_json(&json).unwrap(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            output_cache: std::cell::RefCell::new(super::super::evaluator::FeatureOutputCache::default()),
+        };
+        let rebuilt = restored.rebuild_current_solid().unwrap();
+        assert!((rebuilt.volume() - solid.volume()).abs() < 1.0e-5);
+    }
+
+    #[test]
     fn revolve_edit_is_transactional_and_undo_redo_rebuilds_geometry() {
         let mut session = NativeModelingSession::new();
         let profile = |outer: f64| crate::cad::parse_profile_text(&format!(
