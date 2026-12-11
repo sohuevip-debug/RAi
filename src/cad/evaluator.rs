@@ -1021,6 +1021,32 @@ mod tests {
     }
 
     #[test]
+    fn axis_aligned_datum_plane_extrusions_are_native_occt_solids() {
+        for (plane, expected_axis) in [
+            (SketchPlane::GlobalXy, DVec3::Z),
+            (SketchPlane::GlobalYz, DVec3::X),
+            (SketchPlane::GlobalZx, DVec3::Y),
+        ] {
+            let sketch = SketchDefinition {
+                plane,
+                entities: vec![
+                    SketchEntity { id: "a".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 0.0], end: [10.0, 0.0] } },
+                    SketchEntity { id: "b".into(), geometry: SketchEntityGeometry::Line { start: [10.0, 0.0], end: [10.0, 8.0] } },
+                    SketchEntity { id: "c".into(), geometry: SketchEntityGeometry::Line { start: [10.0, 8.0], end: [0.0, 8.0] } },
+                    SketchEntity { id: "d".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 8.0], end: [0.0, 0.0] } },
+                ],
+                constraints: Vec::new(),
+            };
+            let solid = CadrumKernel.extrude_sketch(&sketch, 12.0).unwrap();
+            assert!(solid.is_valid());
+            assert!((solid.volume() - 960.0).abs() < 1.0e-6);
+            let [minimum, maximum] = solid.bounding_box();
+            let extents = maximum - minimum;
+            assert!((extents.dot(expected_axis).abs() - 12.0).abs() < 1.0e-6);
+        }
+    }
+
+    #[test]
     fn revolve_feature_rebuilds_through_the_registered_occt_evaluator() {
         let body_id = BodyId::new("body-main");
         let sketch_id = FeatureId::new("sketch-profile");
