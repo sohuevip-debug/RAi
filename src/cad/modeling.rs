@@ -1778,6 +1778,37 @@ mod tests {
     }
 
     #[test]
+    fn terminal_pattern_suppression_preserves_history_and_supports_undo_redo() {
+        let mut session = NativeModelingSession::new();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 100.0, height: 40.0, depth: 20.0,
+        }).unwrap();
+        let seed = SketchDefinition { plane: SketchPlane::GlobalXy, entities: vec![SketchEntity {
+            id: "seed-hole".into(),
+            geometry: SketchEntityGeometry::Circle {
+                center: [-20.0, 0.0],
+                radius: ParameterValue::Scalar { value: 3.0, unit: ParameterUnit::Millimeter },
+            },
+        }], constraints: Vec::new() };
+        let patterned = session.create_linear_pocket_pattern(seed, 10.0, 3, 20.0, [1.0, 0.0]).unwrap();
+        let pattern_id = FeatureId::new("linear-pocket-pattern");
+        let suppressed = session.set_terminal_pattern_suppressed(true).unwrap();
+        assert!(suppressed.is_valid());
+        assert!((suppressed.volume() - base.volume()).abs() < 1.0e-6);
+        assert!(session.document.features[&pattern_id].suppressed);
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref(), Some(&FeatureId::new(EXTRUDE_ID)));
+        let restored = session.set_terminal_pattern_suppressed(false).unwrap();
+        assert!(restored.is_valid());
+        assert!((restored.volume() - patterned.volume()).abs() < 1.0e-6);
+        assert!(!session.document.features[&pattern_id].suppressed);
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref(), Some(&pattern_id));
+        assert!(session.undo().unwrap().unwrap().is_valid());
+        assert!(session.document.features[&pattern_id].suppressed);
+        assert!(session.redo().unwrap().unwrap().is_valid());
+        assert!(!session.document.features[&pattern_id].suppressed);
+    }
+
+    #[test]
     fn linear_pattern_parameters_edit_recompute_and_undo_redo() {
         let mut session = NativeModelingSession::new();
         session.create_rectangle_extrusion(RectExtrudeParameters { width: 100.0, height: 40.0, depth: 20.0 }).unwrap();
