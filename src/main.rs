@@ -1101,6 +1101,7 @@ impl RaiApp {
     }
 
     fn apply_native_solid(&mut self, solid: Solid) {
+        self.native_modifier_edit_feature_id = None;
         let bounds = solid.bounding_box();
         let volume = solid.volume();
         let area = solid.area();
