@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::feature::{BodyId, FeatureDefinition, FeatureId, FeatureNode};
+use super::sketch::{DatumPlane, SketchPlane};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -38,6 +39,8 @@ pub struct CadDocument {
     pub name: String,
     pub revision: u64,
     pub length_unit: CadLengthUnit,
+    #[serde(default)]
+    pub datum_planes: BTreeMap<String, DatumPlane>,
     #[serde(default)]
     pub bodies: BTreeMap<BodyId, Body>,
     #[serde(default)]
@@ -83,6 +86,7 @@ impl CadDocument {
             name: name.into(),
             revision: 0,
             length_unit,
+            datum_planes: BTreeMap::new(),
             bodies: BTreeMap::new(),
             features: BTreeMap::new(),
         }
@@ -119,6 +123,12 @@ impl CadDocument {
         if self.id.trim().is_empty() || self.name.trim().is_empty() {
             return Err(fail("DOCUMENT_IDENTITY_INVALID", "Document ID and name must not be empty.".into()));
         }
+        for (id, plane) in &self.datum_planes {
+            if id != &plane.id {
+                return Err(fail("DATUM_PLANE_ID_MISMATCH", format!("Datum Plane map key '{}' does not match its ID '{}'.", id, plane.id)));
+            }
+            plane.validate().map_err(|message| fail("DATUM_PLANE_INVALID", format!("Datum Plane '{}': {message}", id)))?;
+        }
         for (id, body) in &self.bodies {
             if id != &body.id || id.0.trim().is_empty() || body.name.trim().is_empty() {
                 return Err(fail("BODY_IDENTITY_INVALID", format!("Body map key or identity is invalid: '{}'.", id.0)));
@@ -149,6 +159,13 @@ impl CadDocument {
                 return Err(fail("FEATURE_BODY_MISSING", format!("Feature '{}' references missing body '{}'.", id.0, feature.body.0)));
             }
             feature.definition.validate().map_err(|message| fail("FEATURE_DEFINITION_INVALID", format!("Feature '{}': {message}", id.0)))?;
+            if let FeatureDefinition::Sketch { sketch } = &feature.definition {
+                if let SketchPlane::Datum(datum_id) = &sketch.plane {
+                    if !self.datum_planes.contains_key(datum_id) {
+                        return Err(fail("DATUM_PLANE_MISSING", format!("Sketch '{}' references missing Datum Plane '{}'.", id.0, datum_id)));
+                    }
+                }
+            }
             let mut dependencies = HashSet::new();
             for dependency in feature.definition.dependencies() {
                 if !dependencies.insert(dependency.clone()) {
