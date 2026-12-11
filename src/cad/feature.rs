@@ -94,6 +94,14 @@ pub struct TopologyReference {
     pub persistent_name: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PocketExtent {
+    #[default]
+    Blind,
+    ThroughAll,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum FeatureDefinition {
@@ -115,6 +123,8 @@ pub enum FeatureDefinition {
         target: FeatureId,
         profile: FeatureId,
         depth: ParameterValue,
+        #[serde(default)]
+        extent: PocketExtent,
     },
     LinearPocketPattern { target: FeatureId, profile: FeatureId, depth: ParameterValue, count: u32, spacing: ParameterValue, direction: [f64; 2] },
     CircularPocketPattern { target: FeatureId, profile: FeatureId, depth: ParameterValue, count: u32, center: [f64; 2] },
