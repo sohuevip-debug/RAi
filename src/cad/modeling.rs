@@ -3266,6 +3266,9 @@ mod tests {
         };
         let initial = session.create_sketch_extrusion(sketch, 12.0).unwrap();
         assert!((initial.volume() - 960.0).abs() < 1.0e-6);
+        let tree_planes = session.datum_plane_tree_entries();
+        assert_eq!(tree_planes.len(), 1);
+        assert_eq!(tree_planes[0].referenced_sketches, vec![FeatureId::new(SKETCH_ID)]);
         assert!(session.delete_datum_plane("datum-oblique").is_err());
         let original_bounds = initial.bounding_box();
 
