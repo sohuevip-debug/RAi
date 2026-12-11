@@ -321,9 +321,12 @@ downstream feature outputs rather than reusing stale OCCT geometry.
 operations for datum planes. Deletion is refused while any sketch references
 the plane; edits participate in Undo/Redo and rebuild the affected model.
 Datum planes are currently document construction objects rather than
-solid-producing FeatureNodes. Parent-normal offset attachments are supported;
-angular attachments and references attached to persistent OCCT faces/edges
-remain future work.
+solid-producing FeatureNodes. Parent-normal offset and in-plane angular attachments are supported. Child
+planes inherit their parent's resolved frame, apply a signed normal offset,
+then rotate their local X/Y axes around the inherited normal. Attachment
+offsets and angles are persisted, validated as finite values, and default to
+zero degrees when loading documents written before angular attachments.
+`create_offset_datum_plane` remains the zero-angle compatibility API; `create_angled_offset_datum_plane` and `update_datum_plane_attachment` create and edit the combined relationship transactionally. Parent edits propagate through attachment chains and invalidate dependent Sketch outputs. Persistent OCCT face/edge attachments remain future work.
 
 
 ### Datum Plane construction tree projection
