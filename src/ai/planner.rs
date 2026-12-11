@@ -190,7 +190,7 @@ mod tests {
         };
         let plan = plan_from_text_with_selection("圆角 半径=2mm", &[reference.clone()]).unwrap();
         assert_eq!(plan.feature_steps.len(), 1);
-        assert!(matches!(plan.request.intent, ModelingIntent::FilletSelectedEdges { radius_mm: 2.0 }));
+        assert!(matches!(&plan.request.intent, ModelingIntent::FilletSelectedEdges { radius_mm } if (*radius_mm - 2.0).abs() < f64::EPSILON));
         assert_eq!(plan.to_plan().commands, vec![CadCommand::CreateFillet { edges: vec![reference], radius_mm: 2.0 }]);
     }
 
@@ -202,7 +202,7 @@ mod tests {
             persistent_name: "edge:test:2".into(),
         };
         let plan = plan_from_text_with_selection("倒角 距离=0.2cm", &[reference]).unwrap();
-        assert!(matches!(plan.request.intent, ModelingIntent::ChamferSelectedEdges { distance_mm: 2.0 }));
+        assert!(matches!(&plan.request.intent, ModelingIntent::ChamferSelectedEdges { distance_mm } if (*distance_mm - 2.0).abs() < f64::EPSILON));
     }
 
     #[test]
