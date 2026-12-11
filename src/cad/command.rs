@@ -523,4 +523,45 @@ mod tests {
         assert_eq!(session.document.bodies.len(), 2);
     }
 
+    #[test]
+    fn pocket_and_boolean_operations_share_one_ordered_body_history() {
+        use crate::cad::sketch::{SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane};
+        let rectangle = |id: &str, x0: f64, y0: f64, x1: f64, y1: f64| SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![
+                SketchEntity { id: format!("{id}-0"), geometry: SketchEntityGeometry::Line { start: [x0, y0], end: [x1, y0] } },
+                SketchEntity { id: format!("{id}-1"), geometry: SketchEntityGeometry::Line { start: [x1, y0], end: [x1, y1] } },
+                SketchEntity { id: format!("{id}-2"), geometry: SketchEntityGeometry::Line { start: [x1, y1], end: [x0, y1] } },
+                SketchEntity { id: format!("{id}-3"), geometry: SketchEntityGeometry::Line { start: [x0, y1], end: [x0, y0] } },
+            ],
+            constraints: Vec::new(),
+        };
+        let plan = CadPlan::new(vec![
+            CadCommand::CreateRectangularExtrusion {
+                parameters: RectExtrudeParameters { width: 80.0, height: 55.0, depth: 35.0 },
+            },
+            CadCommand::CreateBooleanFromSketch {
+                tool_sketch: rectangle("cut-a", 10.0, 10.0, 20.0, 20.0),
+                tool_depth_mm: 12.0,
+                operation: super::super::feature::BooleanOperation::Cut,
+            },
+            CadCommand::CreatePocket { sketch: rectangle("pocket-b", 30.0, 15.0, 40.0, 25.0), depth_mm: 8.0 },
+            CadCommand::CreateBooleanFromSketch {
+                tool_sketch: rectangle("cut-c", 50.0, 10.0, 60.0, 20.0),
+                tool_depth_mm: 12.0,
+                operation: super::super::feature::BooleanOperation::Cut,
+            },
+        ]).unwrap();
+        let mut session = NativeModelingSession::new();
+        let preview = plan.preview(&session).unwrap();
+        assert_eq!(preview.steps.len(), 4);
+        assert!(preview.steps[1].volume_mm3 < preview.steps[0].volume_mm3);
+        assert!(preview.steps[2].volume_mm3 < preview.steps[1].volume_mm3);
+        assert!(preview.steps[3].volume_mm3 < preview.steps[2].volume_mm3);
+        let result = plan.apply_preview(&mut session, &preview).unwrap();
+        assert!(result.is_valid());
+        assert_eq!(session.document.bodies.len(), 3);
+        assert_eq!(session.document.bodies[&crate::cad::BodyId::new("body-main")].tip, Some(crate::cad::FeatureId::new("boolean-main-2")));
+    }
+
 }
