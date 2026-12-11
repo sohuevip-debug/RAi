@@ -60,6 +60,14 @@ pub struct DatumPlane {
     pub v_axis: [f64; 3],
 }
 
+/// Parametric relationship for a document-owned Datum Plane.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DatumPlaneAttachment {
+    pub parent_id: String,
+    /// Signed distance along the parent plane's positive normal, in document units (mm).
+    pub offset_mm: f64,
+}
+
 impl DatumPlane {
     pub fn validate(&self) -> Result<(), String> {
         if self.id.trim().is_empty() || self.name.trim().is_empty() {
