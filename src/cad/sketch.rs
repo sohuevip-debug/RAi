@@ -66,6 +66,10 @@ pub struct DatumPlaneAttachment {
     pub parent_id: String,
     /// Signed distance along the parent plane's positive normal, in document units (mm).
     pub offset_mm: f64,
+    /// Rotation of the child plane's local X/Y axes around the parent normal, in degrees.
+    /// Defaults to zero when loading documents created before angular attachments.
+    #[serde(default)]
+    pub rotation_degrees: f64,
 }
 
 impl DatumPlane {
