@@ -215,3 +215,11 @@ The cache is process-local and uses a versioned in-process fingerprint; it is no
 - Added CadCommand::CreateLoft and a transactional NativeModelingSession::create_loft path. It creates one Body, N independent Sketch features, and one terminal Loft feature; preview remains isolated, apply commits only after valid OCCT output, and Undo restores the prior document.
 - The current first slice accepts GlobalXY closed profiles with explicit 3D offsets and requires at least two distinct adjacent section placements. Curved profile edges are supported only to the extent the existing profile builder supports them. Arbitrary datum-plane transforms and adding Loft into an existing Body history remain follow-up work.
 - Added kernel and command regression tests for a three-section tapered square loft, preview isolation, apply, Body Tip, and Undo. Tests have not been executed; no build or test was run.
+
+### AI Planner integration for Loft
+
+- Added a typed `LoftedRectangularSections` modeling intent and strict dimension grammar. Example: `放样 截面1宽=40mm 截面1高=30mm 截面1Z=0mm 截面2宽=25mm 截面2高=20mm 截面2Z=30mm`.
+- Supports 2–8 sequentially numbered rectangular sections, explicit units (`mm`, `cm`, `m`), signed global Z coordinates, and optional `直纹` mode. Missing units, duplicate fields, incomplete sections, invalid dimensions, and non-increasing Z positions are rejected rather than guessed.
+- Planner compiles the intent into one `CadCommand::CreateLoft` with centered closed rectangular Sketch profiles and explicit section offsets. The UI displays every section and the estimated trapezoidal-integral volume before the isolated OCCT preview/apply flow.
+- The volume shown in the plan is an estimate; OCCT preview remains authoritative for the actual B-Rep and volume. This grammar currently creates centered rectangular sections only; arbitrary section profiles and datum-plane orientation remain future work.
+- Added parser tests for command compilation, preview, missing units, invalid section ordering, unit conversion, signed Z offsets, and duplicate dimensions. Tests have not been executed.
