@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use super::{
     document::{Body, CadDocument, CadLengthUnit, FeatureState},
-    feature::{AxisReference, BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, TopologyReference, TopologyReferenceKind},
+    feature::{AxisReference, BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, PocketExtent, TopologyReference, TopologyReferenceKind},
     topology::capture_edge_reference,
     sketch::{DatumPlane, DatumPlaneAttachment, SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
     profile::{evaluate_profile, polygon_points, polygon_sketch, profile_to_text, validate_polygon},
@@ -805,6 +805,19 @@ impl NativeModelingSession {
     }
 
     pub fn create_pocket(&mut self, sketch: SketchDefinition, depth: f64) -> Result<Solid, String> {
+        self.create_pocket_with_extent(sketch, depth, PocketExtent::Blind)
+    }
+
+    pub fn create_through_all_pocket(&mut self, sketch: SketchDefinition) -> Result<Solid, String> {
+        self.create_pocket_with_extent(sketch, 1.0, PocketExtent::ThroughAll)
+    }
+
+    fn create_pocket_with_extent(
+        &mut self,
+        sketch: SketchDefinition,
+        depth: f64,
+        extent: PocketExtent,
+    ) -> Result<Solid, String> {
         validate_depth(depth)?;
         let resolved_sketch = self.resolve_sketch_plane(&sketch)?;
         evaluate_profile(&resolved_sketch)?;
@@ -839,6 +852,7 @@ impl NativeModelingSession {
                 definition: FeatureDefinition::Pocket {
                     target: target_id, profile: pocket_sketch_id,
                     depth: ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter },
+                    extent,
                 },
                 suppressed: false, state: FeatureState::UpToDate, last_error: None,
             });
@@ -1083,7 +1097,7 @@ impl NativeModelingSession {
         evaluate_profile(&sketch)?;
         self.validate_supported_document()?;
         let pocket_node = self.document.features.get(pocket_id).ok_or("找不到指定 Pocket 特征")?;
-        let FeatureDefinition::Pocket { target, profile, .. } = &pocket_node.definition else {
+        let FeatureDefinition::Pocket { target, profile, extent, .. } = &pocket_node.definition else {
             return Err("指定特征不是 Pocket".into());
         };
         let sketch_id = profile.clone();
@@ -1091,6 +1105,7 @@ impl NativeModelingSession {
             target: target.clone(),
             profile: sketch_id.clone(),
             depth: ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter },
+            extent: *extent,
         };
         self.edit_feature_definitions(vec![
             (sketch_id, FeatureDefinition::Sketch { sketch }),
@@ -2121,7 +2136,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
                 return Err("加工特征必须属于主 Body 且不能被抑制。".into());
             }
             match &operation.definition {
-                FeatureDefinition::Pocket { target, profile, depth } => {
+                FeatureDefinition::Pocket { target, profile, depth, .. } => {
                     let target_node = self.document.features.get(target).ok_or("Pocket 目标不存在")?;
                     let profile_node = self.document.features.get(profile).ok_or("Pocket 草图不存在")?;
                     if target_node.body != primary_body.id || profile_node.body != primary_body.id
@@ -2248,7 +2263,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
             if pocket_node.body != body.id || pocket_node.suppressed {
                 return Err("Pocket 的 Body 归属无效，且当前不允许抑制 Pocket。".into());
             }
-            let FeatureDefinition::Pocket { target, profile, depth } = &pocket_node.definition else { unreachable!() };
+            let FeatureDefinition::Pocket { target, profile, depth, .. } = &pocket_node.definition else { unreachable!() };
             if target != &chain_tip || !pocket_profiles.insert(profile.clone()) {
                 return Err("Pocket 必须引用前一个实体特征和独立草图。".into());
             }
