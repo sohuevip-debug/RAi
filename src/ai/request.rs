@@ -41,6 +41,11 @@ pub enum ModelingIntent {
         width_mm: f64, height_mm: f64, depth_mm: f64,
         pockets: Vec<CircularPocketParameters>,
     },
+    RectangularExtrusionWithRectangularPocket {
+        width_mm: f64, height_mm: f64, depth_mm: f64,
+        pocket_width_mm: f64, pocket_height_mm: f64, pocket_depth_mm: f64,
+        center_x_mm: f64, center_y_mm: f64, angle_degrees: f64,
+    },
     RectangularExtrusionWithCounterborePocket {
         width_mm: f64, height_mm: f64, depth_mm: f64,
         pilot_radius_mm: f64, pilot_depth_mm: f64,
