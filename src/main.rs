@@ -4316,8 +4316,9 @@ impl eframe::App for RaiApp {
                                         let dependencies = entry.dependencies.iter().map(|id| id.0.as_str()).collect::<Vec<_>>();
                                         let downstream = entry.downstream.iter().map(|id| id.0.as_str()).collect::<Vec<_>>();
                                         ui.label(format!(
-                                            "{}{} [{}] 依赖：{}  下游：{}",
+                                            "{}{}{} [{}] 依赖：{}  下游：{}",
                                             if entry.is_body_tip { "★ " } else { "" },
+                                            if entry.is_suppressed { "[已抑制] " } else { "" },
                                             entry.name, entry.kind,
                                             if dependencies.is_empty() { "无".to_string() } else { dependencies.join(", ") },
                                             if downstream.is_empty() { "无".to_string() } else { downstream.join(", ") }
