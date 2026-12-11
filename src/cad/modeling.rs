@@ -1821,7 +1821,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         self.document.validate().map_err(|error| error.to_string())?;
         let primary_body = self.document.bodies.get(&BodyId::new(BODY_ID))
             .ok_or("Boolean 主 Body 不存在")?;
-        let mut boolean_nodes: Vec<_> = self.document.features.values().filter(|node| {
+        let boolean_nodes: Vec<_> = self.document.features.values().filter(|node| {
             matches!(&node.definition, FeatureDefinition::Boolean { .. })
         }).collect();
         if boolean_nodes.is_empty() {
@@ -1831,11 +1831,17 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
             return Err("每个 Boolean 操作必须对应一个独立工具 Body，且只能有一个主 Body。".into());
         }
 
-        // Follow the primary body's target chain rather than relying on HashMap order.
-        let mut chain_tip = match &boolean_nodes[0].definition {
-            FeatureDefinition::Boolean { target, .. } => target.clone(),
-            _ => unreachable!(),
-        };
+        // Find the first operation by locating the target that is not another Boolean result.
+        let boolean_ids: std::collections::HashSet<_> =
+            boolean_nodes.iter().map(|node| node.id.clone()).collect();
+        let mut roots = boolean_nodes.iter().filter_map(|node| match &node.definition {
+            FeatureDefinition::Boolean { target, .. } if !boolean_ids.contains(target) => Some(target.clone()),
+            _ => None,
+        });
+        let mut chain_tip = roots.next().ok_or("Boolean 历史缺少主实体起点。")?;
+        if roots.next().is_some() {
+            return Err("Boolean 历史存在多个起点，不能形成单一特征链。".into());
+        }
         let mut visited = std::collections::HashSet::new();
         let mut used_tools = std::collections::HashSet::new();
         loop {
@@ -1887,7 +1893,6 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
                 return Err(format!("Boolean 闭环尚未注册 '{}' 的求值器。", node.id.0));
             }
         }
-        boolean_nodes.clear();
         Ok(())
     }
 
