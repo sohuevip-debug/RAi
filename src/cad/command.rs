@@ -257,18 +257,19 @@ mod tests {
     fn rename_feature_command_previews_and_applies_without_changing_geometry() {
         let mut session = NativeModelingSession::new();
         let original = box_command().execute(&mut session).unwrap();
+        let original_name = session.document.features[&FeatureId::new("sketch-profile")].name.clone();
         let command = CadCommand::RenameFeature {
             feature_id: FeatureId::new("sketch-profile"),
             name: "主轮廓".into(),
         };
         let preview = command.preview(&session).unwrap();
         assert_eq!(preview.source_revision, session.document.revision);
-        assert_eq!(session.document.features[&FeatureId::new("sketch-profile")].name, "草图");
+        assert_eq!(session.document.features[&FeatureId::new("sketch-profile")].name, original_name);
         let result = command.execute(&mut session).unwrap();
         assert!((result.volume() - original.volume()).abs() < 1.0e-6);
         assert_eq!(session.document.features[&FeatureId::new("sketch-profile")].name, "主轮廓");
         assert!(session.undo().unwrap().unwrap().is_valid());
-        assert_eq!(session.document.features[&FeatureId::new("sketch-profile")].name, "草图");
+        assert_eq!(session.document.features[&FeatureId::new("sketch-profile")].name, original_name);
     }
 
     #[test]
