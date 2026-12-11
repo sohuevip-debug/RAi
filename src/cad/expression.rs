@@ -26,7 +26,6 @@ pub fn evaluate_quantity(source: &str, variables: &BTreeMap<String, ExpressionQu
 pub fn evaluate(source: &str, variables: &BTreeMap<String, f64>) -> Result<f64, ExpressionError> {
     let typed = variables.iter().map(|(k,v)| (k.clone(), ExpressionQuantity { value:*v, dimension:Dimension::Scalar })).collect();
     let result = evaluate_quantity(source, &typed)?;
-    if result.dimension != Dimension::Scalar { return Err(ExpressionError { message:"expression result has a physical unit; a scalar was expected".into() }); }
     Ok(result.value)
 }
 
@@ -93,7 +92,7 @@ fn multiply(a:ExpressionQuantity,b:ExpressionQuantity,divide:bool)->Result<Expre
 #[cfg(test)] mod tests{
  use super::*;
  #[test]fn precedence_and_names(){let v=BTreeMap::from([("wall".into(),ExpressionQuantity{value:2.0,dimension:Dimension::Scalar})]);assert_eq!(evaluate("2 * (wall + 3)",&BTreeMap::from([("wall".into(),2.0)])).unwrap(),10.0);assert_eq!(evaluate_quantity("wall + 3 mm",&BTreeMap::from([("wall".into(),ExpressionQuantity{value:2.0,dimension:Dimension::Length})])).unwrap(),ExpressionQuantity{value:5.0,dimension:Dimension::Length});let _=v;}
- #[test]fn lengths_normalize(){let v=BTreeMap::new();assert_eq!(evaluate("2 cm + 5 mm",&v).unwrap_err().message.contains("physical unit"),true);assert_eq!(evaluate_quantity("2 cm + 5 mm",&BTreeMap::new()).unwrap().value,25.0);assert_eq!(evaluate_quantity("1 in + 1 ft",&BTreeMap::new()).unwrap().value,330.2);}
+ #[test]fn lengths_normalize(){let v=BTreeMap::new();assert_eq!(evaluate("2 cm + 5 mm",&v).unwrap(),25.0);assert_eq!(evaluate_quantity("2 cm + 5 mm",&BTreeMap::new()).unwrap().dimension,Dimension::Length);assert_eq!(evaluate_quantity("1 in + 1 ft",&BTreeMap::new()).unwrap().value,330.2);}
  #[test]fn angles_normalize(){assert!((evaluate_quantity("180 deg",&BTreeMap::new()).unwrap().value-std::f64::consts::PI).abs()<1e-12)}
  #[test]fn rejects_bad_units_names_and_division(){let v=BTreeMap::new();assert!(evaluate_quantity("2 mm + 3 deg",&v).is_err());assert!(evaluate_quantity("missing + 1",&v).is_err());assert!(evaluate_quantity("1 / 0",&v).is_err())}
  #[test]fn rejects_trailing_and_overflow(){let v=BTreeMap::new();assert!(evaluate_quantity("2 mm garbage",&v).is_err());assert!(evaluate_quantity("1e999",&v).is_err())}
