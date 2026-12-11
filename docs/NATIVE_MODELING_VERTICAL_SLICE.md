@@ -141,6 +141,16 @@ Terminal Fillet/Chamfer features can be suppressed and restored without deleting
 Any active Fillet/Chamfer in the serial modifier chain can be edited by feature ID. Editing invalidates that node and all transitive dependents, then recomputes the complete graph. Downstream persistent edge references must resolve uniquely against the changed upstream solid; stale or ambiguous references cause full transaction rollback. RAi does not guess or silently rebind an edge.
 
 
+## Native Feature Tree and transactional edit core
+
+- Added a revision-stamped `FeatureTreeSnapshot` projection from the validated native dependency graph. Each entry exposes stable feature ID, kind/name, deterministic recompute ordinal, dependency depth, direct upstream/downstream edges, Body-tip status, suppression state, recompute state, and last error.
+- The desktop native feature history now consumes this snapshot rather than assembling an independent UI-only graph. Rows show dependency depth and Dirty / UpToDate / Suppressed / Failed state; the inspector shows node state, hierarchy depth, and document revision.
+- The legacy dependency-graph API is now a compatibility projection of the canonical Feature Tree snapshot, avoiding two independent graph-building implementations.
+- Added `NativeModelingSession::edit_feature_definition` and `edit_feature_definitions`. Single-node and compound edits share one transaction path: preserve feature kind/identity, validate definitions, mark the transitive dependency closure dirty, recompute the supported feature chain once, update feature states, and commit one undo snapshot only after a valid OCCT result. Any validation, stale topology, or kernel failure restores the accepted document and history.
+- Added `CadCommand::EditFeatureDefinition`, so native parameter edits can be previewed on an isolated session and applied through the same command-plan boundary used by creation commands.
+- Corrected suppressed terminal Pocket Pattern validation so its seed Sketch remains in the active graph while the suppressed pattern remains in history and Body.tip rolls back to the input solid. Suppressed nodes are now included in cascade-delete planning, and their persisted FeatureState is `Suppressed`.
+- Regression tests were added for single-feature edit, compound multi-feature edit, edit-command preview/apply, Feature Tree projection, suppressed-pattern state, and cascade deletion of a suppressed pattern. Tests have not been executed; no build or test was run.
+
 ## Native circular extrusion intent
 
 - The AI request grammar now accepts explicit cylinder/circular-extrusion prompts using either radius or diameter plus extrusion depth, with explicit mm/cm/m units (or one declared global unit).
