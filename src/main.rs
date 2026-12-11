@@ -1553,33 +1553,34 @@ impl RaiApp {
         };
         let axis = AxisReference {
             origin: [self.native_revolve_axis_x, self.native_revolve_axis_y, 0.0],
-            direction: [self.native_revolve_direction_x, self.native_revolve_direction_y, 0.0], sketch_local: None };
-        let result = if let Some(body_id) = self.native_modeling.active_body_id().cloned() {
-            if self.native_modeling.document.bodies.get(&body_id).is_some_and(|body| body.tip.is_none()) {
-                self.native_modeling.create_revolve_on_body(&body_id, sketch, axis, self.native_revolve_angle)
-                    .map(|_| self.native_modeling.current_body_solids())
-            } else {
-                self.native_modeling.edit_revolve_on_body(&body_id, sketch, axis, self.native_revolve_angle)
-                    .map(Ok)
-            }
-        } else if self.native_modeling.document.features.is_empty() {
-            self.native_modeling.create_revolve(sketch, axis, self.native_revolve_angle)
-        } else {
-            self.native_modeling.edit_revolve(sketch, axis, self.native_revolve_angle)
+            direction: [self.native_revolve_direction_x, self.native_revolve_direction_y, 0.0],
+            sketch_local: None,
         };
-        match result {
-            Ok(solids_result) => match solids_result {
-                Ok(solids) => {
-                    self.apply_native_body_solids(solids);
-                    self.current_file = None;
-                    self.status = format!("OCCT Revolve 已提交：旋转角度 {:.3}°；当前文档 {} 个 Body。",
-                        self.native_revolve_angle, self.models.len());
-                    self.log(self.status.clone());
+        let result: Result<std::collections::BTreeMap<cad::feature::BodyId, Solid>, String> =
+            if let Some(body_id) = self.native_modeling.active_body_id().cloned() {
+                if self.native_modeling.document.bodies.get(&body_id).is_some_and(|body| body.tip.is_none()) {
+                    self.native_modeling.create_revolve_on_body(&body_id, sketch, axis, self.native_revolve_angle)
+                        .and_then(|_| self.native_modeling.current_body_solids())
+                } else {
+                    self.native_modeling.edit_revolve_on_body(&body_id, sketch, axis, self.native_revolve_angle)
                 }
-                Err(error) => self.status = format!("Revolve 已提交但视图重建失败：{error}"),
-            },
+            } else if self.native_modeling.document.features.is_empty() {
+                self.native_modeling.create_revolve(sketch, axis, self.native_revolve_angle)
+                    .and_then(|_| self.native_modeling.current_body_solids())
+            } else {
+                self.native_modeling.edit_revolve(sketch, axis, self.native_revolve_angle)
+                    .and_then(|_| self.native_modeling.current_body_solids())
+            };
+        match result {
+            Ok(solids) => {
+                self.apply_native_body_solids(solids);
+                self.current_file = None;
+                self.status = format!("OCCT Revolve 已提交：旋转角度 {:.3}°；当前文档 {} 个 Body。",
+                    self.native_revolve_angle, self.models.len());
+                self.log(self.status.clone());
+            }
             Err(error) => {
-                self.status = format!("Revolve 创建失败，原模型保持不变：{error}");
+                self.status = format!("Revolve 创建或编辑失败，原模型保持不变：{error}");
                 self.log(self.status.clone());
             }
         }
