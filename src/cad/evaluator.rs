@@ -460,11 +460,11 @@ fn rotate_pattern_sketch(source: &SketchDefinition, center: [f64; 2], angle: f64
         match &mut entity.geometry {
             SketchEntityGeometry::Point { position } => rotate(position),
             SketchEntityGeometry::Line { start, end } => { rotate(start); rotate(end); }
-            SketchEntityGeometry::Circle { center: point, .. } | SketchEntityGeometry::Arc { center: point, .. } => {
+            SketchEntityGeometry::Circle { center: point, .. } => rotate(point),
+            SketchEntityGeometry::Arc { center: point, start_angle, end_angle, .. } => {
                 rotate(point);
-                if let SketchEntityGeometry::Arc { start_angle, end_angle, .. } = &mut entity.geometry {
-                    *start_angle += angle; *end_angle += angle;
-                }
+                *start_angle += angle;
+                *end_angle += angle;
             }
         }
     }
