@@ -24,6 +24,7 @@ pub enum CadCommand {
     CreateChamfer { edges: Vec<TopologyReference>, distance_mm: f64 },
     CreateShell { faces: Vec<TopologyReference>, thickness_mm: f64 },
     EditShellThickness { feature_id: FeatureId, thickness_mm: f64 },
+    EditPocket { feature_id: FeatureId, sketch: SketchDefinition, depth_mm: f64, extent: super::feature::PocketExtent },
     CreateBooleanFromSketch { tool_sketch: SketchDefinition, tool_depth_mm: f64, operation: BooleanOperation },
     CreateSweep { profile: SketchDefinition, path: SketchDefinition },
     CreateLoft { sections: Vec<SketchDefinition>, offsets: Vec<[f64; 3]>, ruled: bool },
@@ -46,6 +47,7 @@ impl CadCommand {
             Self::CreateChamfer { .. } => "倒角",
             Self::CreateShell { .. } => "抽壳",
             Self::EditShellThickness { .. } => "编辑抽壳壁厚",
+            Self::EditPocket { .. } => "编辑 Pocket",
             Self::CreateBooleanFromSketch { .. } => "布尔运算",
             Self::CreateSweep { .. } => "扫掠",
             Self::CreateLoft { .. } => "放样",
@@ -79,6 +81,7 @@ impl CadCommand {
                 session.create_chamfer_from_references(edges, *distance_mm),
             Self::CreateShell { faces, thickness_mm } => session.create_shell_from_references(faces, *thickness_mm),
             Self::EditShellThickness { feature_id, thickness_mm } => session.edit_shell_thickness(feature_id, *thickness_mm),
+            Self::EditPocket { feature_id, sketch, depth_mm, extent } => session.edit_pocket_feature_with_extent(feature_id, sketch.clone(), *depth_mm, *extent),
             Self::CreateBooleanFromSketch { tool_sketch, tool_depth_mm, operation } =>
                 session.create_boolean_from_sketch(tool_sketch.clone(), *tool_depth_mm, *operation),
             Self::CreateSweep { profile, path } =>
