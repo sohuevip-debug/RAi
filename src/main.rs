@@ -2613,11 +2613,36 @@ impl RaiApp {
         // is a flattened display polyline stream and cannot reliably preserve an
         // edge index when a degenerate edge has no tessellation points.
         let solid = model.solid.as_ref()?;
+        let mesh = self.meshes.get(model_index)?;
         let aspect = (rect.width() / rect.height().max(1.0)).max(0.01);
         let radius = self.model_bounds()
             .map(|(min, max)| (max - min).length() * 0.5)
             .unwrap_or(100.0).max(1.0);
         let (matrix, _) = self.camera.matrices(aspect as f64, radius);
+        // Compute the nearest visible surface hit at the cursor. Edges behind
+        // that surface are excluded so a click cannot accidentally select the
+        // back side of a solid through its front face.
+        let inverse = matrix.inverse();
+        let x = ((screen_pos.x - rect.left()) / rect.width()) * 2.0 - 1.0;
+        let y = 1.0 - ((screen_pos.y - rect.top()) / rect.height()) * 2.0;
+        let near = inverse * cadrum::glam::DVec4::new(x as f64, y as f64, 0.0, 1.0);
+        let far = inverse * cadrum::glam::DVec4::new(x as f64, y as f64, 1.0, 1.0);
+        let origin = near.truncate() / near.w;
+        let direction = (far.truncate() / far.w - origin).normalize();
+        if !ray_intersects_aabb(origin, direction, model.bounds[0], model.bounds[1]) {
+            return None;
+        }
+        let mut nearest_surface = f64::INFINITY;
+        for tri in 0..mesh.indices.len() / 3 {
+            let a = mesh.vertices[mesh.indices[tri * 3]];
+            let b = mesh.vertices[mesh.indices[tri * 3 + 1]];
+            let c = mesh.vertices[mesh.indices[tri * 3 + 2]];
+            if let Some(distance) = ray_triangle(origin, direction, a, b, c) {
+                nearest_surface = nearest_surface.min(distance);
+            }
+        }
+        let bounds_diagonal = (model.bounds[1] - model.bounds[0]).length();
+        let occlusion_tolerance = (bounds_diagonal * 0.005).max(1.0e-4);
         let project = |p: DVec3| -> Option<Pos2> {
             let clip = matrix * p.extend(1.0);
             if clip.w <= 1.0e-6 { return None; }
@@ -2646,6 +2671,14 @@ impl RaiApp {
                 } else { 0.0 };
                 let distance = screen_pos.distance(a + segment * t);
                 if distance < nearest {
+                    let world_point = pair[0].lerp(pair[1], t as f64);
+                    let edge_depth = (world_point - origin).dot(direction);
+                    if edge_depth <= 0.0
+                        || (nearest_surface.is_finite()
+                            && edge_depth > nearest_surface + occlusion_tolerance)
+                    {
+                        continue;
+                    }
                     nearest = distance;
                     selected = Some(edge_index);
                 }
