@@ -489,6 +489,65 @@ impl NativeModelingSession {
         }
     }
 
+    pub fn create_body_rectangle_extrusion(
+        &mut self, body_id: impl Into<String>, body_name: impl Into<String>,
+        parameters: RectExtrudeParameters,
+    ) -> Result<Solid, String> {
+        validate_parameters(parameters)?;
+        let body_id = BodyId::new(body_id);
+        let body_name = body_name.into();
+        if body_id.0.trim().is_empty() || body_name.trim().is_empty() {
+            return Err("Body ID 和名称不能为空。".into());
+        }
+        if self.document.bodies.contains_key(&body_id) {
+            return Err(format!("Body '{}' 已存在。", body_id.0));
+        }
+        let sketch_id = FeatureId::new(format!("{}-sketch", body_id.0));
+        let extrude_id = FeatureId::new(format!("{}-extrude", body_id.0));
+        if self.document.features.contains_key(&sketch_id) || self.document.features.contains_key(&extrude_id) {
+            return Err(format!("Body '{}' 的特征 ID 与现有文档冲突。", body_id.0));
+        }
+        let before = self.document.clone();
+        let result = (|| {
+            self.document.bodies.insert(body_id.clone(), Body {
+                id: body_id.clone(), name: body_name, tip: Some(extrude_id.clone()),
+            });
+            self.document.features.insert(sketch_id.clone(), FeatureNode {
+                id: sketch_id.clone(), body: body_id.clone(), name: format!("{} 草图", body_id.0),
+                definition: FeatureDefinition::Sketch {
+                    sketch: rectangle_sketch(parameters.width, parameters.height),
+                },
+                suppressed: false, state: FeatureState::Dirty, last_error: None,
+            });
+            self.document.features.insert(extrude_id.clone(), FeatureNode {
+                id: extrude_id, body: body_id.clone(), name: format!("{} 拉伸", body_id.0),
+                definition: FeatureDefinition::Extrude {
+                    profile: sketch_id,
+                    distance: ParameterValue::Scalar { value: parameters.depth, unit: ParameterUnit::Millimeter },
+                    symmetric: false,
+                },
+                suppressed: false, state: FeatureState::Dirty, last_error: None,
+            });
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            let mut solids = self.rebuild_current_body_solids()?;
+            solids.remove(&body_id).ok_or_else(|| format!("新建 Body '{}' 未产生 OCCT 实体。", body_id.0))
+        })();
+        match result {
+            Ok(solid) => {
+                self.undo.push(before);
+                self.redo.clear();
+                self.active_body_id = Some(body_id);
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                self.output_cache.borrow_mut().clear();
+                Err(error)
+            }
+        }
+    }
+
     pub fn create_rectangle_extrusion(&mut self, parameters: RectExtrudeParameters) -> Result<Solid, String> {
         validate_parameters(parameters)?;
         if !self.document.features.is_empty() || !self.document.bodies.is_empty() {
@@ -2385,6 +2444,16 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         Ok((session, solid, parameters))
     }
 
+    pub fn export_step_all_bodies(&self, path: &std::path::Path) -> Result<(), String> {
+        self.document.validate().map_err(|error| error.to_string())?;
+        if self.document.features.is_empty() { return Err("空文档没有可导出的实体".into()); }
+        let solids: Vec<_> = self.rebuild_current_body_solids()?.into_values().collect();
+        if solids.is_empty() { return Err("文档没有可导出的 Body 实体".into()); }
+        let mut file = std::fs::File::create(path).map_err(|error| format!("创建 STEP 文件失败：{error}"))?;
+        Solid::write_step(&solids, &mut file, Default::default())
+            .map_err(|error| format!("导出多 Body STEP 失败：{error:?}"))
+    }
+
     pub fn export_step(&self, path: &std::path::Path) -> Result<(), String> {
         self.validate_supported_document()?;
         if self.document.features.is_empty() { return Err("空文档没有可导出的实体".into()); }
@@ -2928,6 +2997,27 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
     pub fn current_solid(&self) -> Result<Solid, String> {
         self.validate_supported_document()?;
         self.rebuild_current_solid()
+    }
+
+    pub fn current_body_solids(&self) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
+        self.document.validate().map_err(|error| error.to_string())?;
+        super::evaluator::recompute_document_bodies_with_cache(
+            &self.document, &mut self.output_cache.borrow_mut(),
+        )
+    }
+
+    pub fn current_body_solid(&self, body_id: &BodyId) -> Result<Solid, String> {
+        if !self.document.bodies.contains_key(body_id) {
+            return Err(format!("Body '{}' 不存在。", body_id.0));
+        }
+        let mut solids = self.current_body_solids()?;
+        solids.remove(body_id).ok_or_else(|| format!("Body '{}' 没有可显示的末端实体。", body_id.0))
+    }
+
+    fn rebuild_current_body_solids(&self) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
+        super::evaluator::recompute_document_bodies_with_cache(
+            &self.document, &mut self.output_cache.borrow_mut(),
+        )
     }
 
     fn rebuild_current_solid(&self) -> Result<Solid, String> {

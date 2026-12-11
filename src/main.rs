@@ -1205,6 +1205,66 @@ impl RaiApp {
         self.fit_all();
     }
 
+    fn apply_native_body_solids(&mut self, solids: std::collections::BTreeMap<cad::feature::BodyId, Solid>) {
+        self.native_modifier_edit_feature_id = None;
+        self.models.clear();
+        self.face_details_by_model.clear();
+        for (body_id, solid) in solids {
+            let Some(body) = self.native_modeling.document.bodies.get(&body_id) else { continue; };
+            self.models.push(ModelItem {
+                hierarchy: vec!["RAi 原生零件".into(), body.name.clone()],
+                hierarchy_keys: vec!["rai-native-document".into(), body_id.0.clone()],
+                name: body.name.clone(),
+                bounds: solid.bounding_box(),
+                volume: solid.volume(),
+                area: solid.area(),
+                solid: Some(solid.clone()),
+                visible: true,
+                suppressed: false,
+            });
+            self.face_details_by_model.push(solid.iter_face().map(|face| (face.id(), FaceInfo {
+                area: face.area(), center: face.center(), ambiguous: false,
+            })).collect());
+        }
+        self.source_brep = None;
+        self.ir_document = None;
+        self.ir_model_refs.clear();
+        self.ir_model_solids.clear();
+        self.ir_solids_by_geometry.clear();
+        self.ir_exact_geometries.clear();
+        self.model_tree_cache = None;
+        self.selected_model = (!self.models.is_empty()).then_some(0);
+        self.selected_face = None;
+        self.selected_edge = None;
+        self.native_selected_edge_indices.clear();
+        self.native_selected_edge_references.clear();
+        self.native_selected_face_indices.clear();
+        self.native_selected_face_references.clear();
+        self.native_selected_feature_id = None;
+        self.native_cascade_delete_preview = None;
+        self.native_modifier_edit_feature_id = None;
+        self.current_file = None;
+        self.rebuild_mesh();
+        self.fit_all();
+    }
+
+    fn commit_native_new_body(&mut self) {
+        let ordinal = self.native_modeling.document.bodies.len().saturating_add(1);
+        let id = format!("body-part-{ordinal}");
+        let name = format!("实体 Body {ordinal}");
+        match self.native_modeling.create_body_rectangle_extrusion(id, name, self.native_parameters) {
+            Ok(_) => match self.native_modeling.current_body_solids() {
+                Ok(solids) => {
+                    self.apply_native_body_solids(solids);
+                    self.status = format!("已创建独立 Body；当前文档包含 {} 个 OCCT 实体。", self.models.len());
+                    self.log(self.status.clone());
+                }
+                Err(error) => self.status = format!("Body 创建后重算失败：{error}"),
+            },
+            Err(error) => self.status = format!("新建 Body 失败：{error}"),
+        }
+    }
+
     fn commit_native_extrusion(&mut self) {
         let creating_first_feature = self.native_modeling.document.features.is_empty();
         let result = if creating_first_feature {
@@ -1903,7 +1963,7 @@ impl RaiApp {
             .set_file_name("part.rai")
             .save_file()
         else { return; };
-        match self.native_modeling.save(&path) {
+        match self.native_modeling.save_document(&path) {
             Ok(()) => {
                 self.current_file = Some(path.clone());
                 self.status = format!("原生参数化文档已保存：{}", path.display());
@@ -1923,7 +1983,7 @@ impl RaiApp {
             .set_file_name("part.step")
             .save_file()
         else { return; };
-        match self.native_modeling.export_step(&path) {
+        match self.native_modeling.export_step_all_bodies(&path) {
             Ok(()) => {
                 self.status = format!("OCCT 精确 B-Rep 已导出：{}", path.display());
                 self.log(self.status.clone());
@@ -1940,13 +2000,13 @@ impl RaiApp {
             .add_filter("RAi 原生模型", &["rai"])
             .pick_file()
         else { return; };
-        match NativeModelingSession::open_profile_document(&path) {
-            Ok((session, solid)) => {
+        match NativeModelingSession::open_document(&path) {
+            Ok((session, solids)) => {
                 self.native_modeling = session;
-                self.apply_native_solid(solid);
+                self.apply_native_body_solids(solids);
                 self.sync_native_editors_from_document();
                 self.current_file = Some(path.clone());
-                self.status = format!("参数化轮廓文档已重建：{}", path.display());
+                self.status = format!("原生多 Body 参数化文档已重建：{} 个实体，{}", self.models.len(), path.display());
                 self.log(self.status.clone());
             }
             Err(error) => {
@@ -4364,7 +4424,8 @@ impl eframe::App for RaiApp {
                     ui.horizontal_wrapped(|ui| {
                         if ui.button("保存 .rai").clicked() { action = 4; }
                         if ui.button("打开 .rai").clicked() { action = 5; }
-                        if ui.add_enabled(!self.native_modeling.document.features.is_empty(), egui::Button::new("导出 STEP")).clicked() { action = 6; }
+                        if ui.add_enabled(!self.native_modeling.document.features.is_empty(), egui::Button::new("导出 STEP（全部 Body）")).clicked() { action = 6; }
+                        if ui.add_enabled(!self.native_modeling.document.features.is_empty(), egui::Button::new("新建独立 Body")).clicked() { action = 15; }
                     });
                     ui.separator();
                     if self.native_modeling.document.features.is_empty() {
@@ -4414,6 +4475,7 @@ impl eframe::App for RaiApp {
                 12 => self.commit_native_chamfer(),
                 13 => self.edit_selected_native_modifier(),
                 14 => self.delete_terminal_native_modifier(),
+                15 => self.commit_native_new_body(),
                 _ => {}
             }
         }
