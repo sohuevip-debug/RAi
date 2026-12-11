@@ -896,6 +896,36 @@ mod tests {
     use super::*;
     use crate::cad::modeling::NativeModelingSession;
     #[test]
+    fn parses_dimensioned_loft_sections_into_native_occt_command() {
+        let plan = plan_from_text("放样 截面1宽=40mm 截面1高=30mm 截面1Z=0mm 截面2宽=25mm 截面2高=20mm 截面2Z=30mm 截面3宽=12mm 截面3高=10mm 截面3Z=60mm").unwrap();
+        let ModelingIntent::LoftedRectangularSections { sections, ruled } = &plan.request.intent else { panic!("expected typed Loft intent"); };
+        assert_eq!(sections.len(), 3);
+        assert!(!ruled);
+        assert_eq!(sections[0].z_mm, 0.0);
+        assert_eq!(sections[2].width_mm, 12.0);
+        let commands = plan.to_plan().commands;
+        assert_eq!(commands.len(), 1);
+        assert!(matches!(&commands[0], CadCommand::CreateLoft { sections, offsets, ruled: false } if sections.len() == 3 && offsets == &vec![[0.0, 0.0, 0.0], [0.0, 0.0, 30.0], [0.0, 0.0, 60.0]]));
+        assert!(plan.volume_mm3 > 0.0);
+        assert!(plan.request.assumptions.iter().any(|item| item.contains("梯形积分")));
+        let preview = plan.to_plan().preview(&NativeModelingSession::new()).unwrap();
+        assert_eq!(preview.steps.len(), 1);
+        assert!(preview.steps[0].volume_mm3 > 0.0);
+    }
+
+    #[test]
+    fn loft_parser_rejects_missing_units_and_non_monotonic_sections() {
+        assert!(matches!(
+            plan_from_text("放样 截面1宽=40 截面1高=30mm 截面1Z=0mm 截面2宽=25mm 截面2高=20mm 截面2Z=30mm"),
+            Err(PlanError::MissingUnit(_))
+        ));
+        assert!(matches!(
+            plan_from_text("放样 截面1宽=40mm 截面1高=30mm 截面1Z=30mm 截面2宽=25mm 截面2高=20mm 截面2Z=10mm"),
+            Err(PlanError::OutOfRange(_))
+        ));
+    }
+
+    #[test]
     fn parses_linear_hole_pattern_into_one_native_pattern_feature() {
         let plan = plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 线性孔阵列 数量=4 间距=20mm 方向=X 起点X=-30mm 起点Y=0mm 孔半径=4mm 孔深=12mm").unwrap();
         let ModelingIntent::RectangularExtrusionWithMultiplePockets { pockets, .. } = &plan.request.intent else { panic!("expected typed linear pattern parameters"); };
