@@ -608,11 +608,12 @@ impl NativeModelingSession {
             .and_then(|body| body.tip.clone()).ok_or("原生主体没有有效末端实体特征")?;
         let target_node = self.document.features.get(&target_id).ok_or("Pocket 目标特征不存在")?;
         if !matches!(&target_node.definition,
-            FeatureDefinition::Extrude { .. } | FeatureDefinition::Pocket { .. } | FeatureDefinition::Boolean { .. })
-            || self.document.features.values().any(|node| matches!(
-                &node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. }
-            )) {
-            return Err("Pocket 只能串联在 Extrude、Pocket 或 Boolean 后；不能插入 Revolve/Fillet/Chamfer 修饰链。".into());
+            FeatureDefinition::Extrude { .. }
+                | FeatureDefinition::Pocket { .. }
+                | FeatureDefinition::Boolean { .. }
+                | FeatureDefinition::Fillet { .. }
+                | FeatureDefinition::Chamfer { .. }) {
+            return Err("Pocket 必须串联在当前主 Body 的有效实体特征之后。".into());
         }
         let before = self.document.clone();
         let result = (|| {
@@ -1821,7 +1822,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
     fn validate_boolean_document(&self) -> Result<(), String> {
         self.document.validate().map_err(|error| error.to_string())?;
         let primary_body = self.document.bodies.get(&BodyId::new(BODY_ID))
-            .ok_or("Boolean 主 Body 不存在")?;
+            .ok_or("加工历史主 Body 不存在")?;
         let boolean_nodes: Vec<_> = self.document.features.values().filter(|node| {
             matches!(&node.definition, FeatureDefinition::Boolean { .. })
         }).collect();
@@ -1832,15 +1833,31 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
             return Err("每个 Boolean 操作必须对应一个独立工具 Body，且只能有一个主 Body。".into());
         }
 
+        // Every material-changing feature advances one and only one primary
+        // Body history. Fillet/Chamfer are first-class OCCT operations here,
+        // not detached post-processing applied outside the feature graph.
         let operation_nodes: Vec<_> = self.document.features.values().filter(|node| {
-            matches!(&node.definition, FeatureDefinition::Boolean { .. } | FeatureDefinition::Pocket { .. })
+            matches!(&node.definition,
+                FeatureDefinition::Boolean { .. }
+                | FeatureDefinition::Pocket { .. }
+                | FeatureDefinition::Fillet { .. }
+                | FeatureDefinition::Chamfer { .. })
         }).collect();
         let operation_ids: std::collections::HashSet<_> =
             operation_nodes.iter().map(|node| node.id.clone()).collect();
-        let mut roots = operation_nodes.iter().filter_map(|node| match &node.definition {
-            FeatureDefinition::Boolean { target, .. } | FeatureDefinition::Pocket { target, .. }
-                if !operation_ids.contains(target) => Some(target.clone()),
-            _ => None,
+        let source_of = |definition: &FeatureDefinition| -> Option<&FeatureId> {
+            match definition {
+                FeatureDefinition::Boolean { target, .. }
+                | FeatureDefinition::Pocket { target, .. } => Some(target),
+                FeatureDefinition::Fillet { source, .. }
+                | FeatureDefinition::Chamfer { source, .. } => Some(source),
+                _ => None,
+            }
+        };
+        let mut roots = operation_nodes.iter().filter_map(|node| {
+            source_of(&node.definition)
+                .filter(|source| !operation_ids.contains(*source))
+                .cloned()
         });
         let mut chain_tip = roots.next().ok_or("加工历史缺少主实体起点。")?;
         if roots.next().is_some() {
@@ -1849,19 +1866,18 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         let mut visited = std::collections::HashSet::new();
         let mut used_tools = std::collections::HashSet::new();
         loop {
-            let next: Vec<_> = operation_nodes.iter().copied().filter(|node| match &node.definition {
-                FeatureDefinition::Boolean { target, .. } | FeatureDefinition::Pocket { target, .. } => target == &chain_tip,
-                _ => false,
+            let next: Vec<_> = operation_nodes.iter().copied().filter(|node| {
+                source_of(&node.definition).is_some_and(|source| source == &chain_tip)
             }).collect();
             if next.len() > 1 {
-                return Err("Pocket/Boolean 历史不能分叉；每次加工必须作用于上一步结果。".into());
+                return Err("Pocket/Boolean/Fillet/Chamfer 历史不能分叉，必须按 Body 末端顺序串联。".into());
             }
             let Some(operation) = next.first().copied() else { break; };
             if !visited.insert(operation.id.clone()) {
-                return Err("Pocket/Boolean 历史存在循环依赖。".into());
+                return Err("加工历史存在循环依赖。".into());
             }
             if operation.body != primary_body.id || operation.suppressed {
-                return Err("Pocket/Boolean 特征必须属于主 Body 且不能被抑制。".into());
+                return Err("加工特征必须属于主 Body 且不能被抑制。".into());
             }
             match &operation.definition {
                 FeatureDefinition::Pocket { target, profile, depth } => {
@@ -1899,15 +1915,37 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
                         return Err("Boolean 工具体必须引用同一工具 Body 内未抑制的 Sketch。".into());
                     }
                 }
+                FeatureDefinition::Fillet { source, radius, edges } => {
+                    if self.document.features.get(source).is_none_or(|node| node.body != primary_body.id) {
+                        return Err("Fillet 必须引用主 Body 的前一步实体。".into());
+                    }
+                    validate_modifier_references_for_source(edges, source)?;
+                    match radius {
+                        ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
+                            if value.is_finite() && *value > 0.0 => {}
+                        _ => return Err("Fillet 半径必须是有效的正毫米数值。".into()),
+                    }
+                }
+                FeatureDefinition::Chamfer { source, distance, edges } => {
+                    if self.document.features.get(source).is_none_or(|node| node.body != primary_body.id) {
+                        return Err("Chamfer 必须引用主 Body 的前一步实体。".into());
+                    }
+                    validate_modifier_references_for_source(edges, source)?;
+                    match distance {
+                        ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
+                            if value.is_finite() && *value > 0.0 => {}
+                        _ => return Err("Chamfer 距离必须是有效的正毫米数值。".into()),
+                    }
+                }
                 _ => unreachable!(),
             }
             chain_tip = operation.id.clone();
         }
         if visited.len() != operation_nodes.len() {
-            return Err("所有 Pocket/Boolean 特征必须形成从主实体起点开始的连续单链。".into());
+            return Err("所有 Pocket/Boolean/Fillet/Chamfer 特征必须形成从主实体起点开始的连续单链。".into());
         }
         if primary_body.tip.as_ref() != Some(&chain_tip) {
-            return Err("主 Body 的末端必须是最后一个 Pocket/Boolean 结果。".into());
+            return Err("主 Body 的末端必须是最后一个 Pocket/Boolean/Fillet/Chamfer 结果。".into());
         }
         for node in self.document.features.values() {
             if matches!(&node.definition, FeatureDefinition::Sweep { .. } | FeatureDefinition::Loft { .. }) {
