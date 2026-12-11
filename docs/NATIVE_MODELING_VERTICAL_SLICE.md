@@ -54,7 +54,7 @@ A mixed line/arc example can define a semicircular crown by connecting line endp
 - The Revolve document is a single Body with a Sketch input and a Revolve tip. Its axis origin, axis direction, and angle are persisted as native feature parameters; the angle is stored in degrees.
 - The UI provides an independent profile editor, current XY-plane axis origin/direction controls, and a 0–360° angle control. The session/evaluator also accept translated or oblique `Placed` sketch frames when the world-space axis lies in the sketch plane; the UI has not yet exposed arbitrary-frame axis picking. The same command creates a new Revolve or transactionally updates the existing Revolve.
 - Successful edits are recomputed before commit and participate in undo/redo, `.rai` save/open, full recompute, and STEP export. Failed validation or kernel recompute restores the prior document and history.
-- Current scope: one closed profile on GlobalXY or an explicit `Placed` sketch frame, one straight world-space axis lying in that sketch plane (persisted as a 3D origin and direction), and a single Revolve base feature. Unresolved document `Datum` references are still rejected at this entry point. Serial downstream Fillet/Chamfer modifiers are supported through the same persistent-edge and full-chain recompute path. Support-face sketch placement and automatic self-intersection/axis-contact diagnostics remain future work.
+- Current scope: one closed profile on GlobalXY or an explicit `Placed`/document-owned `Datum` sketch frame, one straight world-space axis lying in the resolved sketch plane (persisted as a 3D origin and direction), and a single Revolve base feature. Datum-based creation resolves the plane for validation while preserving the stable Datum reference in the Sketch feature; because the axis is currently world-space, moving its parent Datum may make the axis non-coplanar and correctly fail recompute rather than silently relocating it. Serial downstream Fillet/Chamfer modifiers are supported through the same persistent-edge and full-chain recompute path. Support-face sketch placement and automatic self-intersection/axis-contact diagnostics remain future work.
 - Regression tests cover a full 360° annular cylinder, JSON and `.rai` save/open rebuild, partial-angle parameter editing, undo/redo, and invalid axis/angle rollback. They have not been executed.
 
 ## Native Pocket vertical slice
@@ -300,8 +300,7 @@ The profile-to-OCCT boundary maps every line, arc, and circle from local 2D
 coordinates through the same frame, and Extrude follows its derived positive
 normal. This explicit frame can be used by Extrude and Pocket. Named Datum references
 are resolved through document-owned construction planes with dependency-aware
-edit propagation; Revolve currently requires an already-resolved sketch frame, while
-Sweep and Loft retain their existing GlobalXY guards.
+edit propagation; Revolve resolves document-owned Datum planes through the session before validating its world-space axis, while Sweep and Loft retain their existing GlobalXY guards.
 
 
 ## Document-owned Datum Planes
