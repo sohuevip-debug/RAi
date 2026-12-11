@@ -194,7 +194,7 @@ impl CadDocument {
                         Some(format!("sweep path '{}' must reference a Sketch feature", path.0))
                     } else { None }
                 }
-                FeatureDefinition::Loft { profiles } => {
+                FeatureDefinition::Loft { profiles, .. } => {
                     profiles.iter().find(|profile| !is_sketch(profile)).map(|profile| {
                         format!("loft profile '{}' must reference a Sketch feature", profile.0)
                     })
