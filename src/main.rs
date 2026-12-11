@@ -4967,7 +4967,7 @@ impl eframe::App for RaiApp {
                 Ok((offset, rotation)) => match self.native_modeling.update_datum_plane_attachment(&id, offset, rotation) {
                     Ok(()) => {
                         self.current_file = None;
-                        if let Some(solid) = self.native_modeling.current_solid() {
+                        if let Ok(solid) = self.native_modeling.current_solid() {
                             self.apply_native_solid(solid);
                         }
                         self.status = format!("基准面 {id} 的偏移/角度已更新；引用特征已事务性重算。");
@@ -4993,7 +4993,7 @@ impl eframe::App for RaiApp {
                 Ok(()) => {
                     self.native_selected_datum_plane_id = None;
                     self.current_file = None;
-                    if let Some(solid) = self.native_modeling.current_solid() {
+                    if let Ok(solid) = self.native_modeling.current_solid() {
                         self.apply_native_solid(solid);
                     }
                     self.status = format!("基准面 {id} 已删除。");
