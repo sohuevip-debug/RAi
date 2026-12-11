@@ -1022,7 +1022,7 @@ impl NativeModelingSession {
                 return Err(if suppressed { "该阵列已经处于抑制状态".into() } else { "该阵列当前未被抑制".into() });
             }
             node.suppressed = suppressed;
-            node.state = FeatureState::UpToDate;
+            node.state = if suppressed { FeatureState::Suppressed } else { FeatureState::UpToDate };
             node.last_error = None;
             self.document.bodies.get_mut(&body_id).ok_or("原生文档缺少主体 Body")?.tip =
                 Some(if suppressed { source } else { target_id.clone() });
@@ -1991,6 +1991,9 @@ mod tests {
         assert!(suppressed.is_valid());
         assert!((suppressed.volume() - base.volume()).abs() < 1.0e-6);
         assert!(session.document.features[&pattern_id].suppressed);
+        assert_eq!(session.document.features[&pattern_id].state, FeatureState::Suppressed);
+        let tree = session.feature_tree_snapshot().unwrap();
+        assert!(tree.entries.iter().any(|entry| entry.id == pattern_id && entry.is_suppressed));
         assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref(), Some(&FeatureId::new(EXTRUDE_ID)));
         let restored = session.set_terminal_pattern_suppressed(false).unwrap();
         assert!(restored.is_valid());
