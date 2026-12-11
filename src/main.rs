@@ -1458,7 +1458,8 @@ impl RaiApp {
             Err(error) => { self.status = format!("阵列种子草图解析失败：{error}"); self.log(self.status.clone()); return; }
         };
         let id = cad::FeatureId::new(feature_id.clone());
-        let result = match self.native_modeling.document.features.get(&id).map(|node| &node.definition) {
+        let definition = self.native_modeling.document.features.get(&id).map(|node| node.definition.clone());
+        let result = match definition {
             Some(cad::FeatureDefinition::LinearPocketPattern { .. }) => self.native_modeling.edit_linear_pocket_pattern(
                 &id, sketch, self.native_pattern_depth, self.native_pattern_count,
                 self.native_pattern_spacing, [self.native_pattern_direction_x, self.native_pattern_direction_y],
