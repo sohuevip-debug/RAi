@@ -2912,7 +2912,7 @@ mod tests {
         };
         let axis = AxisReference {
             origin: [5.0, 0.0, 7.0],
-            direction: [0.0, 0.0, 1.0],, sketch_local: None };
+            direction: [0.0, 0.0, 1.0], sketch_local: None };
         let solid = session.create_revolve(sketch, axis, 360.0).unwrap();
         assert!(solid.is_valid());
         let expected = std::f64::consts::PI * (30.0_f64.powi(2) - 10.0_f64.powi(2)) * 20.0;
@@ -2944,7 +2944,7 @@ mod tests {
         sketch.plane = SketchPlane::Datum("revolve-datum".into());
         let axis = AxisReference {
             origin: [5.0, 0.0, 7.0],
-            direction: [0.0, 0.0, 1.0],, sketch_local: None };
+            direction: [0.0, 0.0, 1.0], sketch_local: None };
         let solid = session.create_revolve(sketch.clone(), axis.clone(), 360.0).unwrap();
         assert!(solid.is_valid());
         let expected = std::f64::consts::PI * (30.0_f64.powi(2) - 10.0_f64.powi(2)) * 20.0;
