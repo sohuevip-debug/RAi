@@ -13,7 +13,7 @@ pub struct FeaturePlan {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanError {
-    EmptyRequest, UnsupportedIntent, MissingDimension(&'static str),
+    EmptyRequest, UnsupportedIntent, MissingTopologySelection, MissingDimension(&'static str),
     MissingUnit(&'static str), InvalidNumber(&'static str), OutOfRange(&'static str),
 }
 impl std::fmt::Display for PlanError {
@@ -21,6 +21,7 @@ impl std::fmt::Display for PlanError {
         match self {
             Self::EmptyRequest => write!(f, "请输入建模需求。"),
             Self::UnsupportedIntent => write!(f, "当前解析器支持长方体/矩形拉伸，以及基于显式边选择的圆角/倒角。"),
+            Self::MissingTopologySelection => write!(f, "请先在视口选择一个或多个原生实体边，再生成圆角/倒角计划；不允许自动猜测边。"),
             Self::MissingDimension(n) => write!(f, "缺少尺寸：{n}。请使用“宽=80mm 高=55mm 深=35mm”格式。"),
             Self::MissingUnit(n) => write!(f, "{n}未声明单位。请为每个尺寸写明 mm、cm 或 m；RAi 不会猜测单位。"),
             Self::InvalidNumber(n) => write!(f, "{n}不是有效数值。"),
@@ -49,7 +50,7 @@ pub fn plan_from_text_with_selection(
         .cloned().collect();
     if lower.contains("圆角") || lower.contains("fillet") {
         if selected_edges.is_empty() {
-            return Err(PlanError::UnsupportedIntent);
+            return Err(PlanError::MissingTopologySelection);
         }
         let radius_mm = operation_length_mm(source, &["半径", "radius"], "圆角半径")?;
         return Ok(FeaturePlan {
@@ -69,7 +70,7 @@ pub fn plan_from_text_with_selection(
     }
     if lower.contains("倒角") || lower.contains("chamfer") {
         if selected_edges.is_empty() {
-            return Err(PlanError::UnsupportedIntent);
+            return Err(PlanError::MissingTopologySelection);
         }
         let distance_mm = operation_length_mm(source, &["距离", "distance", "d"], "倒角距离")?;
         return Ok(FeaturePlan {
@@ -181,7 +182,7 @@ mod tests {
     }
     #[test]
     fn parses_selected_edge_fillet_only_with_persistent_edge_context() {
-        assert!(plan_from_text("圆角 半径=2mm").is_err());
+        assert_eq!(plan_from_text("圆角 半径=2mm").unwrap_err(), PlanError::MissingTopologySelection);
         let reference = TopologyReference {
             source_feature: "extrude-main".into(),
             kind: TopologyReferenceKind::Edge,
