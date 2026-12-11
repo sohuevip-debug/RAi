@@ -24,6 +24,10 @@ impl LengthUnit {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ModelingIntent {
     RectangularExtrusion { width_mm: f64, height_mm: f64, depth_mm: f64 },
+    RectangularExtrusionWithCircularPocket {
+        width_mm: f64, height_mm: f64, depth_mm: f64,
+        hole_radius_mm: f64, pocket_depth_mm: f64,
+    },
     FilletSelectedEdges { radius_mm: f64 },
     ChamferSelectedEdges { distance_mm: f64 },
 }
