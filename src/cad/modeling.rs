@@ -661,6 +661,65 @@ impl NativeModelingSession {
         }
     }
 
+    /// Replace one native feature definition and transactionally recompute every
+    /// downstream dependent. This is the common edit path for the Feature Tree:
+    /// parameter editors do not need a separate mutation implementation per feature.
+    ///
+    /// The feature kind and identity are immutable during an edit. A failed
+    /// validation, stale topology reference, or OCCT recompute restores both the
+    /// accepted document and its history exactly as they were before the edit.
+    pub fn edit_feature_definition(
+        &mut self,
+        feature_id: &FeatureId,
+        definition: FeatureDefinition,
+    ) -> Result<Solid, String> {
+        let existing = self.document.features.get(feature_id)
+            .ok_or_else(|| format!("找不到待编辑特征：{}", feature_id.0))?;
+        if std::mem::discriminant(&existing.definition) != std::mem::discriminant(&definition) {
+            return Err("特征编辑不能改变节点类型；请通过新建/删除特征命令改变建模历史。".into());
+        }
+        definition.validate()?;
+
+        let before = self.document.clone();
+        let result = (|| {
+            let node = self.document.features.get_mut(feature_id)
+                .ok_or_else(|| format!("找不到待编辑特征：{}", feature_id.0))?;
+            node.definition = definition;
+            self.document.mark_dirty_from(feature_id).map_err(|error| error.to_string())?;
+            self.document.revision = self.document.revision.saturating_add(1);
+
+            self.validate_supported_document()?;
+            let solid = self.rebuild_current_solid()?;
+            let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
+            for id in plan.ordered_features {
+                let node = self.document.features.get_mut(&id)
+                    .ok_or_else(|| format!("重算后特征节点丢失：{}", id.0))?;
+                node.state = FeatureState::UpToDate;
+                node.last_error = None;
+            }
+            for id in plan.skipped_suppressed {
+                let node = self.document.features.get_mut(&id)
+                    .ok_or_else(|| format!("抑制特征节点丢失：{}", id.0))?;
+                node.state = FeatureState::Suppressed;
+                node.last_error = None;
+            }
+            self.document.validate().map_err(|error| error.to_string())?;
+            Ok(solid)
+        })();
+
+        match result {
+            Ok(solid) => {
+                self.undo.push(before);
+                self.redo.clear();
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                Err(error)
+            }
+        }
+    }
+
     pub fn feature_dependency_graph(&self) -> Result<Vec<FeatureDependencyEntry>, String> {
         self.validate_supported_document()?;
         let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
@@ -2227,6 +2286,46 @@ mod tests {
         assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip, tip);
         assert_eq!(session.document.features.len(), feature_count);
         session.validate_supported_document().unwrap();
+    }
+
+    #[test]
+    fn generic_feature_definition_edit_recomputes_dependents_transactionally() {
+        let mut session = NativeModelingSession::new();
+        let initial = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 15.0, depth: 10.0,
+        }).unwrap();
+        let extrude_id = FeatureId::new(EXTRUDE_ID);
+        let mut definition = session.document.features[&extrude_id].definition.clone();
+        let FeatureDefinition::Extrude { distance, .. } = &mut definition else {
+            panic!("base feature must be an extrusion");
+        };
+        *distance = ParameterValue::Scalar {
+            value: 25.0, unit: ParameterUnit::Millimeter,
+        };
+
+        let edited = session.edit_feature_definition(&extrude_id, definition).unwrap();
+        assert!(edited.is_valid());
+        assert!((edited.volume() - initial.volume() * 2.5).abs() < 1.0e-6);
+        assert_eq!(session.document.features[&extrude_id].state, FeatureState::UpToDate);
+        assert!(session.can_undo());
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - initial.volume()).abs() < 1.0e-6);
+        let redone = session.redo().unwrap().unwrap();
+        assert!((redone.volume() - edited.volume()).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn generic_feature_definition_edit_rejects_kind_changes_without_mutation() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let before = session.document.clone();
+        let result = session.edit_feature_definition(
+            &FeatureId::new(EXTRUDE_ID),
+            FeatureDefinition::Sketch { sketch: rectangle_sketch(10.0, 10.0) },
+        );
+        assert!(result.is_err());
+        assert_eq!(session.document, before);
+        assert!(!session.can_undo());
     }
 
     #[test]
