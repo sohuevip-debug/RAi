@@ -15,6 +15,7 @@ pub enum CadCommand {
     CreateRectangularExtrusion { parameters: RectExtrudeParameters },
     CreateSketchExtrusion { sketch: SketchDefinition, depth_mm: f64 },
     CreateRevolve { sketch: SketchDefinition, axis: AxisReference, angle_degrees: f64 },
+    CreateRevolveOnSketchAxis { sketch: SketchDefinition, axis_origin_local: [f64; 2], axis_direction_local: [f64; 2], angle_degrees: f64 },
     CreatePocket { sketch: SketchDefinition, depth_mm: f64 },
     CreateThroughAllPocket { sketch: SketchDefinition },
     CreateLinearPocketPattern { sketch: SketchDefinition, depth_mm: f64, count: u32, spacing_mm: f64, direction: [f64; 2] },
@@ -34,7 +35,7 @@ impl CadCommand {
         match self {
             Self::CreateRectangularExtrusion { .. } => "矩形拉伸",
             Self::CreateSketchExtrusion { .. } => "轮廓拉伸",
-            Self::CreateRevolve { .. } => "旋转",
+            Self::CreateRevolve { .. } | Self::CreateRevolveOnSketchAxis { .. } => "旋转",
             Self::CreatePocket { .. } => "Pocket 切除",
             Self::CreateThroughAllPocket { .. } => "贯穿 Pocket",
             Self::CreateLinearPocketPattern { .. } => "线性 Pocket 阵列",
@@ -58,6 +59,8 @@ impl CadCommand {
                 session.create_sketch_extrusion(sketch.clone(), *depth_mm),
             Self::CreateRevolve { sketch, axis, angle_degrees } =>
                 session.create_revolve(sketch.clone(), axis.clone(), *angle_degrees),
+            Self::CreateRevolveOnSketchAxis { sketch, axis_origin_local, axis_direction_local, angle_degrees } =>
+                session.create_revolve_on_sketch_axis(sketch.clone(), *axis_origin_local, *axis_direction_local, *angle_degrees),
             Self::CreatePocket { sketch, depth_mm } =>
                 session.create_pocket(sketch.clone(), *depth_mm),
             Self::CreateThroughAllPocket { sketch } =>
