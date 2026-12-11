@@ -1518,34 +1518,59 @@ impl RaiApp {
         self.log(self.status.clone());
     }
 
+    fn sync_native_editors_from_document(&mut self) {
+        if let Ok(parameters) = self.native_modeling.current_parameters() {
+            self.native_parameters = parameters;
+        }
+        if let Ok(depth) = self.native_modeling.current_extrusion_depth() {
+            self.native_parameters.depth = depth;
+        }
+        match self.native_modeling.current_profile_text() {
+            Ok(text) => {
+                self.native_profile_text = text.clone();
+                self.native_revolve_profile_text = text;
+            }
+            Err(_) => {
+                self.native_profile_text.clear();
+                self.native_revolve_profile_text.clear();
+            }
+        }
+        match self.native_modeling.current_pocket_profile_text() {
+            Ok(text) => self.native_pocket_profile_text = text,
+            Err(_) => self.native_pocket_profile_text.clear(),
+        }
+        self.native_pocket_depth = self.native_modeling.current_pocket_depth().unwrap_or(10.0);
+        if let Ok((axis, angle)) = self.native_modeling.current_revolve_parameters() {
+            self.native_revolve_axis_x = axis.origin[0];
+            self.native_revolve_axis_y = axis.origin[1];
+            self.native_revolve_direction_x = axis.direction[0];
+            self.native_revolve_direction_y = axis.direction[1];
+            self.native_revolve_angle = angle;
+        } else {
+            self.native_revolve_axis_x = 0.0;
+            self.native_revolve_axis_y = 0.0;
+            self.native_revolve_direction_x = 0.0;
+            self.native_revolve_direction_y = 1.0;
+            self.native_revolve_angle = 360.0;
+        }
+        match self.native_modeling.current_terminal_modifier() {
+            Ok(Some((feature_id, is_fillet, value))) => {
+                self.native_modifier_edit_feature_id = Some(feature_id.0);
+                self.native_modifier_edit_value = value;
+                if is_fillet {
+                    self.native_fillet_radius = value;
+                } else {
+                    self.native_chamfer_distance = value;
+                }
+            }
+            _ => self.native_modifier_edit_feature_id = None,
+        }
+    }
+
     fn undo_native_modeling(&mut self) {
         match self.native_modeling.undo() {
             Ok(Some(solid)) => {
-                if let Ok(parameters) = self.native_modeling.current_parameters() {
-                    self.native_parameters = parameters;
-                }
-                if let Ok(depth) = self.native_modeling.current_extrusion_depth() {
-                    self.native_parameters.depth = depth;
-                }
-                if let Ok(text) = self.native_modeling.current_profile_text() {
-                    self.native_profile_text = text;
-                }
-                if let Ok(text) = self.native_modeling.current_pocket_profile_text() {
-                    self.native_pocket_profile_text = text;
-                }
-                if let Ok(depth) = self.native_modeling.current_pocket_depth() {
-                    self.native_pocket_depth = depth;
-                }
-                if let Ok(text) = self.native_modeling.current_profile_text() {
-                    self.native_revolve_profile_text = text;
-                }
-                if let Ok((axis, angle)) = self.native_modeling.current_revolve_parameters() {
-                    self.native_revolve_axis_x = axis.origin[0];
-                    self.native_revolve_axis_y = axis.origin[1];
-                    self.native_revolve_direction_x = axis.direction[0];
-                    self.native_revolve_direction_y = axis.direction[1];
-                    self.native_revolve_angle = angle;
-                }
+                self.sync_native_editors_from_document();
                 self.apply_native_solid(solid);
                 self.status = "已撤销上一步原生建模操作".into();
             }
@@ -1578,31 +1603,7 @@ impl RaiApp {
     fn redo_native_modeling(&mut self) {
         match self.native_modeling.redo() {
             Ok(Some(solid)) => {
-                if let Ok(parameters) = self.native_modeling.current_parameters() {
-                    self.native_parameters = parameters;
-                }
-                if let Ok(depth) = self.native_modeling.current_extrusion_depth() {
-                    self.native_parameters.depth = depth;
-                }
-                if let Ok(text) = self.native_modeling.current_profile_text() {
-                    self.native_profile_text = text;
-                }
-                if let Ok(text) = self.native_modeling.current_pocket_profile_text() {
-                    self.native_pocket_profile_text = text;
-                }
-                if let Ok(depth) = self.native_modeling.current_pocket_depth() {
-                    self.native_pocket_depth = depth;
-                }
-                if let Ok(text) = self.native_modeling.current_profile_text() {
-                    self.native_revolve_profile_text = text;
-                }
-                if let Ok((axis, angle)) = self.native_modeling.current_revolve_parameters() {
-                    self.native_revolve_axis_x = axis.origin[0];
-                    self.native_revolve_axis_y = axis.origin[1];
-                    self.native_revolve_direction_x = axis.direction[0];
-                    self.native_revolve_direction_y = axis.direction[1];
-                    self.native_revolve_angle = angle;
-                }
+                self.sync_native_editors_from_document();
                 self.apply_native_solid(solid);
                 self.status = "已重做原生建模操作".into();
             }
@@ -1677,27 +1678,8 @@ impl RaiApp {
         else { return; };
         match NativeModelingSession::open_profile_document(&path) {
             Ok((session, solid)) => {
-                self.native_parameters.depth = session.current_extrusion_depth().unwrap_or(self.native_parameters.depth);
-                if let Ok(text) = session.current_profile_text() {
-                    self.native_profile_text = text;
-                }
-                if let Ok(text) = session.current_pocket_profile_text() {
-                    self.native_pocket_profile_text = text;
-                }
-                if let Ok(depth) = session.current_pocket_depth() {
-                    self.native_pocket_depth = depth;
-                }
-                if let Ok(text) = session.current_profile_text() {
-                    self.native_revolve_profile_text = text;
-                }
-                if let Ok((axis, angle)) = session.current_revolve_parameters() {
-                    self.native_revolve_axis_x = axis.origin[0];
-                    self.native_revolve_axis_y = axis.origin[1];
-                    self.native_revolve_direction_x = axis.direction[0];
-                    self.native_revolve_direction_y = axis.direction[1];
-                    self.native_revolve_angle = angle;
-                }
                 self.native_modeling = session;
+                self.sync_native_editors_from_document();
                 self.apply_native_solid(solid);
                 self.current_file = Some(path.clone());
                 self.status = format!("参数化轮廓文档已重建：{}", path.display());
