@@ -490,6 +490,53 @@ impl NativeModelingSession {
         }
     }
 
+    /// Delete the current Body tip when it is a supported terminal feature.
+    /// Modifiers are removed one at a time; deleting Pocket also removes its owned
+    /// profile sketch and restores the Body tip to the source Extrude.
+    pub fn delete_terminal_feature(&mut self) -> Result<Solid, String> {
+        self.validate_supported_document()?;
+        let body_id = BodyId::new(BODY_ID);
+        let tip = self.document.bodies.get(&body_id)
+            .and_then(|body| body.tip.clone())
+            .ok_or("当前原生 Body 没有可删除的末端特征")?;
+        let node = self.document.features.get(&tip).ok_or("Body 末端特征不存在")?;
+        match &node.definition {
+            FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } => {
+                return self.delete_terminal_modifier();
+            }
+            FeatureDefinition::Pocket { .. } => {}
+            _ => return Err("为保护基础实体及其依赖，目前只允许删除末端 Pocket 或末端 Fillet/Chamfer。".into()),
+        }
+        if tip != FeatureId::new(POCKET_ID)
+            || self.document.features.len() != 4
+            || !self.document.features.contains_key(&FeatureId::new(POCKET_SKETCH_ID))
+        {
+            return Err("Pocket 不是当前可独立删除的末端特征，或存在尚未移除的下游依赖。".into());
+        }
+        let before = self.document.clone();
+        let result = (|| {
+            let body = self.document.bodies.get_mut(&body_id).ok_or("原生文档缺少主体 Body")?;
+            body.tip = Some(FeatureId::new(EXTRUDE_ID));
+            self.document.features.remove(&FeatureId::new(POCKET_ID));
+            self.document.features.remove(&FeatureId::new(POCKET_SKETCH_ID));
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.validate_supported_document()?;
+            self.rebuild_current_solid()
+        })();
+        match result {
+            Ok(solid) => {
+                self.undo.push(before);
+                self.redo.clear();
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                Err(error)
+            }
+        }
+    }
+
     fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Result<(), String> {
         use std::collections::HashSet;
         if edges.is_empty() {
@@ -1633,6 +1680,48 @@ mod tests {
         assert!(!session.document.features.contains_key(&feature_id));
     }
 
+
+    #[test]
+    fn deleting_terminal_pocket_removes_owned_sketch_and_restores_extrude_transactionally() {
+        let mut session = NativeModelingSession::new();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 80.0, height: 55.0, depth: 35.0,
+        }).unwrap();
+        let pocket_sketch = polygon_sketch(&vec![
+            [20.0, 15.0], [40.0, 15.0], [40.0, 35.0], [20.0, 35.0],
+        ]).unwrap();
+        let cut = session.create_pocket(pocket_sketch, 10.0).unwrap();
+        assert!(cut.is_valid());
+        assert!(cut.volume() < base.volume());
+        assert_eq!(session.document.features.len(), 4);
+
+        let restored = session.delete_terminal_feature().unwrap();
+        assert!((restored.volume() - base.volume()).abs() < 1.0e-6);
+        assert_eq!(session.document.features.len(), 2);
+        assert!(session.document.features.contains_key(&FeatureId::new(EXTRUDE_ID)));
+        assert!(!session.document.features.contains_key(&FeatureId::new(POCKET_ID)));
+        assert!(!session.document.features.contains_key(&FeatureId::new(POCKET_SKETCH_ID)));
+        assert_eq!(
+            session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref(),
+            Some(&FeatureId::new(EXTRUDE_ID))
+        );
+
+        let undo_solid = session.undo().unwrap().unwrap();
+        assert!((undo_solid.volume() - cut.volume()).abs() < 1.0e-6);
+        assert!(session.document.features.contains_key(&FeatureId::new(POCKET_ID)));
+        let redo_solid = session.redo().unwrap().unwrap();
+        assert!((redo_solid.volume() - base.volume()).abs() < 1.0e-6);
+        assert!(!session.document.features.contains_key(&FeatureId::new(POCKET_SKETCH_ID)));
+    }
+
+    #[test]
+    fn terminal_feature_delete_refuses_base_features_and_rolls_back() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let before = session.document.clone();
+        assert!(session.delete_terminal_feature().is_err());
+        assert_eq!(session.document, before);
+    }
 
     #[test]
     fn terminal_chamfer_parameter_can_be_edited_without_recapturing_edges() {
