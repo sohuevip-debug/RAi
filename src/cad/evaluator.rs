@@ -590,29 +590,32 @@ pub fn recompute_document_bodies_with_cache(
     FeatureEvaluatorRegistry::new(&kernel).evaluate_document_bodies(&resolved, cache)
 }
 
-fn resolve_parameter(value: &mut ParameterValue, unit: ParameterUnit, values: &BTreeMap<String, f64>, label: &str) -> Result<(), String> {
+fn resolve_parameter(value: &mut ParameterValue, unit: ParameterUnit, expected: super::expression::Dimension, values: &BTreeMap<String, super::expression::ExpressionQuantity>, label: &str) -> Result<(), String> {
     if let ParameterValue::Expression(source) = value {
-        let resolved = super::expression::evaluate(source, values)
+        let resolved = super::expression::evaluate_quantity(source, values)
             .map_err(|error| format!("{label}表达式求值失败：{error}"))?;
-        *value = ParameterValue::Scalar { value: resolved, unit };
+        if resolved.dimension != expected {
+            return Err(format!("{label}要求{}量纲，表达式结果为{:?}。", if expected == super::expression::Dimension::Length { "长度" } else { "角度" }, resolved.dimension));
+        }
+        *value = ParameterValue::Scalar { value: resolved.value, unit };
     }
     Ok(())
 }
 
-fn resolve_feature_parameters(definition: &mut FeatureDefinition, values: &BTreeMap<String, f64>) -> Result<(), String> {
+fn resolve_feature_parameters(definition: &mut FeatureDefinition, values: &BTreeMap<String, super::expression::ExpressionQuantity>) -> Result<(), String> {
     use FeatureDefinition::*;
     match definition {
-        Extrude { distance, .. } => resolve_parameter(distance, ParameterUnit::Millimeter, values, "拉伸距离")?,
-        Revolve { angle, .. } => resolve_parameter(angle, ParameterUnit::Radian, values, "旋转角度")?,
+        Extrude { distance, .. } => resolve_parameter(distance, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "拉伸距离")?,
+        Revolve { angle, .. } => resolve_parameter(angle, ParameterUnit::Radian, super::expression::Dimension::Angle, values, "旋转角度")?,
         Pocket { depth, .. } | CircularPocketPattern { depth, .. } =>
-            resolve_parameter(depth, ParameterUnit::Millimeter, values, "切除深度")?,
+            resolve_parameter(depth, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "切除深度")?,
         LinearPocketPattern { depth, spacing, .. } => {
-            resolve_parameter(depth, ParameterUnit::Millimeter, values, "切除深度")?;
-            resolve_parameter(spacing, ParameterUnit::Millimeter, values, "阵列间距")?;
+            resolve_parameter(depth, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "切除深度")?;
+            resolve_parameter(spacing, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "阵列间距")?;
         },
-        Fillet { radius, .. } => resolve_parameter(radius, ParameterUnit::Millimeter, values, "圆角半径")?,
-        Chamfer { distance, .. } => resolve_parameter(distance, ParameterUnit::Millimeter, values, "倒角距离")?,
-        Shell { thickness, .. } => resolve_parameter(thickness, ParameterUnit::Millimeter, values, "抽壳壁厚")?,
+        Fillet { radius, .. } => resolve_parameter(radius, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "圆角半径")?,
+        Chamfer { distance, .. } => resolve_parameter(distance, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "倒角距离")?,
+        Shell { thickness, .. } => resolve_parameter(thickness, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "抽壳壁厚")?,
         _ => {}
     }
     Ok(())
