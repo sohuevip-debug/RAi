@@ -65,6 +65,8 @@ pub struct FeatureTreeSnapshot {
     pub document_revision: u64,
     pub body_id: BodyId,
     pub body_tip: Option<FeatureId>,
+    /// Last completed native evaluator pass for tree/inspector diagnostics.
+    pub recompute_cache: super::evaluator::FeatureOutputCacheStats,
     pub entries: Vec<FeatureTreeEntry>,
 }
 
@@ -777,6 +779,7 @@ impl NativeModelingSession {
             document_revision: self.document.revision,
             body_id: body.id.clone(),
             body_tip: body.tip.clone(),
+            recompute_cache: self.recompute_cache_stats(),
             entries,
         })
     }
@@ -2431,7 +2434,16 @@ mod tests {
         let mut session = NativeModelingSession::new();
         session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
         let snapshot = session.feature_tree_snapshot().unwrap();
+        assert_eq!(snapshot.recompute_cache.hits, 0);
+        assert_eq!(snapshot.recompute_cache.misses, 2);
+        assert_eq!(snapshot.recompute_cache.retained_outputs, 2);
         assert_eq!(snapshot.document_revision, session.document.revision);
+
+        // A second evaluation reuses both the profile and the OCCT solid.
+        session.current_solid().unwrap();
+        let reused = session.feature_tree_snapshot().unwrap();
+        assert_eq!(reused.recompute_cache.hits, 2);
+        assert_eq!(reused.recompute_cache.misses, 0);
         assert_eq!(snapshot.body_tip, Some(FeatureId::new(EXTRUDE_ID)));
         assert_eq!(snapshot.entries.len(), 2);
         assert_eq!(snapshot.entries[0].kind, "Sketch");
