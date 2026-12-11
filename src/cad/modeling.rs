@@ -247,6 +247,107 @@ impl NativeModelingSession {
         ])
     }
 
+    /// Append a sketch-driven Boolean feature. The tool is a real OCCT-backed
+    /// secondary Body in the feature graph; only the Boolean result remains the
+    /// primary Body tip, so the tool is not emitted as a second viewport solid.
+    pub fn create_boolean_from_sketch(
+        &mut self,
+        tool_sketch: SketchDefinition,
+        tool_depth_mm: f64,
+        operation: super::feature::BooleanOperation,
+    ) -> Result<Solid, String> {
+        validate_depth(tool_depth_mm)?;
+        evaluate_profile(&tool_sketch)?;
+        self.validate_supported_document()?;
+        if self.document.bodies.len() != 1
+            || self.document.features.values().any(|node| matches!(
+                &node.definition, FeatureDefinition::Boolean { .. }
+            ))
+        {
+            return Err("当前 Boolean 创建命令要求一个尚未包含 Boolean 的主 Body。".into());
+        }
+
+        let before = self.document.clone();
+        let result = (|| {
+            let primary_body = BodyId::new(BODY_ID);
+            let target_id = self.document.bodies.get(&primary_body)
+                .and_then(|body| body.tip.clone())
+                .ok_or("Boolean 主 Body 没有末端实体特征")?;
+
+            let mut body_suffix = 1usize;
+            let tool_body = loop {
+                let candidate = BodyId::new(format!("boolean-tool-body-{body_suffix}"));
+                if !self.document.bodies.contains_key(&candidate) { break candidate; }
+                body_suffix += 1;
+            };
+            let tool_sketch_id = self.next_pocket_feature_id("boolean-tool-sketch");
+            let tool_extrude_id = self.next_pocket_feature_id("boolean-tool-extrude");
+            let boolean_id = self.next_modifier_feature_id("boolean-main");
+
+            self.document.bodies.insert(tool_body.clone(), Body {
+                id: tool_body.clone(),
+                name: "布尔工具".into(),
+                tip: None,
+            });
+            self.document.features.insert(tool_sketch_id.clone(), FeatureNode {
+                id: tool_sketch_id.clone(),
+                body: tool_body.clone(),
+                name: "布尔工具草图".into(),
+                definition: FeatureDefinition::Sketch { sketch: tool_sketch },
+                suppressed: false,
+                state: FeatureState::Dirty,
+                last_error: None,
+            });
+            self.document.features.insert(tool_extrude_id.clone(), FeatureNode {
+                id: tool_extrude_id.clone(),
+                body: tool_body,
+                name: "布尔工具拉伸".into(),
+                definition: FeatureDefinition::Extrude {
+                    profile: tool_sketch_id,
+                    distance: ParameterValue::Scalar {
+                        value: tool_depth_mm,
+                        unit: ParameterUnit::Millimeter,
+                    },
+                    symmetric: false,
+                },
+                suppressed: false,
+                state: FeatureState::Dirty,
+                last_error: None,
+            });
+            self.document.features.insert(boolean_id.clone(), FeatureNode {
+                id: boolean_id.clone(),
+                body: primary_body.clone(),
+                name: format!("布尔运算（{operation:?}）"),
+                definition: FeatureDefinition::Boolean {
+                    target: target_id,
+                    tool: tool_extrude_id,
+                    operation,
+                },
+                suppressed: false,
+                state: FeatureState::Dirty,
+                last_error: None,
+            });
+            self.document.bodies.get_mut(&primary_body)
+                .ok_or("Boolean 主 Body 不存在")?.tip = Some(boolean_id);
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.validate_boolean_document()?;
+            self.rebuild_current_solid()
+        })();
+
+        match result {
+            Ok(solid) => {
+                self.undo.push(before);
+                self.redo.clear();
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                Err(error)
+            }
+        }
+    }
+
     pub fn create_pocket(&mut self, sketch: SketchDefinition, depth: f64) -> Result<Solid, String> {
         validate_depth(depth)?;
         evaluate_profile(&sketch)?;
