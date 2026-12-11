@@ -40,6 +40,32 @@ pub struct FeatureDependencyEntry {
     pub is_suppressed: bool,
 }
 
+/// Stable, UI-neutral projection of the native feature dependency graph.
+/// The graph remains authoritative; this is a revision-stamped read model for
+/// tree widgets, inspectors, diagnostics, and future external automation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeatureTreeEntry {
+    pub id: FeatureId,
+    pub name: String,
+    pub kind: &'static str,
+    pub ordinal: usize,
+    pub depth: usize,
+    pub dependencies: Vec<FeatureId>,
+    pub downstream: Vec<FeatureId>,
+    pub state: FeatureState,
+    pub last_error: Option<String>,
+    pub is_body_tip: bool,
+    pub is_suppressed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeatureTreeSnapshot {
+    pub document_revision: u64,
+    pub body_id: BodyId,
+    pub body_tip: Option<FeatureId>,
+    pub entries: Vec<FeatureTreeEntry>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeatureDeletionPlan {
     pub target: FeatureId,
@@ -720,6 +746,58 @@ impl NativeModelingSession {
         }
     }
 
+    /// Build a deterministic Feature Tree read model from the validated native
+    /// graph. Shared sketch dependencies remain explicit edges instead of being
+    /// duplicated into fake tree nodes.
+    pub fn feature_tree_snapshot(&self) -> Result<FeatureTreeSnapshot, String> {
+        self.validate_supported_document()?;
+        let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
+        let body = self.document.bodies.get(&BodyId::new(BODY_ID))
+            .ok_or("原生文档缺少主体 Body")?;
+        let mut ordered = plan.ordered_features;
+        ordered.extend(plan.skipped_suppressed);
+        let mut depths = std::collections::HashMap::<FeatureId, usize>::new();
+        let mut entries = Vec::with_capacity(ordered.len());
+
+        for (ordinal, id) in ordered.iter().enumerate() {
+            let node = self.document.features.get(id)
+                .ok_or_else(|| format!("Feature Tree 引用了不存在的特征：{}", id.0))?;
+            let dependencies = node.definition.dependencies();
+            let depth = dependencies.iter()
+                .filter_map(|dependency| depths.get(dependency))
+                .map(|parent_depth| parent_depth.saturating_add(1))
+                .max()
+                .unwrap_or(0);
+            depths.insert(id.clone(), depth);
+            let downstream = ordered.iter().filter(|candidate| {
+                self.document.features.get(*candidate).is_some_and(|other| {
+                    other.definition.dependencies().iter().any(|dependency| dependency == id)
+                })
+            }).cloned().collect();
+            let kind = feature_kind_label(&node.definition);
+            entries.push(FeatureTreeEntry {
+                id: id.clone(),
+                name: node.name.clone(),
+                kind,
+                ordinal,
+                depth,
+                dependencies,
+                downstream,
+                state: node.state,
+                last_error: node.last_error.clone(),
+                is_body_tip: body.tip.as_ref() == Some(id),
+                is_suppressed: node.suppressed,
+            });
+        }
+
+        Ok(FeatureTreeSnapshot {
+            document_revision: self.document.revision,
+            body_id: body.id.clone(),
+            body_tip: body.tip.clone(),
+            entries,
+        })
+    }
+
     pub fn feature_dependency_graph(&self) -> Result<Vec<FeatureDependencyEntry>, String> {
         self.validate_supported_document()?;
         let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
@@ -1145,7 +1223,23 @@ impl NativeModelingSession {
         }
     }
 
-    fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Result<(), String> {
+    fn feature_kind_label(definition: &FeatureDefinition) -> &'static str {
+    match definition {
+        FeatureDefinition::Sketch { .. } => "Sketch",
+        FeatureDefinition::Extrude { .. } => "Extrude",
+        FeatureDefinition::Revolve { .. } => "Revolve",
+        FeatureDefinition::Pocket { .. } => "Pocket",
+        FeatureDefinition::LinearPocketPattern { .. } => "Linear Pattern",
+        FeatureDefinition::CircularPocketPattern { .. } => "Circular Pattern",
+        FeatureDefinition::Fillet { .. } => "Fillet",
+        FeatureDefinition::Chamfer { .. } => "Chamfer",
+        FeatureDefinition::Sweep { .. } => "Sweep",
+        FeatureDefinition::Loft { .. } => "Loft",
+        FeatureDefinition::Boolean { .. } => "Boolean",
+    }
+}
+
+fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Result<(), String> {
         use std::collections::HashSet;
         if edges.is_empty() {
             return Err("请至少选择一条原生实体边。".into());
@@ -2326,6 +2420,22 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(session.document, before);
         assert!(!session.can_undo());
+    }
+
+    #[test]
+    fn feature_tree_snapshot_is_revision_stamped_and_dependency_ordered() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let snapshot = session.feature_tree_snapshot().unwrap();
+        assert_eq!(snapshot.document_revision, session.document.revision);
+        assert_eq!(snapshot.body_tip, Some(FeatureId::new(EXTRUDE_ID)));
+        assert_eq!(snapshot.entries.len(), 2);
+        assert_eq!(snapshot.entries[0].kind, "Sketch");
+        assert_eq!(snapshot.entries[0].depth, 0);
+        assert_eq!(snapshot.entries[1].kind, "Extrude");
+        assert_eq!(snapshot.entries[1].depth, 1);
+        assert_eq!(snapshot.entries[1].dependencies, vec![FeatureId::new(SKETCH_ID)]);
+        assert!(snapshot.entries[1].is_body_tip);
     }
 
     #[test]
