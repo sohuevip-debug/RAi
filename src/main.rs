@@ -3727,7 +3727,7 @@ impl eframe::App for RaiApp {
                         ui.horizontal(|ui| {
                             ui.label("圆角半径");
                             ui.add(egui::DragValue::new(&mut self.native_fillet_radius).speed(0.1).range(0.001..=1_000_000.0).suffix(" mm"));
-                            let enabled = self.is_native_model_active() && !self.native_selected_edge_indices.is_empty();
+                            let enabled = self.is_native_model_active() && !self.native_selected_edge_references.is_empty();
                             if ui.add_enabled(enabled, egui::Button::new("应用 Fillet")).clicked() { action = 11; }
                         });
                         ui.horizontal(|ui| {
