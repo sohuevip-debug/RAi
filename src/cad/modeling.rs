@@ -1235,6 +1235,29 @@ mod tests {
     }
 
     #[test]
+    fn base_sketch_edit_recomputes_pocket_and_modifier_chain() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let pocket_profile = crate::cad::parse_profile_text(
+            "L,10,10,30,10\nL,30,10,30,30\nL,30,30,10,30\nL,10,30,10,10"
+        ).unwrap();
+        session.create_pocket(pocket_profile, 8.0).unwrap();
+        let selected = session.capture_current_edge_references(&[0]).unwrap();
+        let original = session.create_chamfer_from_references(&selected, 0.5).unwrap();
+        let tip = session.document.bodies[&BodyId::new(BODY_ID)].tip.clone();
+        let feature_count = session.document.features.len();
+
+        let base_sketch = session.current_profile_sketch().unwrap();
+        let base_depth = session.current_extrusion_depth().unwrap();
+        let rebuilt = session.edit_sketch_extrusion(base_sketch, base_depth).unwrap();
+        assert!(rebuilt.is_valid());
+        assert!((rebuilt.volume() - original.volume()).abs() < 1.0e-5);
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip, tip);
+        assert_eq!(session.document.features.len(), feature_count);
+        session.validate_supported_document().unwrap();
+    }
+
+    #[test]
     fn pocket_parameter_edit_recomputes_downstream_modifier_chain_transactionally() {
         let mut session = NativeModelingSession::new();
         session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
