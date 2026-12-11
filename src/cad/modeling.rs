@@ -179,11 +179,12 @@ impl NativeModelingSession {
     ) -> Result<Solid, String> {
         validate_revolve_parameters(&sketch, &axis, angle_degrees)?;
         self.validate_supported_document()?;
-        if self.document.features.len() != 2
-            || !self.document.features.contains_key(&FeatureId::new(REVOLVE_ID))
-        {
-            return Err("当前文档不是可编辑的单级 Sketch → Revolve 模型".into());
+        if !self.document.features.contains_key(&FeatureId::new(REVOLVE_ID)) {
+            return Err("当前文档没有可编辑的 Revolve 特征".into());
         }
+        // Keep downstream modifiers in the graph. Recompute resolves their persistent
+        // edge references against the edited Revolve result; stale/ambiguous references
+        // fail the operation and the transaction below restores the accepted document.
         let before = self.document.clone();
         let result = (|| {
             let sketch_node = self.document.features.get_mut(&FeatureId::new(SKETCH_ID))
@@ -272,11 +273,13 @@ impl NativeModelingSession {
         validate_depth(depth)?;
         evaluate_profile(&sketch)?;
         self.validate_supported_document()?;
-        if self.document.features.len() != 4
-            || !self.document.features.contains_key(&FeatureId::new(POCKET_ID))
+        if !self.document.features.contains_key(&FeatureId::new(POCKET_ID))
+            || !self.document.features.contains_key(&FeatureId::new(POCKET_SKETCH_ID))
         {
-            return Err("当前文档没有可编辑的 Pocket 特征".into());
+            return Err("当前文档没有完整、可编辑的 Pocket 特征及其草图".into());
         }
+        // Preserve serial downstream modifiers. Full-chain recompute is the acceptance
+        // gate; stale edge references trigger the transactional rollback below.
         let before = self.document.clone();
         let result = (|| {
             let sketch_node = self.document.features.get_mut(&FeatureId::new(POCKET_SKETCH_ID))
@@ -1229,6 +1232,35 @@ mod tests {
         let redone = session.redo().unwrap().unwrap();
         assert!((redone.volume() - second.volume()).abs() < 1.0e-5);
         assert!((session.current_pocket_depth().unwrap() - 8.0).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn pocket_parameter_edit_recomputes_downstream_modifier_chain_transactionally() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let profile = crate::cad::parse_profile_text(
+            "L,10,10,30,10\\nL,30,10,30,30\\nL,30,30,10,30\\nL,10,30,10,10"
+        ).unwrap();
+        session.create_pocket(profile.clone(), 8.0).unwrap();
+        let selected = session.capture_current_edge_references(&[0]).unwrap();
+        let modified = session.create_chamfer_from_references(&selected, 0.5).unwrap();
+        let tip_before = session.document.bodies[&BodyId::new(BODY_ID)].tip.clone();
+        let feature_count = session.document.features.len();
+
+        // An identical upstream edit must preserve and rebuild the downstream chain.
+        let rebuilt = session.edit_pocket(profile.clone(), 8.0).unwrap();
+        assert!(rebuilt.is_valid());
+        assert!((rebuilt.volume() - modified.volume()).abs() < 1.0e-5);
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip, tip_before);
+        assert_eq!(session.document.features.len(), feature_count);
+        assert!(session.document.features.contains_key(&FeatureId::new(CHAMFER_ID)));
+
+        // Invalid upstream edits must not disturb the accepted downstream chain/history.
+        let accepted = session.document.clone();
+        let undo_len = session.undo.len();
+        assert!(session.edit_pocket(profile, f64::NAN).is_err());
+        assert_eq!(session.document, accepted);
+        assert_eq!(session.undo.len(), undo_len);
     }
 
     #[test]
