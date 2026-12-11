@@ -1734,6 +1734,12 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         Ok(())
     }
 
+    /// Rebuild and return the current Body tip solid without mutating document history.
+    pub fn current_solid(&self) -> Result<Solid, String> {
+        self.validate_supported_document()?;
+        self.rebuild_current_solid()
+    }
+
     fn rebuild_current_solid(&self) -> Result<Solid, String> { super::evaluator::recompute_document(&self.document) }
 
     pub fn current_extrusion_depth(&self) -> Result<f64, String> {
