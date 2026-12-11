@@ -4155,10 +4155,10 @@ impl eframe::App for RaiApp {
                 .show(ui.ctx(), |ui| {
                     ui.heading("自然语言需求 → 类型化 CAD 命令 → 隔离 B-Rep 预览");
                     ui.label(egui::RichText::new("本地确定性解析器；尚未连接大模型。预览在独立 NativeModelingSession 副本中执行，不修改当前文档。").weak());
-                    ui.label("当前支持：长方体拉伸、指定 XY 位置的单个圆形盲孔 Pocket（省略圆心时居中），以及对视口已选原生边执行圆角/倒角。所有尺寸必须明确声明 mm、cm 或 m。");
+                    ui.label("当前支持：长方体拉伸、指定 XY 位置的单孔或编号多孔盲孔 Pocket，以及对视口已选原生边执行圆角/倒角。所有尺寸必须明确声明 mm、cm 或 m。");
                     ui.label(format!("当前捕获的原生边选择：{} 条。圆角/倒角不会猜测边；请先在视口选择实体边。", self.native_selected_edge_references.len()));
                     let response = ui.add(egui::TextEdit::multiline(&mut self.ai_prompt)
-                        .hint_text("例如：长方体 宽=80mm 高=60mm 深=20mm 开孔半径=8mm 孔深=12mm 孔中心X=15mm 孔中心Y=-10mm\n选中实体边后：圆角 半径=2mm\n选中实体边后：倒角 距离=1.5mm")
+                        .hint_text("例如：长方体 宽=80mm 高=60mm 深=20mm 开孔半径=8mm 孔深=12mm 孔中心X=15mm 孔中心Y=-10mm\n多孔示例：孔1X=-20mm 孔1Y=0mm 孔1半径=5mm 孔1深度=10mm 孔2X=20mm 孔2Y=0mm 孔2半径=5mm 孔2深度=15mm\n选中实体边后：圆角 半径=2mm\n选中实体边后：倒角 距离=1.5mm")
                         .desired_rows(4).desired_width(f32::INFINITY));
                     if response.changed() { self.ai_preview = None; }
                     ui.horizontal(|ui| {
@@ -4196,13 +4196,25 @@ impl eframe::App for RaiApp {
                                     ui.label("估算剩余体积"); ui.monospace(format!("{:.3} mm³", plan.volume_mm3)); ui.end_row();
                                 });
                             }
+                            ai::ModelingIntent::RectangularExtrusionWithMultiplePockets { width_mm, height_mm, depth_mm, pockets } => {
+                                egui::Grid::new("rai_ai_plan_dimensions").striped(true).show(ui, |ui| {
+                                    ui.label("底座"); ui.monospace(format!("{width_mm:.3} × {height_mm:.3} × {depth_mm:.3} mm")); ui.end_row();
+                                    ui.label("Pocket 数量"); ui.monospace(format!("{}", pockets.len())); ui.end_row();
+                                    for (index, hole) in pockets.iter().enumerate() {
+                                        ui.label(format!("孔 {} 圆心", index + 1)); ui.monospace(format!("({:.3}, {:.3}) mm", hole.center_x_mm, hole.center_y_mm)); ui.end_row();
+                                        ui.label(format!("孔 {} 半径 / 深度", index + 1)); ui.monospace(format!("{:.3} / {:.3} mm", hole.radius_mm, hole.depth_mm)); ui.end_row();
+                                    }
+                                    ui.label("估算剩余体积"); ui.monospace(format!("{:.3} mm³", plan.volume_mm3)); ui.end_row();
+                                });
+                            }
                             ai::ModelingIntent::FilletSelectedEdges { .. } | ai::ModelingIntent::ChamferSelectedEdges { .. } => {}
                         }
                         match &plan.request.intent {
                             ai::ModelingIntent::FilletSelectedEdges { radius_mm } => { ui.label(format!("圆角半径：{radius_mm:.3} mm")); ui.label(format!("持久边引用：{} 条", plan.selected_topology.len())); }
                             ai::ModelingIntent::ChamferSelectedEdges { distance_mm } => { ui.label(format!("倒角距离：{distance_mm:.3} mm")); ui.label(format!("持久边引用：{} 条", plan.selected_topology.len())); }
                             ai::ModelingIntent::RectangularExtrusion { .. }
-                            | ai::ModelingIntent::RectangularExtrusionWithCircularPocket { .. } => {}
+                            | ai::ModelingIntent::RectangularExtrusionWithCircularPocket { .. }
+                            | ai::ModelingIntent::RectangularExtrusionWithMultiplePockets { .. } => {}
                         }
                         ui.strong("拟执行特征步骤");
                         for (index, step) in plan.feature_steps.iter().enumerate() { ui.label(format!("{}. {step}", index + 1)); }
