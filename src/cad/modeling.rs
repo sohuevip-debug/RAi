@@ -3069,6 +3069,7 @@ mod tests {
             definition: FeatureDefinition::Pocket {
                 target: FeatureId::new(EXTRUDE_ID), profile: branch_profile,
                 depth: ParameterValue::Scalar { value: 5.0, unit: ParameterUnit::Millimeter },
+                extent: super::feature::PocketExtent::Blind,
             },
             suppressed: false, state: FeatureState::UpToDate, last_error: None,
         });
