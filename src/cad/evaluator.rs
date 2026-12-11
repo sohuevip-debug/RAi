@@ -207,8 +207,8 @@ impl CadKernel for CadrumKernel {
         Ok(result)
     }
     fn sweep_sketches(&self, profile: &SketchDefinition, path: &SketchDefinition) -> Result<Solid, String> {
-        if !matches!(profile.plane, super::sketch::SketchPlane::GlobalXy)
-            || !matches!(path.plane, super::sketch::SketchPlane::GlobalXy) {
+        if !matches!(&profile.plane, super::sketch::SketchPlane::GlobalXy)
+            || !matches!(&path.plane, super::sketch::SketchPlane::GlobalXy) {
             return Err("当前 Sweep 首版仅支持 GlobalXY 草图；请先建立明确的基准面变换。".into());
         }
         let profile_data = evaluate_profile(profile)?;
@@ -751,6 +751,31 @@ mod tests {
         sketch::{SketchEntity, SketchEntityGeometry, SketchPlane},
     };
 
+
+    #[test]
+    fn sweep_kernel_builds_valid_solid_from_closed_profile_and_ordered_polyline() {
+        let profile = SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![
+                SketchEntity { id: "p0".into(), geometry: SketchEntityGeometry::Line { start: [-1.0, -1.0], end: [1.0, -1.0] } },
+                SketchEntity { id: "p1".into(), geometry: SketchEntityGeometry::Line { start: [1.0, -1.0], end: [1.0, 1.0] } },
+                SketchEntity { id: "p2".into(), geometry: SketchEntityGeometry::Line { start: [1.0, 1.0], end: [-1.0, 1.0] } },
+                SketchEntity { id: "p3".into(), geometry: SketchEntityGeometry::Line { start: [-1.0, 1.0], end: [-1.0, -1.0] } },
+            ],
+            constraints: Vec::new(),
+        };
+        let path = SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![
+                SketchEntity { id: "path-0".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 0.0], end: [0.0, 5.0] } },
+                SketchEntity { id: "path-1".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 5.0], end: [5.0, 5.0] } },
+            ],
+            constraints: Vec::new(),
+        };
+        let solid = CadrumKernel.sweep_sketches(&profile, &path).unwrap();
+        assert!(solid.is_valid());
+        assert!(solid.volume().is_finite() && solid.volume() > 0.0);
+    }
 
     #[test]
     fn boolean_evaluator_executes_union_cut_and_common_in_occt() {
