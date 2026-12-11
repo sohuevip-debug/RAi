@@ -251,3 +251,32 @@ pub struct FeatureNode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_pocket_documents_default_to_blind_extent() {
+        let definition: FeatureDefinition = serde_json::from_str(
+            r#"{"type":"pocket","target":"base","profile":"sketch","depth":{"kind":"scalar","value":{"value":5.0,"unit":"millimeter"}}}"#
+        ).unwrap();
+        assert!(matches!(
+            definition,
+            FeatureDefinition::Pocket { extent: PocketExtent::Blind, .. }
+        ));
+    }
+
+    #[test]
+    fn through_all_pocket_extent_roundtrips() {
+        let definition = FeatureDefinition::Pocket {
+            target: FeatureId::new("base"),
+            profile: FeatureId::new("sketch"),
+            depth: ParameterValue::Scalar { value: 1.0, unit: ParameterUnit::Millimeter },
+            extent: PocketExtent::ThroughAll,
+        };
+        let json = serde_json::to_string(&definition).unwrap();
+        let restored: FeatureDefinition = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, definition);
+    }
+}
