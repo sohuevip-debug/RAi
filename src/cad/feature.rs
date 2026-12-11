@@ -170,6 +170,7 @@ pub enum FeatureDefinition {
         distance: ParameterValue,
         edges: Vec<TopologyReference>,
     },
+    Shell { source: FeatureId, thickness: ParameterValue, faces: Vec<TopologyReference> },
 }
 
 impl FeatureDefinition {
@@ -183,7 +184,7 @@ impl FeatureDefinition {
             Self::Sweep { profile, path } => vec![profile.clone(), path.clone()],
             Self::Loft { profiles, .. } => profiles.clone(),
             Self::Boolean { target, tool, .. } => vec![target.clone(), tool.clone()],
-            Self::Fillet { source, .. } | Self::Chamfer { source, .. } => vec![source.clone()],
+            Self::Fillet { source, .. } | Self::Chamfer { source, .. } | Self::Shell { source, .. } => vec![source.clone()],
         }
     }
 
@@ -239,8 +240,19 @@ impl FeatureDefinition {
                 distance.validate_positive("chamfer distance")?;
                 validate_topology_references(source, edges)
             }
+            Self::Shell { source, thickness, faces } => {
+                thickness.validate_finite("shell thickness")?;
+                if matches!(thickness, ParameterValue::Scalar { value, .. } if value.abs() <= 1.0e-9) { return Err("shell thickness must be non-zero".into()); }
+                validate_face_references(source, faces)
+            }
         }
     }
+}
+
+fn validate_face_references(source: &FeatureId, faces: &[TopologyReference]) -> Result<(), String> {
+    if faces.is_empty() { return Err("Shell requires at least one persistent face reference.".into()); }
+    for face in faces { if face.kind != TopologyReferenceKind::Face || face.persistent_name.trim().is_empty() || &face.source_feature != source { return Err("Shell contains an invalid or foreign persistent face reference.".into()); } }
+    Ok(())
 }
 
 fn validate_topology_references(source: &FeatureId, edges: &[TopologyReference]) -> Result<(), String> {
