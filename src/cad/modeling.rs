@@ -331,6 +331,73 @@ impl NativeModelingSession {
         match result { Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }, Err(error) => { self.document = before; Err(error) } }
     }
 
+    pub fn linear_pocket_pattern_parameters(&self, pattern_id: &FeatureId) -> Result<(SketchDefinition, f64, u32, f64, [f64; 2]), String> {
+        self.validate_supported_document()?;
+        let node = self.document.features.get(pattern_id).ok_or("找不到指定线性阵列特征")?;
+        let FeatureDefinition::LinearPocketPattern { profile, depth, count, spacing, direction, .. } = &node.definition else {
+            return Err("指定特征不是线性 Pocket 阵列".into());
+        };
+        let sketch_node = self.document.features.get(profile).ok_or("线性阵列种子草图不存在")?;
+        let FeatureDefinition::Sketch { sketch } = &sketch_node.definition else { return Err("线性阵列轮廓不是草图".into()); };
+        let scalar_mm = |value: &ParameterValue, label: &str| match value {
+            ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => Ok(*value),
+            _ => Err(format!("{label}必须是有效的正毫米数值")),
+        };
+        Ok((sketch.clone(), scalar_mm(depth, "阵列 Pocket 深度")?, *count, scalar_mm(spacing, "阵列间距")?, *direction))
+    }
+
+    /// Edit the seed profile and shared pattern parameters, then recompute all
+    /// downstream features transactionally. Stale downstream topology rolls back.
+    pub fn edit_linear_pocket_pattern(
+        &mut self, pattern_id: &FeatureId, sketch: SketchDefinition, depth_mm: f64,
+        count: u32, spacing_mm: f64, direction: [f64; 2],
+    ) -> Result<Solid, String> {
+        validate_depth(depth_mm)?;
+        evaluate_profile(&sketch)?;
+        if !(2..=128).contains(&count) || !spacing_mm.is_finite() || spacing_mm <= 0.0 {
+            return Err("线性孔阵列数量须为 2–128，间距必须为正数。".into());
+        }
+        let length = direction[0].hypot(direction[1]);
+        if !length.is_finite() || direction.iter().any(|v| !v.is_finite()) || length <= 1.0e-12 {
+            return Err("线性孔阵列方向必须是有效的 XY 非零向量。".into());
+        }
+        let direction = [direction[0] / length, direction[1] / length];
+        self.validate_supported_document()?;
+        let node = self.document.features.get(pattern_id).ok_or("找不到指定线性阵列特征")?;
+        let FeatureDefinition::LinearPocketPattern { profile, .. } = &node.definition else { return Err("指定特征不是线性 Pocket 阵列".into()); };
+        let profile_id = profile.clone();
+        let before = self.document.clone();
+        let result = (|| {
+            let profile_node = self.document.features.get_mut(&profile_id).ok_or("线性阵列种子草图不存在")?;
+            profile_node.definition = FeatureDefinition::Sketch { sketch };
+            let pattern_node = self.document.features.get_mut(pattern_id).ok_or("线性阵列特征不存在")?;
+            let FeatureDefinition::LinearPocketPattern { depth, count: stored_count, spacing, direction: stored_direction, .. } = &mut pattern_node.definition else {
+                return Err("指定特征不是线性 Pocket 阵列".into());
+            };
+            *depth = ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter };
+            *stored_count = count;
+            *spacing = ParameterValue::Scalar { value: spacing_mm, unit: ParameterUnit::Millimeter };
+            *stored_direction = direction;
+            pattern_node.name = format!("线性 Pocket 阵列（{} × {:.3} mm）", count, spacing_mm);
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.mark_dirty_from(pattern_id).map_err(|e| e.to_string())?;
+            self.document.validate().map_err(|e| e.to_string())?;
+            self.validate_supported_document()?;
+            let solid = self.rebuild_current_solid()?;
+            for node in self.document.features.values_mut() {
+                if node.state == FeatureState::Dirty {
+                    node.state = FeatureState::UpToDate;
+                    node.last_error = None;
+                }
+            }
+            Ok(solid)
+        })();
+        match result {
+            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
+            Err(error) => { self.document = before; Err(error) }
+        }
+    }
+
     /// Create several serial Pockets as one failure-atomic native transaction.
     /// Undo history still records each accepted feature, matching ordinary modeling.
     pub fn create_pockets(&mut self, pockets: Vec<(SketchDefinition, f64)>) -> Result<Solid, String> {
@@ -1529,6 +1596,29 @@ mod tests {
         assert!(!session.document.features.values().any(|node| matches!(&node.definition, FeatureDefinition::LinearPocketPattern { .. })));
         assert!(session.undo().unwrap().unwrap().is_valid());
         assert!(session.document.features.values().any(|node| matches!(&node.definition, FeatureDefinition::LinearPocketPattern { .. })));
+    }
+
+    #[test]
+    fn linear_pattern_parameters_edit_recompute_and_undo_redo() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters { width: 100.0, height: 40.0, depth: 20.0 }).unwrap();
+        let seed = SketchDefinition { plane: SketchPlane::GlobalXy, entities: vec![SketchEntity {
+            id: "seed".into(), geometry: SketchEntityGeometry::Circle {
+                center: [-30.0, 0.0], radius: ParameterValue::Scalar { value: 2.0, unit: ParameterUnit::Millimeter },
+            },
+        }], constraints: Vec::new() };
+        let first = session.create_linear_pocket_pattern(seed.clone(), 8.0, 3, 20.0, [1.0, 0.0]).unwrap();
+        let pattern_id = FeatureId::new("linear-pocket-pattern");
+        let (stored, depth, count, spacing, direction) = session.linear_pocket_pattern_parameters(&pattern_id).unwrap();
+        assert_eq!(stored, seed); assert_eq!((depth, count, spacing, direction), (8.0, 3, 20.0, [1.0, 0.0]));
+        let edited = session.edit_linear_pocket_pattern(&pattern_id, seed, 12.0, 4, 15.0, [0.0, 1.0]).unwrap();
+        assert!(edited.is_valid());
+        assert_ne!(edited.volume(), first.volume());
+        assert_eq!(session.linear_pocket_pattern_parameters(&pattern_id).unwrap().1, 12.0);
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - first.volume()).abs() < 1.0e-6);
+        let redone = session.redo().unwrap().unwrap();
+        assert!((redone.volume() - edited.volume()).abs() < 1.0e-6);
     }
 
     #[test]
