@@ -4201,6 +4201,18 @@ impl eframe::App for RaiApp {
                                     ui.label("估算剩余体积"); ui.monospace(format!("{:.3} mm³", plan.volume_mm3)); ui.end_row();
                                 });
                             }
+                            ai::ModelingIntent::RectangularExtrusionWithRectangularPocket {
+                                width_mm, height_mm, depth_mm, pocket_width_mm, pocket_height_mm,
+                                pocket_depth_mm, center_x_mm, center_y_mm, angle_degrees,
+                            } => {
+                                egui::Grid::new("rai_ai_plan_dimensions").striped(true).show(ui, |ui| {
+                                    ui.label("底座"); ui.monospace(format!("{width_mm:.3} × {height_mm:.3} × {depth_mm:.3} mm")); ui.end_row();
+                                    ui.label("矩形 Pocket 宽 / 长"); ui.monospace(format!("{pocket_width_mm:.3} / {pocket_height_mm:.3} mm")); ui.end_row();
+                                    ui.label("中心"); ui.monospace(format!("({center_x_mm:.3}, {center_y_mm:.3}) mm")); ui.end_row();
+                                    ui.label("方向 / 深度"); ui.monospace(format!("{angle_degrees:.3}° / {pocket_depth_mm:.3} mm")); ui.end_row();
+                                    ui.label("估算剩余体积"); ui.monospace(format!("{:.3} mm³", plan.volume_mm3)); ui.end_row();
+                                });
+                            }
                             ai::ModelingIntent::RectangularExtrusionWithCounterborePocket {
                                 width_mm, height_mm, depth_mm, pilot_radius_mm, pilot_depth_mm,
                                 counterbore_radius_mm, counterbore_depth_mm, center_x_mm, center_y_mm,
@@ -4245,7 +4257,8 @@ impl eframe::App for RaiApp {
                             | ai::ModelingIntent::RectangularExtrusionWithCircularPocket { .. }
                             | ai::ModelingIntent::RectangularExtrusionWithMultiplePockets { .. }
                             | ai::ModelingIntent::RectangularExtrusionWithSlotPocket { .. }
-                            | ai::ModelingIntent::RectangularExtrusionWithCounterborePocket { .. } => {}
+                            | ai::ModelingIntent::RectangularExtrusionWithCounterborePocket { .. }
+                            | ai::ModelingIntent::RectangularExtrusionWithRectangularPocket { .. } => {}
                         }
                         ui.strong("拟执行特征步骤");
                         for (index, step) in plan.feature_steps.iter().enumerate() { ui.label(format!("{}. {step}", index + 1)); }
