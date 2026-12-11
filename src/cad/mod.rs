@@ -17,6 +17,10 @@ pub use modeling::{
     NativeModelingSession, RectExtrudeParameters,
 };
 pub mod topology;
+pub use topology::{
+    capture_edge_reference, capture_face_reference, resolve_edge_reference, resolve_edge_references,
+    resolve_face_reference, resolve_face_reference_through_history, TopologyResolutionError,
+};
 
 pub use document::{
     Body, CadDocument, CadDocumentError, CadLengthUnit, FeatureState, RecomputePlan, RecomputeScopePlan,
