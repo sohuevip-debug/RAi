@@ -1799,7 +1799,11 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
             validate_revolve_parameters(sketch, axis, degrees)?;
         } else { let _ = self.current_extrusion_depth()?; }
         let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
-        if plan.ordered_features != expected_order { return Err("原生文档有效特征依赖顺序不符合当前建模链".into()); }
+        let expected_ids: std::collections::HashSet<_> = expected_order.iter().cloned().collect();
+        let recomputed_ids: std::collections::HashSet<_> = plan.ordered_features.iter().cloned().collect();
+        if expected_ids.len() != expected_order.len() || expected_ids != recomputed_ids {
+            return Err("原生文档有效特征集合与当前建模链不匹配".into());
+        }
         if plan.skipped_suppressed.len() != suppressed_count || plan.skipped_suppressed.first() != suppressed_feature {
             return Err("当前建模链包含不受支持的抑制特征".into());
         }
