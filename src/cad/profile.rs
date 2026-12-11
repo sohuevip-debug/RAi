@@ -50,8 +50,8 @@ pub fn polygon_points(sketch: &SketchDefinition) -> Result<Vec<[f64; 2]>, String
 }
 
 pub fn evaluate_profile(sketch: &SketchDefinition) -> Result<EvaluatedProfile, String> {
-    if sketch.plane != SketchPlane::GlobalXy {
-        return Err("当前轮廓拉伸仅支持全局 XY 草图平面".into());
+    if matches!(&sketch.plane, SketchPlane::Datum(_)) {
+        return Err("Sketch 引用的 Datum Plane 尚未解析；不能猜测其空间变换。".into());
     }
     sketch.validate()?;
     if sketch.entities.is_empty() {
@@ -217,6 +217,59 @@ pub fn build_profile_edges(profile: &EvaluatedProfile) -> Result<Vec<Edge>, Stri
                     return Err("点实体不能构成可拉伸闭合轮廓".into());
                 }
             }.map_err(|error| format!("OCCT 曲线边构造失败：{error:?}"))?;
+            result.push(edge);
+        }
+    }
+    Ok(result)
+}
+
+/// Build the same exact OCCT profile edges in one of RAi's three
+/// axis-aligned datum planes. Sketch coordinates remain local 2D values;
+/// only this boundary maps them into world coordinates.
+pub fn build_profile_edges_on_plane(
+    profile: &EvaluatedProfile,
+    plane: &SketchPlane,
+) -> Result<Vec<Edge>, String> {
+    let (u, v, normal) = match plane {
+        SketchPlane::GlobalXy => (DVec3::X, DVec3::Y, DVec3::Z),
+        SketchPlane::GlobalYz => (DVec3::Y, DVec3::Z, DVec3::X),
+        SketchPlane::GlobalZx => (DVec3::Z, DVec3::X, DVec3::Y),
+        SketchPlane::Datum(id) => return Err(format!("Datum Plane '{id}' 尚未解析。")),
+    };
+    let point = |p: [f64; 2]| u * p[0] + v * p[1];
+    let mut result = Vec::new();
+    for loop_ in &profile.loops {
+        let want_positive = loop_.nesting_depth == 0;
+        let reverse = (loop_.signed_area > 0.0) != want_positive;
+        if loop_.entities.len() == 1 {
+            if let SketchEntityGeometry::Circle { center, radius } = &loop_.entities[0] {
+                let r = radius_mm(radius)?;
+                result.push(Edge::circle(r, if want_positive { normal } else { -normal })
+                    .map_err(|error| format!("OCCT 圆边构造失败：{error:?}"))?
+                    .translate(point(*center)));
+                continue;
+            }
+        }
+        let entities: Vec<SketchEntityGeometry> = if reverse {
+            loop_.entities.iter().rev().cloned().map(reverse_geometry).collect::<Result<_,_>>()?
+        } else { loop_.entities.clone() };
+        for entity in entities {
+            let edge = match entity {
+                SketchEntityGeometry::Line { start, end } =>
+                    Edge::line(point(start), point(end)),
+                SketchEntityGeometry::Arc { center, radius, start_angle, end_angle } => {
+                    let r = radius_mm(&radius)?;
+                    let sample = |angle: f64| point([
+                        center[0] + r * angle.cos(),
+                        center[1] + r * angle.sin(),
+                    ]);
+                    Edge::arc_3pts(sample(start_angle), sample((start_angle + end_angle) * 0.5), sample(end_angle))
+                }
+                SketchEntityGeometry::Circle { .. } =>
+                    return Err("圆形轮廓不能与线段/圆弧混接".into()),
+                SketchEntityGeometry::Point { .. } =>
+                    return Err("点实体不能构成可拉伸闭合轮廓".into()),
+            }.map_err(|error| format!("OCCT 平面轮廓边构造失败：{error:?}"))?;
             result.push(edge);
         }
     }
