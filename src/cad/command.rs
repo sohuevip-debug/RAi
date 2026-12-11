@@ -481,4 +481,46 @@ mod tests {
         session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
         assert!(plan.apply_preview(&mut session, &preview).is_err());
     }
+    #[test]
+    fn sequential_boolean_commands_append_to_one_native_body_history() {
+        use crate::cad::sketch::{SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane};
+        let rectangle = |x0: f64, y0: f64, x1: f64, y1: f64| SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![
+                SketchEntity { id: "e0".into(), geometry: SketchEntityGeometry::Line { start: [x0, y0], end: [x1, y0] } },
+                SketchEntity { id: "e1".into(), geometry: SketchEntityGeometry::Line { start: [x1, y0], end: [x1, y1] } },
+                SketchEntity { id: "e2".into(), geometry: SketchEntityGeometry::Line { start: [x1, y1], end: [x0, y1] } },
+                SketchEntity { id: "e3".into(), geometry: SketchEntityGeometry::Line { start: [x0, y1], end: [x0, y0] } },
+            ],
+            constraints: Vec::new(),
+        };
+        let plan = CadPlan::new(vec![
+            CadCommand::CreateRectangularExtrusion {
+                parameters: RectExtrudeParameters { width: 80.0, height: 55.0, depth: 35.0 },
+            },
+            CadCommand::CreateBooleanFromSketch {
+                tool_sketch: rectangle(10.0, 10.0, 20.0, 20.0),
+                tool_depth_mm: 12.0,
+                operation: super::super::feature::BooleanOperation::Cut,
+            },
+            CadCommand::CreateBooleanFromSketch {
+                tool_sketch: rectangle(40.0, 10.0, 50.0, 20.0),
+                tool_depth_mm: 12.0,
+                operation: super::super::feature::BooleanOperation::Cut,
+            },
+        ]).unwrap();
+        let mut session = NativeModelingSession::new();
+        let preview = plan.preview(&session).unwrap();
+        assert_eq!(preview.steps.len(), 3);
+        assert!(preview.steps[2].volume_mm3 < preview.steps[1].volume_mm3);
+        let result = plan.apply_preview(&mut session, &preview).unwrap();
+        assert!(result.is_valid());
+        assert_eq!(session.document.bodies.len(), 3);
+        assert_eq!(session.document.features.values().filter(|node| matches!(
+            &node.definition, super::super::feature::FeatureDefinition::Boolean { .. }
+        )).count(), 2);
+        assert!(session.undo().unwrap().unwrap().is_valid());
+        assert_eq!(session.document.bodies.len(), 2);
+    }
+
 }
