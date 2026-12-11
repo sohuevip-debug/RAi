@@ -382,7 +382,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                     "Feature '{}' has no registered native evaluator yet.", feature.id.0
                 )),
             };
-            let output = match cache.entries.get(&feature_id) {
+            let mut output = match cache.entries.get(&feature_id) {
                 Some(entry) if entry.fingerprint == fingerprint => {
                     cache_hits += 1;
                     entry.output.clone()
@@ -394,6 +394,13 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                     evaluator(feature, &outputs, self.kernel)?
                 }
             };
+            if let FeatureOutput::Sketch(sketch) = &mut output {
+                if let SketchPlane::Datum(datum_id) = &sketch.plane {
+                    let datum = document.datum_planes.get(datum_id)
+                        .ok_or_else(|| format!("Sketch '{}' references missing Datum Plane '{}'.", feature_id.0, datum_id))?;
+                    sketch.plane = datum.sketch_plane();
+                }
+            }
             dependency_fingerprints.insert(feature_id.clone(), fingerprint);
             next_entries.insert(feature_id.clone(), CachedFeatureOutput {
                 fingerprint,
@@ -528,15 +535,23 @@ fn feature_fingerprint(
     feature: &FeatureNode,
     dependency_fingerprints: &HashMap<FeatureId, u64>,
 ) -> Result<u64, String> {
+    let datum_plane = match &feature.definition {
+        FeatureDefinition::Sketch { sketch } => match &sketch.plane {
+            SketchPlane::Datum(id) => document.datum_planes.get(id),
+            _ => None,
+        },
+        _ => None,
+    };
     let definition = serde_json::to_vec(&(
         document.schema_version,
         document.length_unit,
         &feature.body,
         &feature.definition,
+        datum_plane,
     )).map_err(|error| format!("无法生成特征缓存指纹：{error}"))?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     // Bump this whenever evaluator semantics or the OCCT adapter contract changes.
-    5u32.hash(&mut hasher);
+    6u32.hash(&mut hasher);
     definition.hash(&mut hasher);
     for dependency in feature.definition.dependencies() {
         dependency.hash(&mut hasher);
