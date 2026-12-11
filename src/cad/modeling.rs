@@ -888,8 +888,7 @@ impl NativeModelingSession {
 
         let source_of = |definition: &FeatureDefinition| -> Option<FeatureId> {
             match definition {
-                FeatureDefinition::Pocket { target, .. }
-                | FeatureDefinition::LinearPocketPattern { target, .. }
+                FeatureDefinition::LinearPocketPattern { target, .. }
                 | FeatureDefinition::CircularPocketPattern { target, .. } => Some(target.clone()),
                 FeatureDefinition::Fillet { source, .. }
                 | FeatureDefinition::Chamfer { source, .. } => Some(source.clone()),
@@ -901,7 +900,7 @@ impl NativeModelingSession {
         let target_id = if suppressed {
             let node = self.document.features.get(&body_tip).ok_or("Body 末端特征不存在")?;
             if node.suppressed || !supported(&node.definition) {
-                return Err("当前 Body 末端不是可抑制的 Pocket、孔阵列、Fillet 或 Chamfer".into());
+                return Err("当前 Body 末端不是可抑制的 Pocket 阵列、Fillet 或 Chamfer".into());
             }
             node.id.clone()
         } else {
@@ -1861,7 +1860,7 @@ mod tests {
         }], constraints: Vec::new() };
         let patterned = session.create_linear_pocket_pattern(seed, 10.0, 3, 20.0, [1.0, 0.0]).unwrap();
         let pattern_id = FeatureId::new("linear-pocket-pattern");
-        let suppressed = session.set_terminal_pattern_suppressed(true).unwrap();
+        let suppressed = session.set_terminal_feature_suppressed(true).unwrap();
         assert!(suppressed.is_valid());
         assert!((suppressed.volume() - base.volume()).abs() < 1.0e-6);
         assert!(session.document.features[&pattern_id].suppressed);
@@ -2936,7 +2935,7 @@ mod tests {
         let edges = session.capture_current_edge_references(&[0]).unwrap();
         let rounded = session.create_fillet_from_references(&edges, 1.0).unwrap();
         let feature_id = FeatureId::new(FILLET_ID);
-        let suppressed_solid = session.set_terminal_modifier_suppressed(true).unwrap();
+        let suppressed_solid = session.set_terminal_feature_suppressed(true).unwrap();
         assert!(suppressed_solid.is_valid());
         assert!((suppressed_solid.volume() - base.volume()).abs() < 1.0e-6);
         assert!(session.document.features.contains_key(&feature_id));
