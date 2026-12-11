@@ -310,3 +310,132 @@ impl CadDocument {
         Ok(ordered)
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cad::{
+        BooleanOperation, FeatureDefinition, FeatureNode, ParameterUnit, ParameterValue,
+        SketchDefinition, SketchPlane,
+    };
+
+    fn sketch_node(id: &str, body: &BodyId) -> FeatureNode {
+        FeatureNode {
+            id: FeatureId::new(id),
+            body: body.clone(),
+            name: id.into(),
+            definition: FeatureDefinition::Sketch {
+                sketch: SketchDefinition {
+                    plane: SketchPlane::GlobalXy,
+                    entities: Vec::new(),
+                    constraints: Vec::new(),
+                },
+            },
+            suppressed: false,
+            state: FeatureState::UpToDate,
+            last_error: None,
+        }
+    }
+
+    fn extrude_node(id: &str, body: &BodyId, profile: &str) -> FeatureNode {
+        FeatureNode {
+            id: FeatureId::new(id),
+            body: body.clone(),
+            name: id.into(),
+            definition: FeatureDefinition::Extrude {
+                profile: FeatureId::new(profile),
+                distance: ParameterValue::Scalar {
+                    value: 10.0,
+                    unit: ParameterUnit::Millimeter,
+                },
+                symmetric: false,
+            },
+            suppressed: false,
+            state: FeatureState::UpToDate,
+            last_error: None,
+        }
+    }
+
+    fn add_body(document: &mut CadDocument, id: &str, tip: &str) -> BodyId {
+        let body_id = BodyId::new(id);
+        document.bodies.insert(body_id.clone(), Body {
+            id: body_id.clone(),
+            name: id.into(),
+            tip: Some(FeatureId::new(tip)),
+        });
+        body_id
+    }
+
+    #[test]
+    fn document_rejects_feature_dependency_type_mismatches() {
+        let mut document = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
+        let body = add_body(&mut document, "body-a", "revolve-a");
+        document.features.insert(FeatureId::new("sketch-a"), sketch_node("sketch-a", &body));
+        document.features.insert(FeatureId::new("extrude-a"), extrude_node("extrude-a", &body, "sketch-a"));
+        document.features.insert(FeatureId::new("revolve-a"), FeatureNode {
+            id: FeatureId::new("revolve-a"),
+            body: body.clone(),
+            name: "invalid revolve".into(),
+            definition: FeatureDefinition::Revolve {
+                profile: FeatureId::new("extrude-a"),
+                axis: super::super::feature::AxisReference {
+                    origin: [0.0, 0.0, 0.0],
+                    direction: [0.0, 0.0, 1.0],
+                },
+                angle: ParameterValue::Scalar { value: 360.0, unit: ParameterUnit::Degree },
+            },
+            suppressed: false,
+            state: FeatureState::UpToDate,
+            last_error: None,
+        });
+
+        let error = document.validate().unwrap_err();
+        assert_eq!(error.code, "FEATURE_DEPENDENCY_TYPE_MISMATCH");
+        assert!(error.message.contains("profile 'extrude-a'"));
+    }
+
+    #[test]
+    fn document_rejects_cross_body_feature_inputs_but_allows_boolean_tool_body() {
+        let mut document = CadDocument::new("doc", "assembly", CadLengthUnit::Millimeter);
+        let body_a = add_body(&mut document, "body-a", "pocket-a");
+        let body_b = add_body(&mut document, "body-b", "extrude-b");
+        document.features.insert(FeatureId::new("sketch-a"), sketch_node("sketch-a", &body_a));
+        document.features.insert(FeatureId::new("sketch-b"), sketch_node("sketch-b", &body_b));
+        document.features.insert(FeatureId::new("extrude-a"), extrude_node("extrude-a", &body_a, "sketch-a"));
+        document.features.insert(FeatureId::new("extrude-b"), extrude_node("extrude-b", &body_b, "sketch-b"));
+        document.features.insert(FeatureId::new("pocket-a"), FeatureNode {
+            id: FeatureId::new("pocket-a"),
+            body: body_a.clone(),
+            name: "cross body pocket".into(),
+            definition: FeatureDefinition::Pocket {
+                target: FeatureId::new("extrude-b"),
+                profile: FeatureId::new("sketch-a"),
+                depth: ParameterValue::Scalar { value: 5.0, unit: ParameterUnit::Millimeter },
+            },
+            suppressed: false,
+            state: FeatureState::UpToDate,
+            last_error: None,
+        });
+
+        let error = document.validate().unwrap_err();
+        assert_eq!(error.code, "FEATURE_DEPENDENCY_BODY_MISMATCH");
+
+        document.features.remove(&FeatureId::new("pocket-a"));
+        document.features.insert(FeatureId::new("boolean-a"), FeatureNode {
+            id: FeatureId::new("boolean-a"),
+            body: body_a.clone(),
+            name: "cross body boolean".into(),
+            definition: FeatureDefinition::Boolean {
+                target: FeatureId::new("extrude-a"),
+                tool: FeatureId::new("extrude-b"),
+                operation: BooleanOperation::Union,
+            },
+            suppressed: false,
+            state: FeatureState::UpToDate,
+            last_error: None,
+        });
+        document.bodies.get_mut(&body_a).unwrap().tip = Some(FeatureId::new("boolean-a"));
+        assert!(document.validate().is_ok());
+    }
+}
