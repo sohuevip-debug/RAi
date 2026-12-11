@@ -94,6 +94,9 @@ pub struct FeatureDeletionPlan {
 #[derive(Debug, Clone)]
 pub struct NativeModelingSession {
     pub document: CadDocument,
+    /// UI/modeling context: the Body receiving the next native feature.
+    /// Selection is session state; Body identity and feature ownership remain document data.
+    active_body_id: Option<BodyId>,
     undo: Vec<CadDocument>,
     redo: Vec<CadDocument>,
     output_cache: RefCell<super::evaluator::FeatureOutputCache>,
@@ -107,6 +110,7 @@ impl NativeModelingSession {
     pub fn new() -> Self {
         Self {
             document: CadDocument::new("rai-native-document", "未命名零件", CadLengthUnit::Millimeter),
+            active_body_id: None,
             undo: Vec::new(),
             redo: Vec::new(),
             output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()),
@@ -115,6 +119,97 @@ impl NativeModelingSession {
 
     pub fn can_undo(&self) -> bool { !self.undo.is_empty() }
     pub fn can_redo(&self) -> bool { !self.redo.is_empty() }
+
+    /// Current modeling target. This is deliberately session state, not serialized
+    /// document data: opening a file must not silently change its geometry.
+    pub fn active_body_id(&self) -> Option<&BodyId> {
+        self.active_body_id.as_ref().filter(|id| self.document.bodies.contains_key(*id))
+    }
+
+    pub fn activate_body(&mut self, body_id: &BodyId) -> Result<(), String> {
+        if !self.document.bodies.contains_key(body_id) {
+            return Err(format!("Body '{}' 不存在。", body_id.0));
+        }
+        self.active_body_id = Some(body_id.clone());
+        Ok(())
+    }
+
+    /// Create an empty native Body. Geometry is still produced exclusively by OCCT
+    /// evaluators; this operation only establishes an independent feature-history owner.
+    pub fn create_body(&mut self, id: impl Into<String>, name: impl Into<String>) -> Result<BodyId, String> {
+        let id = BodyId::new(id);
+        let name = name.into();
+        if id.0.trim().is_empty() || name.trim().is_empty() {
+            return Err("Body ID 和名称不能为空。".into());
+        }
+        if self.document.bodies.contains_key(&id) {
+            return Err(format!("Body '{}' 已存在。", id.0));
+        }
+        let before = self.document.clone();
+        self.document.bodies.insert(id.clone(), Body { id: id.clone(), name, tip: None });
+        self.document.revision = self.document.revision.saturating_add(1);
+        if let Err(error) = self.document.validate() {
+            self.document = before;
+            return Err(error.to_string());
+        }
+        self.undo.push(before);
+        self.redo.clear();
+        self.active_body_id = Some(id.clone());
+        Ok(id)
+    }
+
+    pub fn rename_body(&mut self, body_id: &BodyId, name: impl Into<String>) -> Result<(), String> {
+        let name = name.into();
+        if name.trim().is_empty() {
+            return Err("Body 名称不能为空。".into());
+        }
+        let body = self.document.bodies.get(body_id)
+            .ok_or_else(|| format!("Body '{}' 不存在。", body_id.0))?;
+        if body.name == name { return Ok(()); }
+        let before = self.document.clone();
+        self.document.bodies.get_mut(body_id).expect("Body checked above").name = name;
+        self.document.revision = self.document.revision.saturating_add(1);
+        if let Err(error) = self.document.validate() {
+            self.document = before;
+            return Err(error.to_string());
+        }
+        self.undo.push(before);
+        self.redo.clear();
+        Ok(())
+    }
+
+    /// Empty Bodies can be removed; a Body with feature history must be deleted
+    /// through the feature-deletion workflow so downstream dependencies are handled.
+    pub fn delete_empty_body(&mut self, body_id: &BodyId) -> Result<(), String> {
+        let body = self.document.bodies.get(body_id)
+            .ok_or_else(|| format!("Body '{}' 不存在。", body_id.0))?;
+        if body.tip.is_some() || self.document.features.values().any(|feature| &feature.body == body_id) {
+            return Err(format!("Body '{}' 已有特征历史，不能按空 Body 删除。", body_id.0));
+        }
+        let before = self.document.clone();
+        self.document.bodies.remove(body_id);
+        self.document.revision = self.document.revision.saturating_add(1);
+        if let Err(error) = self.document.validate() {
+            self.document = before;
+            return Err(error.to_string());
+        }
+        self.undo.push(before);
+        self.redo.clear();
+        if self.active_body_id.as_ref() == Some(body_id) {
+            self.active_body_id = self.document.bodies.keys().next().cloned();
+        }
+        Ok(())
+    }
+
+    pub fn body_feature_ids(&self, body_id: &BodyId) -> Result<Vec<FeatureId>, String> {
+        if !self.document.bodies.contains_key(body_id) {
+            return Err(format!("Body '{}' 不存在。", body_id.0));
+        }
+        let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
+        Ok(plan.ordered_features.into_iter()
+            .filter(|id| self.document.features.get(id).is_some_and(|node| &node.body == body_id))
+            .collect())
+    }
 
     /// Creates a persistent construction plane in the native document.
     pub fn create_datum_plane(&mut self, plane: DatumPlane) -> Result<(), String> {
@@ -2122,7 +2217,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
 
     pub fn undo(&mut self) -> Result<Option<Solid>, String> {
         let previous = self.undo.last().cloned().ok_or("没有可撤销的建模操作")?;
-        let candidate = Self { document: previous, undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
+        let candidate = Self { document: previous, active_body_id: self.active_body_id.clone(), undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
         let rebuilt = if candidate.document.features.is_empty() { None } else { Some(candidate.rebuild_current_solid()?) };
         let current = std::mem::replace(&mut self.document, candidate.document);
         let _ = self.undo.pop();
@@ -2132,7 +2227,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
 
     pub fn redo(&mut self) -> Result<Option<Solid>, String> {
         let next = self.redo.last().cloned().ok_or("没有可重做的建模操作")?;
-        let candidate = Self { document: next, undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
+        let candidate = Self { document: next, active_body_id: self.active_body_id.clone(), undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
         let rebuilt = if candidate.document.features.is_empty() { None } else { Some(candidate.rebuild_current_solid()?) };
         let current = std::mem::replace(&mut self.document, candidate.document);
         let _ = self.redo.pop();
@@ -2895,6 +2990,38 @@ fn rectangle_dimensions(sketch: &SketchDefinition) -> Result<(f64, f64), String>
     Ok((width, height))
 }
 
+
+    #[test]
+    fn native_body_lifecycle_is_transactional_and_keeps_feature_ownership_explicit() {
+        let mut session = NativeModelingSession::new();
+        let first = session.create_body("body-a", "主体").unwrap();
+        let second = session.create_body("body-b", "支架").unwrap();
+        assert_eq!(session.active_body_id(), Some(&second));
+        assert!(session.body_feature_ids(&first).unwrap().is_empty());
+        session.activate_body(&first).unwrap();
+        assert_eq!(session.active_body_id(), Some(&first));
+        session.rename_body(&second, "安装支架").unwrap();
+        assert_eq!(session.document.bodies[&second].name, "安装支架");
+        assert!(session.delete_empty_body(&first).is_ok());
+        assert!(!session.document.bodies.contains_key(&first));
+        assert!(session.undo().unwrap().is_none());
+        assert!(session.document.bodies.contains_key(&first));
+        assert!(session.document.to_json().unwrap().contains("安装支架"));
+    }
+
+    #[test]
+    fn body_with_feature_history_cannot_be_deleted_as_empty() {
+        let mut session = NativeModelingSession::new();
+        let body = session.create_body("body-a", "主体").unwrap();
+        let sketch = rectangle_sketch(20.0, 20.0);
+        let sketch_id = FeatureId::new("body-a-sketch");
+        session.document.features.insert(sketch_id.clone(), FeatureNode {
+            id: sketch_id.clone(), body: body.clone(), name: "Sketch".into(),
+            definition: FeatureDefinition::Sketch { sketch },
+            suppressed: false, state: FeatureState::Dirty, last_error: None,
+        });
+        assert!(session.delete_empty_body(&body).is_err());
+    }
 #[cfg(test)]
 mod tests {
     use super::*;
