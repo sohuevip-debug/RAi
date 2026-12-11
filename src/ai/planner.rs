@@ -24,7 +24,7 @@ impl std::fmt::Display for PlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::EmptyRequest => write!(f, "请输入建模需求。"),
-            Self::UnsupportedIntent => write!(f, "当前解析器支持长方体拉伸、指定位置的单孔或编号多孔盲孔 Pocket，以及基于显式边选择的圆角/倒角。"),
+            Self::UnsupportedIntent => write!(f, "当前解析器支持长方体拉伸、单孔/编号多孔、线性/圆周孔阵列盲孔 Pocket，以及基于显式边选择的圆角/倒角。"),
             Self::MissingTopologySelection => write!(f, "请先在视口选择一个或多个原生实体边，再生成圆角/倒角计划；不允许自动猜测边。"),
             Self::MissingDimension(n) => write!(f, "缺少尺寸：{n}。请使用“宽=80mm 高=55mm 深=35mm”格式。"),
             Self::MissingUnit(n) => write!(f, "{n}未声明单位。请为每个尺寸写明 mm、cm 或 m；RAi 不会猜测单位。"),
@@ -479,6 +479,8 @@ mod tests {
         assert_eq!(pockets.len(), 4);
         assert_eq!(pockets.iter().map(|hole| hole.center_x_mm).collect::<Vec<_>>(), vec![-30.0, -10.0, 10.0, 30.0]);
         assert_eq!(plan.to_plan().commands.len(), 5);
+        let preview = plan.to_plan().preview(&NativeModelingSession::new()).unwrap();
+        assert_eq!(preview.steps.len(), 5);
         assert!(plan.request.assumptions.iter().any(|line| line.contains("展开式特征历史")));
     }
 
@@ -490,6 +492,17 @@ mod tests {
         assert!((pockets[0].center_x_mm - 35.0 * 30.0_f64.to_radians().cos()).abs() < 1.0e-9);
         assert!((pockets[0].center_y_mm - 17.5).abs() < 1.0e-9);
         assert_eq!(plan.to_plan().commands.len(), 7);
+        let preview = plan.to_plan().preview(&NativeModelingSession::new()).unwrap();
+        assert_eq!(preview.steps.len(), 7);
+    }
+
+    #[test]
+    fn pattern_coordinates_inherit_global_length_units() {
+        let plan = plan_from_text("单位=cm 长方体 宽=12 高=10 深=2.5 线性孔阵列 数量=3 间距=2 方向=Y 起点X=0 起点Y=-2 孔半径=0.4 孔深=1").unwrap();
+        let ModelingIntent::RectangularExtrusionWithMultiplePockets { pockets, .. } = &plan.request.intent else { panic!("expected expanded pattern pockets"); };
+        assert_eq!(pockets.len(), 3);
+        assert_eq!(pockets.iter().map(|hole| hole.center_y_mm).collect::<Vec<_>>(), vec![-20.0, 0.0, 20.0]);
+        assert_eq!(pockets[0].center_x_mm, 0.0);
     }
 
     #[test]
@@ -497,6 +510,7 @@ mod tests {
         assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 线性孔阵列 数量=17 间距=10mm 方向=X 孔半径=2mm 孔深=5mm").is_err());
         assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 线性孔阵列 数量=4 间距=5mm 方向=X 起点X=-10mm 起点Y=0mm 孔半径=3mm 孔深=5mm").is_err());
         assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 圆周孔阵列 数量=8 分布半径=10mm 起始角=0deg 孔半径=5mm 孔深=5mm").is_err());
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 圆周孔阵列 数量=6 分布半径=20mm 起始角=30 孔半径=3mm 孔深=5mm").is_err());
     }
 
     #[test]
