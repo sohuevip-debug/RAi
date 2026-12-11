@@ -86,3 +86,8 @@ This is a proposed boundary, not a commitment to create all files immediately.
 - Successful commands preserve native per-feature undo entries. A failed batch does not alter the original document or undo/redo history.
 - The deterministic local parser now generates rectangular extrusion, single/numbered Pocket, stepped counterbore, linear hole-pattern, and circular hole-pattern plans, plus selection-aware Fillet/Chamfer plans. Pattern expansion currently reuses serial Pocket features; a native shared-parameter Pattern feature and multi-body patterning are future work. Slot Pocket is currently one native Pocket with an editable four-curve sketch. Multi-operation language understanding beyond this allow-listed grammar and an LLM provider are not yet implemented.
 - Static code review only; builds and tests have not been run for this milestone.
+
+
+### Native linear Pocket Pattern
+
+A linear hole pattern is stored as one `LinearPocketPattern` feature instead of N independent Pocket nodes. Its seed sketch is persisted once; count, spacing, direction and depth drive recompute. The current native implementation supports 2–128 instances along a normalized XY direction, applies each cut sequentially through the OCCT kernel, and participates in feature-tree inspection, save/load, undo/redo and terminal deletion. It is not yet wired to the AI command grammar or a dedicated ribbon editor.
