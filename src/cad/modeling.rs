@@ -774,7 +774,7 @@ impl NativeModelingSession {
                     other.definition.dependencies().iter().any(|dependency| dependency == id)
                 })
             }).cloned().collect();
-            let kind = feature_kind_label(&node.definition);
+            let kind = Self::feature_kind_label(&node.definition);
             entries.push(FeatureTreeEntry {
                 id: id.clone(),
                 name: node.name.clone(),
@@ -1224,20 +1224,20 @@ impl NativeModelingSession {
     }
 
     fn feature_kind_label(definition: &FeatureDefinition) -> &'static str {
-    match definition {
-        FeatureDefinition::Sketch { .. } => "Sketch",
-        FeatureDefinition::Extrude { .. } => "Extrude",
-        FeatureDefinition::Revolve { .. } => "Revolve",
-        FeatureDefinition::Pocket { .. } => "Pocket",
-        FeatureDefinition::LinearPocketPattern { .. } => "Linear Pattern",
-        FeatureDefinition::CircularPocketPattern { .. } => "Circular Pattern",
-        FeatureDefinition::Fillet { .. } => "Fillet",
-        FeatureDefinition::Chamfer { .. } => "Chamfer",
-        FeatureDefinition::Sweep { .. } => "Sweep",
-        FeatureDefinition::Loft { .. } => "Loft",
-        FeatureDefinition::Boolean { .. } => "Boolean",
+        match definition {
+            FeatureDefinition::Sketch { .. } => "Sketch",
+            FeatureDefinition::Extrude { .. } => "Extrude",
+            FeatureDefinition::Revolve { .. } => "Revolve",
+            FeatureDefinition::Pocket { .. } => "Pocket",
+            FeatureDefinition::LinearPocketPattern { .. } => "Linear Pattern",
+            FeatureDefinition::CircularPocketPattern { .. } => "Circular Pattern",
+            FeatureDefinition::Fillet { .. } => "Fillet",
+            FeatureDefinition::Chamfer { .. } => "Chamfer",
+            FeatureDefinition::Sweep { .. } => "Sweep",
+            FeatureDefinition::Loft { .. } => "Loft",
+            FeatureDefinition::Boolean { .. } => "Boolean",
+        }
     }
-}
 
 fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Result<(), String> {
         use std::collections::HashSet;
