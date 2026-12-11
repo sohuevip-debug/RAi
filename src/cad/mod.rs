@@ -31,7 +31,7 @@ pub use evaluator::{
     FeatureOutputCacheStats, recompute_document, recompute_document_with_cache,
 };
 pub use sketch::{
-    DatumPlane, SketchConstraint, SketchConstraintKind, SketchDefinition, SketchEntity,
+    DatumPlane, DatumPlaneAttachment, SketchConstraint, SketchConstraintKind, SketchDefinition, SketchEntity,
     SketchEntityGeometry, SketchPlane,
 };
 
