@@ -955,6 +955,19 @@ mod tests {
     }
 
     #[test]
+    fn plans_boolean_union_and_common_with_native_occt_preview() {
+        let union = plan_from_text("长方体 宽=80mm 高=55mm 深=35mm 布尔合并 工具宽=20mm 工具高=15mm 工具深度=25mm 工具中心x=35mm 工具中心y=0mm").unwrap();
+        assert!(matches!(&union.request.intent, ModelingIntent::RectangularExtrusionWithBooleanTool { operation: BooleanOperation::Union, .. }));
+        let union_preview = union.to_plan().preview(&NativeModelingSession::new()).unwrap();
+        assert!((union_preview.steps[1].volume_mm3 - 155_875.0).abs() < 1.0e-5);
+
+        let common = plan_from_text("长方体 宽=80mm 高=55mm 深=35mm 布尔交集 工具宽=20mm 工具高=15mm 工具深度=25mm").unwrap();
+        assert!(matches!(&common.request.intent, ModelingIntent::RectangularExtrusionWithBooleanTool { operation: BooleanOperation::Common, .. }));
+        let common_preview = common.to_plan().preview(&NativeModelingSession::new()).unwrap();
+        assert!((common_preview.steps[1].volume_mm3 - 7_500.0).abs() < 1.0e-5);
+    }
+
+    #[test]
     fn boolean_planner_rejects_tool_outside_target_for_cut() {
         assert!(matches!(plan_from_text("长方体 宽=80mm 高=55mm 深=35mm 布尔切除 工具宽=20mm 工具高=15mm 工具深=25mm 工具中心x=40mm 工具中心y=0mm"), Err(PlanError::OutOfRange(_))));
     }
