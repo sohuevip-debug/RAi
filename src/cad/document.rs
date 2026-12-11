@@ -39,7 +39,7 @@ pub struct CadDocument {
     pub name: String,
     pub revision: u64,
     pub length_unit: CadLengthUnit,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub datum_planes: BTreeMap<String, DatumPlane>,
     #[serde(default)]
     pub bodies: BTreeMap<BodyId, Body>,
