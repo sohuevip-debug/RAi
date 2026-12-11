@@ -278,7 +278,7 @@ impl CadKernel for CadrumKernel {
         }) {
             return Err("相邻 Loft 截面不能位于相同位置。".into());
         }
-        let solid = Solid::loft(&sections, ruled)
+        let solid = Solid::loft(sections.iter().map(|section| section.iter()), ruled)
             .map_err(|error| format!("OCCT Loft 失败：{error:?}"))?
             .color("#8aa9c9");
         if !solid.is_valid() || !solid.volume().is_finite() || solid.volume() <= 0.0 {
