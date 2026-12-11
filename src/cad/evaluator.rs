@@ -69,12 +69,8 @@ impl CadKernel for CadrumKernel {
         }
         let profile = evaluate_profile(sketch)?;
         let edges = build_profile_edges_on_plane(&profile, &sketch.plane)?;
-        let direction = match &sketch.plane {
-            super::sketch::SketchPlane::GlobalXy => DVec3::new(0.0, 0.0, 1.0),
-            SketchPlane::GlobalYz => DVec3::new(1.0, 0.0, 0.0),
-            SketchPlane::GlobalZx => DVec3::new(0.0, 1.0, 0.0),
-            super::sketch::SketchPlane::Datum(id) => return Err(format!("Datum Plane '{id}' 尚未解析。")),
-        };
+        let (_, _, _, normal) = sketch.plane.frame()?;
+        let direction = DVec3::new(normal[0], normal[1], normal[2]);
         let solid = Solid::extrude(&edges, direction * depth_mm)
             .map_err(|error| format!("OCCT 多环轮廓拉伸失败：{error:?}"))?
             .color("#8aa9c9");
