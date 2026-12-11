@@ -24,7 +24,7 @@ impl std::fmt::Display for PlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::EmptyRequest => write!(f, "请输入建模需求。"),
-            Self::UnsupportedIntent => write!(f, "当前解析器支持长方体拉伸、矩形/圆形/长圆孔 Pocket、圆孔阵列、沉孔，以及基于显式边选择的圆角/倒角。"),
+            Self::UnsupportedIntent => write!(f, "当前解析器支持长方体/圆柱拉伸、矩形/圆形/长圆孔 Pocket、圆孔阵列、沉孔，以及基于显式边选择的圆角/倒角。"),
             Self::MissingTopologySelection => write!(f, "请先在视口选择一个或多个原生实体边，再生成圆角/倒角计划；不允许自动猜测边。"),
             Self::MissingDimension(n) => write!(f, "缺少尺寸：{n}。请使用“宽=80mm 高=55mm 深=35mm”格式。"),
             Self::MissingUnit(n) => write!(f, "{n}未声明单位。请为每个尺寸写明 mm、cm 或 m；RAi 不会猜测单位。"),
