@@ -65,6 +65,11 @@ impl DatumPlane {
         if self.id.trim().is_empty() || self.name.trim().is_empty() {
             return Err("Datum Plane ID and name must not be empty.".into());
         }
+        if self.id.chars().count() > 128 || self.name.chars().count() > 128
+            || self.id.chars().any(char::is_control) || self.name.chars().any(char::is_control)
+        {
+            return Err("Datum Plane ID and name must be at most 128 characters and contain no control characters.".into());
+        }
         SketchPlane::Placed {
             origin: self.origin, u_axis: self.u_axis, v_axis: self.v_axis,
         }.validate()
