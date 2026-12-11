@@ -1394,8 +1394,7 @@ impl RaiApp {
         };
         let axis = AxisReference {
             origin: [self.native_revolve_axis_x, self.native_revolve_axis_y, 0.0],
-            direction: [self.native_revolve_direction_x, self.native_revolve_direction_y, 0.0],
-        };
+            direction: [self.native_revolve_direction_x, self.native_revolve_direction_y, 0.0],, sketch_local: None };
         let result = if self.native_modeling.document.features.is_empty() {
             self.native_modeling.create_revolve(sketch, axis, self.native_revolve_angle)
         } else {
