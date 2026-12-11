@@ -819,6 +819,7 @@ fn coordinate_mm(source: &str, labels: &[&str], global_unit: Option<LengthUnit>,
 
 fn parse_loft_sections(source: &str) -> Result<Vec<LoftSectionParameters>, PlanError> {
     let mut sections: std::collections::BTreeMap<usize, LoftSectionParameters> = std::collections::BTreeMap::new();
+    let mut seen = std::collections::HashSet::new();
     for token in source.split_whitespace() {
         let Some((key, raw_value)) = token.split_once('=') else { continue; };
         let key = key.trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '截' | '面' | '宽' | '高' | 'Z' | 'z'));
@@ -827,7 +828,8 @@ fn parse_loft_sections(source: &str) -> Result<Vec<LoftSectionParameters>, PlanE
         let index = digits.parse::<usize>().map_err(|_| PlanError::InvalidNumber("截面序号"))?;
         if index == 0 || index > 8 { return Err(PlanError::OutOfRange("截面序号（1 至 8）")); }
         let property = &rest[digits.len()..];
-        let value = parse_loft_length(raw_value, property == "Z" || property == "z", property)?;
+        if !seen.insert((index, property.to_string())) { return Err(PlanError::UnsupportedIntent); }
+        let value = parse_loft_length(raw_value, property == "Z" || property == "z")?;
         let section = sections.entry(index).or_insert(LoftSectionParameters { width_mm: 0.0, height_mm: 0.0, z_mm: f64::NAN });
         match property {
             "宽" | "width" => section.width_mm = value,
@@ -852,8 +854,8 @@ fn parse_loft_sections(source: &str) -> Result<Vec<LoftSectionParameters>, PlanE
     Ok(result)
 }
 
-fn parse_loft_length(raw: &str, allow_zero: bool, property: &str) -> Result<f64, PlanError> {
-    let raw = raw.trim().trim_end_matches([',', ';']);
+fn parse_loft_length(raw: &str, coordinate: bool) -> Result<f64, PlanError> {
+    let raw = raw.trim().trim_end_matches(&[',', ';'][..]);
     let mut number_len = 0usize;
     for (index, ch) in raw.char_indices() {
         if ch.is_ascii_digit() || matches!(ch, '.' | '+' | '-' | 'e' | 'E') { number_len = index + ch.len_utf8(); }
@@ -861,11 +863,10 @@ fn parse_loft_length(raw: &str, allow_zero: bool, property: &str) -> Result<f64,
     }
     if number_len == 0 { return Err(PlanError::InvalidNumber("Loft 尺寸")); }
     let value = raw[..number_len].parse::<f64>().map_err(|_| PlanError::InvalidNumber("Loft 尺寸"))?;
-    if !value.is_finite() || value < 0.0 || (!allow_zero && value == 0.0) { return Err(PlanError::OutOfRange("Loft 尺寸")); }
+    if !value.is_finite() || (!coordinate && value <= 0.0) { return Err(PlanError::OutOfRange("Loft 尺寸")); }
     let unit = LengthUnit::parse_suffix(raw[number_len..].trim()).ok_or(PlanError::MissingUnit("Loft 尺寸"))?;
     let mm = unit.to_mm(value);
-    if !mm.is_finite() || mm > 1_000_000.0 { return Err(PlanError::OutOfRange("Loft 尺寸")); }
-    let _ = property;
+    if !mm.is_finite() || mm.abs() > 1_000_000.0 { return Err(PlanError::OutOfRange("Loft 尺寸")); }
     Ok(mm)
 }
 
