@@ -816,41 +816,20 @@ impl NativeModelingSession {
         })
     }
 
+    /// Backward-compatible dependency-graph view projected from the canonical
+    /// revision-stamped Feature Tree snapshot.
     pub fn feature_dependency_graph(&self) -> Result<Vec<FeatureDependencyEntry>, String> {
-        self.validate_supported_document()?;
-        let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
-        let tip = self.document.bodies.get(&BodyId::new(BODY_ID)).and_then(|body| body.tip.as_ref());
-        let mut all_order = plan.ordered_features.clone();
-        all_order.extend(plan.skipped_suppressed.iter().cloned());
-        let mut entries = Vec::with_capacity(all_order.len());
-        for id in &all_order {
-            let node = self.document.features.get(id).ok_or("特征顺序引用了不存在的节点")?;
-            let dependencies = node.definition.dependencies();
-            let downstream = all_order.iter().filter(|candidate| {
-                self.document.features.get(*candidate).is_some_and(|other| {
-                    other.definition.dependencies().iter().any(|dependency| dependency == id)
-                })
-            }).cloned().collect();
-            let kind = match &node.definition {
-                FeatureDefinition::Sketch { .. } => "Sketch",
-                FeatureDefinition::Extrude { .. } => "Extrude",
-                FeatureDefinition::Revolve { .. } => "Revolve",
-                FeatureDefinition::Pocket { .. } => "Pocket",
-                FeatureDefinition::LinearPocketPattern { .. } => "Linear Pattern",
-                FeatureDefinition::CircularPocketPattern { .. } => "Circular Pattern",
-                FeatureDefinition::Fillet { .. } => "Fillet",
-                FeatureDefinition::Chamfer { .. } => "Chamfer",
-                FeatureDefinition::Sweep { .. } => "Sweep",
-                FeatureDefinition::Loft { .. } => "Loft",
-                FeatureDefinition::Boolean { .. } => "Boolean",
-            };
-            entries.push(FeatureDependencyEntry {
-                id: id.clone(), name: node.name.clone(), kind,
-                dependencies, downstream, is_body_tip: tip == Some(id),
-                is_suppressed: node.suppressed,
-            });
-        }
-        Ok(entries)
+        Ok(self.feature_tree_snapshot()?.entries.into_iter().map(|entry| {
+            FeatureDependencyEntry {
+                id: entry.id,
+                name: entry.name,
+                kind: entry.kind,
+                dependencies: entry.dependencies,
+                downstream: entry.downstream,
+                is_body_tip: entry.is_body_tip,
+                is_suppressed: entry.is_suppressed,
+            }
+        }).collect())
     }
 
     pub fn plan_feature_cascade_delete(&self, target: &FeatureId) -> Result<FeatureDeletionPlan, String> {
