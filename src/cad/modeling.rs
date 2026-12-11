@@ -996,7 +996,7 @@ impl NativeModelingSession {
             return match result { Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }, Err(error) => { self.document = before; Err(error) } };
         }
         if !is_pocket {
-            return Err("为保护基础实体及其依赖，目前只允许删除末端 Pocket、线性阵列或末端 Fillet/Chamfer。".into());
+            return Err("为保护基础实体及其依赖，目前只允许删除末端 Pocket、线性/圆周阵列或末端 Fillet/Chamfer。".into());
         }
         if tip != FeatureId::new(POCKET_ID)
             || self.document.features.len() != 4
@@ -1718,6 +1718,57 @@ mod tests {
         assert!((undone.volume() - first.volume()).abs() < 1.0e-6);
         let redone = session.redo().unwrap().unwrap();
         assert!((redone.volume() - edited.volume()).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn circular_pocket_pattern_is_one_native_feature_and_roundtrips() {
+        let mut session = NativeModelingSession::new();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters { width: 120.0, height: 120.0, depth: 25.0 }).unwrap();
+        let seed = SketchDefinition { plane: SketchPlane::GlobalXy, entities: vec![SketchEntity {
+            id: "seed-circle".into(), geometry: SketchEntityGeometry::Circle {
+                center: [35.0 * 30.0_f64.to_radians().cos(), 17.5],
+                radius: ParameterValue::Scalar { value: 4.0, unit: ParameterUnit::Millimeter },
+            },
+        }], constraints: Vec::new() };
+        let patterned = session.create_circular_pocket_pattern(seed.clone(), 10.0, 6, [0.0, 0.0]).unwrap();
+        assert!(patterned.is_valid());
+        let expected_removed = 6.0 * std::f64::consts::PI * 16.0 * 10.0;
+        assert!((patterned.volume() - (base.volume() - expected_removed)).abs() < 1.0e-5);
+        let pattern_id = FeatureId::new("circular-pocket-pattern");
+        let (stored, depth, count, center) = session.circular_pocket_pattern_parameters(&pattern_id).unwrap();
+        assert_eq!(stored, seed);
+        assert_eq!((depth, count, center), (10.0, 6, [0.0, 0.0]));
+        assert!(session.feature_dependency_graph().unwrap().iter().any(|entry| entry.kind == "Circular Pattern" && entry.is_body_tip));
+        let json = session.document.to_json().unwrap();
+        let persisted = CadDocument::from_json(&json).unwrap();
+        let restored = NativeModelingSession { document: persisted, undo: Vec::new(), redo: Vec::new() }.rebuild_current_solid().unwrap();
+        assert!((restored.volume() - patterned.volume()).abs() < 1.0e-6);
+        let deleted = session.delete_terminal_feature().unwrap();
+        assert!((deleted.volume() - base.volume()).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn circular_pattern_edit_recomputes_and_undoes_transactionally() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters { width: 120.0, height: 120.0, depth: 25.0 }).unwrap();
+        let seed = SketchDefinition { plane: SketchPlane::GlobalXy, entities: vec![SketchEntity {
+            id: "seed".into(), geometry: SketchEntityGeometry::Circle {
+                center: [30.0, 0.0], radius: ParameterValue::Scalar { value: 2.0, unit: ParameterUnit::Millimeter },
+            },
+        }], constraints: Vec::new() };
+        let first = session.create_circular_pocket_pattern(seed, 8.0, 6, [0.0, 0.0]).unwrap();
+        let pattern_id = FeatureId::new("circular-pocket-pattern");
+        let edited_seed = SketchDefinition { plane: SketchPlane::GlobalXy, entities: vec![SketchEntity {
+            id: "seed-edited".into(), geometry: SketchEntityGeometry::Circle {
+                center: [0.0, -25.0], radius: ParameterValue::Scalar { value: 2.0, unit: ParameterUnit::Millimeter },
+            },
+        }], constraints: Vec::new() };
+        let edited = session.edit_circular_pocket_pattern(&pattern_id, edited_seed, 12.0, 4, [0.0, 0.0]).unwrap();
+        assert!(edited.is_valid());
+        assert_ne!(edited.volume(), first.volume());
+        assert_eq!(session.circular_pocket_pattern_parameters(&pattern_id).unwrap().1, 12.0);
+        assert!((session.undo().unwrap().unwrap().volume() - first.volume()).abs() < 1.0e-6);
+        assert!((session.redo().unwrap().unwrap().volume() - edited.volume()).abs() < 1.0e-6);
     }
 
     #[test]
