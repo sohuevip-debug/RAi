@@ -143,6 +143,9 @@ Any active Fillet/Chamfer in the serial modifier chain can be edited by feature 
 
 ## Native Feature Tree and transactional edit core
 
+- Added persistent feature renaming through `NativeModelingSession::rename_feature`. Names are trimmed and validated, stable FeatureIds and geometry remain unchanged, the document revision advances, and rename participates in Undo/Redo. The desktop Feature Tree inspector now has an inline rename editor; the name is stored in the native document. Subsequent parameter edits preserve user-defined labels.
+- Added `CadCommand::RenameFeature` so rename operations can also pass through isolated command preview and apply.
+
 - Added a revision-stamped `FeatureTreeSnapshot` projection from the validated native dependency graph. Each entry exposes stable feature ID, kind/name, deterministic recompute ordinal, dependency depth, direct upstream/downstream edges, Body-tip status, suppression state, recompute state, and last error.
 - The desktop native feature history now consumes this snapshot rather than assembling an independent UI-only graph. Rows show dependency depth and Dirty / UpToDate / Suppressed / Failed state; the inspector shows node state, hierarchy depth, and document revision.
 - The legacy dependency-graph API is now a compatibility projection of the canonical Feature Tree snapshot, avoiding two independent graph-building implementations.
