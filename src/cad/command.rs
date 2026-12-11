@@ -226,6 +226,41 @@ mod tests {
     }
 
     #[test]
+    fn sweep_command_previews_applies_and_undoes_native_occt_solid() {
+        use crate::cad::sketch::{SketchEntity, SketchEntityGeometry, SketchPlane};
+        let profile = SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![
+                SketchEntity { id: "p0".into(), geometry: SketchEntityGeometry::Line { start: [-1.0, -1.0], end: [1.0, -1.0] } },
+                SketchEntity { id: "p1".into(), geometry: SketchEntityGeometry::Line { start: [1.0, -1.0], end: [1.0, 1.0] } },
+                SketchEntity { id: "p2".into(), geometry: SketchEntityGeometry::Line { start: [1.0, 1.0], end: [-1.0, 1.0] } },
+                SketchEntity { id: "p3".into(), geometry: SketchEntityGeometry::Line { start: [-1.0, 1.0], end: [-1.0, -1.0] } },
+            ],
+            constraints: Vec::new(),
+        };
+        let path = SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![
+                SketchEntity { id: "s0".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 0.0], end: [0.0, 5.0] } },
+                SketchEntity { id: "s1".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 5.0], end: [5.0, 5.0] } },
+            ],
+            constraints: Vec::new(),
+        };
+        let command = CadCommand::CreateSweep { profile, path };
+        let mut session = NativeModelingSession::new();
+        let before = session.document.clone();
+        let preview = command.preview(&session).unwrap();
+        assert_eq!(session.document, before);
+        assert!(preview.volume_mm3 > 0.0);
+        let solid = command.execute(&mut session).unwrap();
+        assert!(solid.is_valid());
+        assert_eq!(session.document.features.len(), 3);
+        assert_eq!(session.document.bodies[&crate::cad::BodyId::new("body-main")].tip, Some(FeatureId::new("sweep-main")));
+        assert!(session.undo().unwrap().is_none());
+        assert!(session.document.features.is_empty());
+    }
+
+    #[test]
     fn preview_builds_valid_brep_without_mutating_live_document() {
         let session = NativeModelingSession::new();
         let before = session.document.clone();
