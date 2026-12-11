@@ -5,12 +5,13 @@
 //! resolves it against the recomputed source feature. Symmetric/duplicate
 //! geometry is reported as ambiguous rather than guessed.
 
-use cadrum::{Edge, Solid, Tessellation};
+use cadrum::{Edge, Face, Solid, Tessellation};
 use serde::{Deserialize, Serialize};
 
 use super::feature::{FeatureId, TopologyReference, TopologyReferenceKind};
 
 const PREFIX_V1: &str = "rai-edge-v1:";
+const FACE_PREFIX_V1: &str = "rai-face-v1:";
 const PREFIX_V2: &str = "rai-edge-v2:";
 const SAMPLE_COUNT: usize = 9;
 const QUANTUM: f64 = 1.0e-6;
@@ -26,6 +27,133 @@ struct EdgeFingerprint {
     /// Quantized total arc length; zero denotes a legacy v1 fingerprint.
     #[serde(default)]
     length_quanta: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct FaceFingerprint {
+    center: [i64; 3],
+    area_quanta: i64,
+}
+
+/// Capture a face by a conservative geometric signature. This is not a
+/// universal OCCT topological name: resolution succeeds only for one match.
+pub fn capture_face_reference(
+    source_feature: FeatureId,
+    face: &Face,
+) -> Result<TopologyReference, TopologyResolutionError> {
+    let fingerprint = face_fingerprint(face)?;
+    let encoded = serde_json::to_string(&fingerprint)
+        .map_err(|error| TopologyResolutionError::InvalidReference(error.to_string()))?;
+    Ok(TopologyReference {
+        source_feature,
+        kind: TopologyReferenceKind::Face,
+        persistent_name: format!("{FACE_PREFIX_V1}{encoded}"),
+    })
+}
+
+/// Resolve a face against its source feature output. Symmetric faces are
+/// rejected rather than selected by explorer order.
+pub fn resolve_face_reference(
+    source_feature: &FeatureId,
+    solid: &Solid,
+    reference: &TopologyReference,
+) -> Result<Face, TopologyResolutionError> {
+    if reference.kind != TopologyReferenceKind::Face || &reference.source_feature != source_feature {
+        return Err(TopologyResolutionError::InvalidReference(
+            "reference kind or source feature does not match the requested face source".into(),
+        ));
+    }
+    let encoded = reference.persistent_name.strip_prefix(FACE_PREFIX_V1)
+        .ok_or_else(|| TopologyResolutionError::InvalidReference("unknown face-name version".into()))?;
+    let expected: FaceFingerprint = serde_json::from_str(encoded)
+        .map_err(|error| TopologyResolutionError::InvalidReference(format!("malformed face fingerprint: {error}")))?;
+    let mut matches = solid.iter_face().filter_map(|face| {
+        face_fingerprint(face).ok()
+            .filter(|actual| face_fingerprints_match(actual, &expected))
+            .map(|_| face)
+    });
+    let Some(first) = matches.next() else {
+        return Err(TopologyResolutionError::StaleReference(
+            "no face matches the stored area/centroid fingerprint".into(),
+        ));
+    };
+    if matches.next().is_some() {
+        return Err(TopologyResolutionError::AmbiguousReference(
+            "multiple faces share the stored area/centroid fingerprint".into(),
+        ));
+    }
+    Ok(first.clone())
+}
+
+/// Transfer a face reference from an operation input to its output using
+/// cadrum's OCCT BRepTools_History-derived face-lineage pairs. Only direct
+/// builder history is supported; absent or one-to-many mappings are rejected.
+pub fn resolve_face_reference_through_history(
+    source_feature: &FeatureId,
+    source_solid: &Solid,
+    result_solid: &Solid,
+    reference: &TopologyReference,
+) -> Result<Face, TopologyResolutionError> {
+    let source_face = resolve_face_reference(source_feature, source_solid, reference)?;
+    let source_id = source_face.id();
+    let mut result_ids = result_solid.iter_history()
+        .filter_map(|[post_id, src_id]| (src_id == source_id).then_some(post_id));
+    let Some(result_id) = result_ids.next() else {
+        return Err(TopologyResolutionError::StaleReference(
+            "OCCT builder did not report a surviving or modified result face for this source face".into(),
+        ));
+    };
+    if result_ids.next().is_some() {
+        return Err(TopologyResolutionError::AmbiguousReference(
+            "OCCT builder mapped this source face to multiple result faces".into(),
+        ));
+    }
+    let mut faces = result_solid.iter_face().filter(|face| face.id() == result_id);
+    let Some(face) = faces.next() else {
+        return Err(TopologyResolutionError::StaleReference(
+            "OCCT face-history target is absent from the result solid".into(),
+        ));
+    };
+    if faces.next().is_some() {
+        return Err(TopologyResolutionError::AmbiguousReference(
+            "OCCT face-history target resolves to multiple result faces".into(),
+        ));
+    }
+    Ok(face.clone())
+}
+
+fn face_fingerprints_match(actual: &FaceFingerprint, expected: &FaceFingerprint) -> bool {
+    actual.center.iter().zip(expected.center.iter())
+        .all(|(a, b)| a.abs_diff(*b) <= MATCH_TOLERANCE_QUANTA as u64)
+        && actual.area_quanta.abs_diff(expected.area_quanta)
+            <= (MATCH_TOLERANCE_QUANTA * 5) as u64
+}
+
+fn face_fingerprint(face: &Face) -> Result<FaceFingerprint, TopologyResolutionError> {
+    let center = face.center();
+    let area = face.area();
+    if !center.is_finite() || !area.is_finite() || area <= 0.0 {
+        return Err(TopologyResolutionError::InvalidReference(
+            "face has a non-finite centroid or non-positive area".into(),
+        ));
+    }
+    let mut quantized_center = [0_i64; 3];
+    for (axis, value) in center.to_array().into_iter().enumerate() {
+        let scaled = (value / QUANTUM).round();
+        if !scaled.is_finite() || scaled < i64::MIN as f64 || scaled > i64::MAX as f64 {
+            return Err(TopologyResolutionError::InvalidReference(
+                "face centroid exceeds persistent fingerprint range".into(),
+            ));
+        }
+        quantized_center[axis] = scaled as i64;
+    }
+    let scaled_area = (area / QUANTUM).round();
+    if !scaled_area.is_finite() || scaled_area <= 0.0 || scaled_area > i64::MAX as f64 {
+        return Err(TopologyResolutionError::InvalidReference(
+            "face area exceeds persistent fingerprint range".into(),
+        ));
+    }
+    Ok(FaceFingerprint { center: quantized_center, area_quanta: scaled_area as i64 })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,6 +359,43 @@ fn fingerprint(edge: &Edge) -> Result<EdgeFingerprint, TopologyResolutionError> 
 mod tests {
     use super::*;
     use cadrum::{DVec3, Solid};
+
+    #[test]
+    fn face_reference_roundtrips_and_rejects_symmetric_ambiguity() {
+        let solid = Solid::cube(DVec3::ZERO, DVec3::new(20.0, 30.0, 40.0));
+        let face = solid.iter_face().next().unwrap();
+        let source = FeatureId::new("extrude-main");
+        let reference = capture_face_reference(source.clone(), face).unwrap();
+        let encoded = serde_json::to_string(&reference).unwrap();
+        let restored: TopologyReference = serde_json::from_str(&encoded).unwrap();
+        let cloned = solid.clone();
+        let resolved = resolve_face_reference(&source, &cloned, &restored).unwrap();
+        assert_eq!(resolved.id(), face.id());
+
+        let symmetric = Solid::cube(DVec3::ZERO, DVec3::splat(10.0));
+        let area = symmetric.iter_face().next().unwrap().area();
+        assert!(symmetric.iter_face().filter(|candidate| (candidate.area() - area).abs() < 1.0e-9).count() > 1);
+        let ambiguous = capture_face_reference(source.clone(), symmetric.iter_face().next().unwrap()).unwrap();
+        assert!(matches!(
+            resolve_face_reference(&source, &symmetric, &ambiguous),
+            Err(TopologyResolutionError::AmbiguousReference(_))
+        ));
+    }
+
+    #[test]
+    fn face_reference_transfers_through_occt_fillet_history() {
+        let source = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
+        let source_feature = FeatureId::new("extrude-main");
+        let selected = source.iter_face().next().unwrap();
+        let reference = capture_face_reference(source_feature.clone(), selected).unwrap();
+        let edge = source.iter_edge().next().unwrap();
+        let result = source.fillet_edges(1.0, std::iter::once(edge)).unwrap();
+        assert!(!result.iter_history().collect::<Vec<_>>().is_empty());
+        let resolved = resolve_face_reference_through_history(
+            &source_feature, &source, &result, &reference,
+        ).unwrap();
+        assert!(result.iter_face().any(|face| face.id() == resolved.id()));
+    }
 
     #[test]
     fn edge_reference_resolves_after_shape_clone_and_document_roundtrip() {
