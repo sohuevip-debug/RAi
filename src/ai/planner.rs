@@ -215,6 +215,7 @@ fn dimension_mm(source: &str, labels: &[&str], global_unit: Option<LengthUnit>, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cad::modeling::NativeModelingSession;
     #[test]
     fn parses_chinese_dimensions_and_converts_units() {
         let p = plan_from_text("长方体 宽=8cm 高=55mm 深=0.035m").unwrap();
@@ -232,6 +233,12 @@ mod tests {
         assert_eq!(commands.len(), 2);
         assert!(matches!(&commands[0], CadCommand::CreateRectangularExtrusion { .. }));
         assert!(matches!(&commands[1], CadCommand::CreatePocket { depth_mm, .. } if (*depth_mm - 12.0).abs() < f64::EPSILON));
+        let session = NativeModelingSession::new();
+        let preview = plan.to_plan().preview(&session).unwrap();
+        assert_eq!(preview.steps.len(), 2);
+        assert_eq!(preview.steps[0].label, "矩形拉伸");
+        assert_eq!(preview.steps[1].label, "Pocket 切除");
+        assert_eq!(session.document.features.len(), 0, "isolated preview must not mutate the active document");
     }
 
     #[test]
