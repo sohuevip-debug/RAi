@@ -3208,7 +3208,7 @@ impl RaiApp {
                     self.geometry_dirty = true;
                     self.render_dirty = true;
                 }
-                if ui.selectable_label(self.face_selection_mode, "面选择").clicked() {
+                if self.is_native_model_active() && ui.selectable_label(self.face_selection_mode, "面选择").clicked() {
                     self.face_selection_mode = !self.face_selection_mode; self.edge_selection_mode = false;
                     self.selected_face = None; self.selected_edge = None;
                     self.native_selected_edge_indices.clear(); self.native_selected_edge_references.clear();
