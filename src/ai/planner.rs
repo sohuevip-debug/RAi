@@ -20,7 +20,7 @@ impl std::fmt::Display for PlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::EmptyRequest => write!(f, "请输入建模需求。"),
-            Self::UnsupportedIntent => write!(f, "当前解析器只支持明确描述的矩形拉伸/长方体。"),
+            Self::UnsupportedIntent => write!(f, "当前解析器支持长方体/矩形拉伸，以及基于显式边选择的圆角/倒角。"),
             Self::MissingDimension(n) => write!(f, "缺少尺寸：{n}。请使用“宽=80mm 高=55mm 深=35mm”格式。"),
             Self::MissingUnit(n) => write!(f, "{n}未声明单位。请为每个尺寸写明 mm、cm 或 m；RAi 不会猜测单位。"),
             Self::InvalidNumber(n) => write!(f, "{n}不是有效数值。"),
@@ -51,7 +51,7 @@ pub fn plan_from_text_with_selection(
         if selected_edges.is_empty() {
             return Err(PlanError::UnsupportedIntent);
         }
-        let radius_mm = operation_length_mm(source, &["半径", "radius", "r"], "圆角半径")?;
+        let radius_mm = operation_length_mm(source, &["半径", "radius"], "圆角半径")?;
         return Ok(FeaturePlan {
             request: ModelingRequest {
                 source_text: source.to_string(),
@@ -112,6 +112,7 @@ pub fn plan_from_text_with_selection(
             "由 RAi 原生 CAD 命令创建 B-Rep 并验证实体".into(),
         ],
         volume_mm3: volume,
+        selected_topology: Vec::new(),
     })
 }
 fn operation_length_mm(source: &str, labels: &[&str], name: &'static str) -> Result<f64, PlanError> {
