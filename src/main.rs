@@ -935,6 +935,7 @@ struct RaiApp {
     native_fillet_radius: f64,
     native_chamfer_distance: f64,
     native_modifier_edit_value: f64,
+    native_modifier_edit_feature_id: Option<String>,
 }
 
 impl RaiApp {
@@ -1017,6 +1018,7 @@ impl RaiApp {
             native_fillet_radius: 2.0,
             native_chamfer_distance: 1.0,
             native_modifier_edit_value: 1.0,
+            native_modifier_edit_feature_id: None,
         };
         startup_log("GPU pipelines initialized; empty CAD workspace is ready.");
         app.status = "就绪：请打开模型文件".into();
@@ -3783,8 +3785,9 @@ impl eframe::App for RaiApp {
                         if let Ok(Some((feature_id, is_fillet, value))) = self.native_modeling.current_terminal_modifier() {
                             ui.separator();
                             ui.strong(format!("末端特征：{} · {}", if is_fillet { "Fillet" } else { "Chamfer" }, feature_id.0));
-                            if (self.native_modifier_edit_value - value).abs() < 1.0e-9 {
+                            if self.native_modifier_edit_feature_id.as_deref() != Some(feature_id.0.as_str()) {
                                 self.native_modifier_edit_value = value;
+                                self.native_modifier_edit_feature_id = Some(feature_id.0.clone());
                             }
                             ui.horizontal(|ui| {
                                 ui.label(if is_fillet { "圆角半径" } else { "倒角距离" });
