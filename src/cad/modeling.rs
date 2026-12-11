@@ -233,10 +233,17 @@ impl NativeModelingSession {
 
     /// Remove a named parameter only when no remaining expression depends on it.
     pub fn remove_parameter(&mut self, name: &str) -> Result<(), String> {
-        let before = self.document.clone();
-        if self.document.parameters.remove(name).is_none() {
+        if !self.document.parameters.contains_key(name) {
             return Err(format!("参数 '{}' 不存在。", name));
         }
+        if self.document.features.values().any(|feature| {
+            feature_parameter_expressions(&feature.definition).iter()
+                .any(|source| expression_identifiers(source).contains(name))
+        }) {
+            return Err(format!("参数 '{}' 仍被 Feature Tree 中的特征尺寸引用，不能删除。", name));
+        }
+        let before = self.document.clone();
+        self.document.parameters.remove(name);
         if let Err(error) = self.document.validate() {
             self.document = before;
             return Err(error.to_string());
@@ -6499,6 +6506,25 @@ mod tests {
         assert_eq!(after.features[&sketch_id].state, FeatureState::UpToDate);
         assert_eq!(after.features[&extrude_id].state, FeatureState::Dirty);
         assert_eq!(after.features[&pocket_id].state, FeatureState::Dirty);
+    }
+
+
+    #[test]
+    fn parameter_removal_is_rejected_while_a_feature_dimension_references_it() {
+        let mut session = NativeModelingSession::new();
+        session.set_parameter_expression("wall", "10 mm").unwrap();
+        let body = BodyId::new("body-a");
+        session.document.features.insert(FeatureId::new("extrude-a"), FeatureNode {
+            id: FeatureId::new("extrude-a"), body, name: "Extrude".into(),
+            definition: FeatureDefinition::Extrude {
+                profile: FeatureId::new("sketch-a"),
+                distance: ParameterValue::Expression("wall * 2".into()),
+                symmetric: false,
+            },
+            suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+        assert!(session.remove_parameter("wall").unwrap_err().contains("仍被 Feature Tree"));
+        assert!(session.document.parameters.contains_key("wall"));
     }
 
 
