@@ -4999,6 +4999,9 @@ impl eframe::App for RaiApp {
                         match self.native_modeling.update_datum_plane(plane) {
                             Ok(()) => {
                                 self.current_file = None;
+                                if let Ok(solid) = self.native_modeling.current_solid() {
+                                    self.apply_native_solid(solid);
+                                }
                                 self.status = format!("固定基准面 {id} 的原点已更新；下游依赖已重算。");
                             }
                             Err(error) => self.status = format!("固定基准面更新失败：{error}"),
