@@ -1826,9 +1826,6 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         let boolean_nodes: Vec<_> = self.document.features.values().filter(|node| {
             matches!(&node.definition, FeatureDefinition::Boolean { .. })
         }).collect();
-        if boolean_nodes.is_empty() {
-            return Err("Boolean 文档至少需要一个 Boolean 特征。".into());
-        }
         if self.document.bodies.len() != boolean_nodes.len() + 1 {
             return Err("每个 Boolean 操作必须对应一个独立工具 Body，且只能有一个主 Body。".into());
         }
@@ -1981,11 +1978,18 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         )) {
             return self.validate_loft_document();
         }
-        if self.document.features.values().any(|node| matches!(
+        let has_boolean = self.document.features.values().any(|node| matches!(
             &node.definition, FeatureDefinition::Boolean { .. }
-        )) {
+        ));
+        let has_pocket = self.document.features.values().any(|node| matches!(
+            &node.definition, FeatureDefinition::Pocket { .. }
+        ));
+        let has_modifier = self.document.features.values().any(|node| matches!(
+            &node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. }
+        ));
+        if has_boolean || (has_pocket && has_modifier) {
             return self.validate_boolean_document();
-        };
+        }
         if self.document.features.is_empty() && self.document.bodies.is_empty() { return Ok(()); }
         if self.document.bodies.len() != 1 { return Err("当前建模闭环仅支持一个原生 Body。".into()); }
         let body = self.document.bodies.get(&BodyId::new(BODY_ID)).ok_or("原生文档缺少主体 Body")?;
