@@ -926,7 +926,7 @@ impl NativeModelingSession {
         self.validate_supported_document()?;
         let body_id = BodyId::new(BODY_ID);
         let target_id = self.document.bodies.get(&body_id).and_then(|body| body.tip.clone()).ok_or("原生主体没有有效末端实体特征")?;
-        if self.document.features.values().any(|node| matches!(&node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. })) {
+        if self.document.features.values().any(|node| matches!(&node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. })) {
             return Err("线性孔阵列必须添加在 Fillet/Chamfer 修饰链之前。".into());
         }
         let before = self.document.clone();
@@ -1125,7 +1125,7 @@ impl NativeModelingSession {
             return false;
         };
         !self.document.features.values().any(|node| matches!(
-            &node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. }
+            &node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. }
         )) && self.document.features.get(tip).is_some_and(|node| {
             matches!(&node.definition, FeatureDefinition::Extrude { .. } | FeatureDefinition::Pocket { .. })
         })
@@ -1734,10 +1734,24 @@ impl NativeModelingSession {
             .ok_or("Body 末端特征不存在")?.definition;
         let is_modifier = matches!(
             definition,
-            FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. }
+            FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. }
         );
         let is_pocket = matches!(definition, FeatureDefinition::Pocket { .. });
         let is_pattern = matches!(definition, FeatureDefinition::LinearPocketPattern { .. } | FeatureDefinition::CircularPocketPattern { .. });
+        if matches!(definition, FeatureDefinition::Shell { .. }) {
+            let before = self.document.clone();
+            let result = (|| {
+                let node = self.document.features.get(&tip).ok_or("Shell 末端特征不存在")?;
+                let FeatureDefinition::Shell { source, .. } = &node.definition else { return Err("末端特征不是 Shell".into()); };
+                self.document.bodies.get_mut(&body_id).ok_or("原生文档缺少主体 Body")?.tip = Some(source.clone());
+                self.document.features.remove(&tip);
+                self.document.revision = self.document.revision.saturating_add(1);
+                self.document.validate().map_err(|e| e.to_string())?;
+                self.validate_supported_document()?;
+                self.rebuild_current_solid()
+            })();
+            return match result { Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }, Err(error) => { self.document = before; Err(error) } };
+        }
         if is_modifier {
             return self.delete_terminal_modifier();
         }
