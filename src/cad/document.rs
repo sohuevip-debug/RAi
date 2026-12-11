@@ -64,6 +64,17 @@ pub struct RecomputePlan {
     pub skipped_suppressed: Vec<FeatureId>,
 }
 
+/// A dependency-closed partial recompute plan rooted at one changed feature.
+/// Active affected nodes are topologically ordered; required_inputs are stable
+/// upstream outputs that a future geometry cache may reuse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecomputeScopePlan {
+    pub changed_feature: FeatureId,
+    pub ordered_features: Vec<FeatureId>,
+    pub required_inputs: Vec<FeatureId>,
+    pub skipped_suppressed: Vec<FeatureId>,
+}
+
 impl CadDocument {
     pub fn new(id: impl Into<String>, name: impl Into<String>, length_unit: CadLengthUnit) -> Self {
         Self {
@@ -260,6 +271,76 @@ impl CadDocument {
         Ok(RecomputePlan { ordered_features: active, skipped_suppressed })
     }
 
+    /// Build a partial recompute scope for a changed feature.
+    ///
+    /// The scope includes the changed node and every transitive dependent, ordered
+    /// topologically. Dependencies outside that closure are returned separately:
+    /// they are stable upstream inputs and can be supplied by a geometry cache.
+    pub fn recompute_scope_from(&self, changed: &FeatureId) -> Result<RecomputeScopePlan, CadDocumentError> {
+        self.validate()?;
+        if !self.features.contains_key(changed) {
+            return Err(CadDocumentError {
+                code: "FEATURE_NOT_FOUND",
+                message: format!("Cannot plan recompute for missing feature '{}'.", changed.0),
+            });
+        }
+
+        let mut dependents: HashMap<FeatureId, Vec<FeatureId>> = HashMap::new();
+        for (id, feature) in &self.features {
+            for dependency in feature.definition.dependencies() {
+                dependents.entry(dependency).or_default().push(id.clone());
+            }
+        }
+
+        let mut affected = BTreeSet::new();
+        let mut queue = VecDeque::from([changed.clone()]);
+        while let Some(id) = queue.pop_front() {
+            if !affected.insert(id.clone()) { continue; }
+            if let Some(next) = dependents.get(&id) {
+                queue.extend(next.iter().cloned());
+            }
+        }
+
+        let topological = self.topological_order().map_err(|message| CadDocumentError {
+            code: "FEATURE_GRAPH_CYCLE", message,
+        })?;
+        let mut ordered_features = Vec::new();
+        let mut skipped_suppressed = Vec::new();
+        let mut required_inputs = BTreeSet::new();
+        for id in topological {
+            let Some(feature) = self.features.get(&id) else { continue; };
+            if affected.contains(&id) {
+                if feature.suppressed {
+                    skipped_suppressed.push(id);
+                    continue;
+                }
+                for dependency in feature.definition.dependencies() {
+                    let upstream = self.features.get(&dependency).ok_or_else(|| CadDocumentError {
+                        code: "FEATURE_DEPENDENCY_MISSING",
+                        message: format!("Feature '{}' references missing feature '{}'.", id.0, dependency.0),
+                    })?;
+                    if upstream.suppressed {
+                        return Err(CadDocumentError {
+                            code: "FEATURE_DEPENDS_ON_SUPPRESSED",
+                            message: format!("Feature '{}' depends on suppressed feature '{}'.", id.0, dependency.0),
+                        });
+                    }
+                    if !affected.contains(&dependency) {
+                        required_inputs.insert(dependency);
+                    }
+                }
+                ordered_features.push(id);
+            }
+        }
+
+        Ok(RecomputeScopePlan {
+            changed_feature: changed.clone(),
+            ordered_features,
+            required_inputs: required_inputs.into_iter().collect(),
+            skipped_suppressed,
+        })
+    }
+
     /// Marks a feature and all transitive dependents dirty after an input edit.
     pub fn mark_dirty_from(&mut self, changed: &FeatureId) -> Result<Vec<FeatureId>, CadDocumentError> {
         if !self.features.contains_key(changed) {
@@ -401,6 +482,41 @@ mod tests {
         document.features.insert(FeatureId::new("extrude-a"), extrusion);
         let error = document.validate().unwrap_err();
         assert_eq!(error.code, "FEATURE_IDENTITY_INVALID");
+    }
+
+    #[test]
+    fn recompute_scope_is_dependency_closed_and_keeps_external_inputs() {
+        let mut document = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
+        let body = add_body(&mut document, "body-a", "pocket-a");
+        document.features.insert(FeatureId::new("base-sketch"), sketch_node("base-sketch", &body));
+        document.features.insert(FeatureId::new("profile-sketch"), sketch_node("profile-sketch", &body));
+        document.features.insert(FeatureId::new("extrude-a"), extrude_node("extrude-a", &body, "base-sketch"));
+        document.features.insert(FeatureId::new("pocket-a"), FeatureNode {
+            id: FeatureId::new("pocket-a"),
+            body: body.clone(),
+            name: "Pocket".into(),
+            definition: FeatureDefinition::Pocket {
+                target: FeatureId::new("extrude-a"),
+                profile: FeatureId::new("profile-sketch"),
+                depth: ParameterValue::Scalar { value: 2.0, unit: ParameterUnit::Millimeter },
+            },
+            suppressed: false,
+            state: FeatureState::UpToDate,
+            last_error: None,
+        });
+
+        let plan = document.recompute_scope_from(&FeatureId::new("extrude-a")).unwrap();
+        assert_eq!(plan.changed_feature, FeatureId::new("extrude-a"));
+        assert_eq!(plan.ordered_features, vec![FeatureId::new("extrude-a"), FeatureId::new("pocket-a")]);
+        assert_eq!(plan.required_inputs, vec![FeatureId::new("profile-sketch")]);
+        assert!(plan.skipped_suppressed.is_empty());
+    }
+
+    #[test]
+    fn recompute_scope_rejects_missing_changed_feature() {
+        let document = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
+        let error = document.recompute_scope_from(&FeatureId::new("missing")).unwrap_err();
+        assert_eq!(error.code, "FEATURE_NOT_FOUND");
     }
 
     #[test]
