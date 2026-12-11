@@ -282,3 +282,21 @@ history. Pocket, Revolve, Sweep, and Loft keep their explicit GlobalXY guards
 until their own placement/direction semantics are implemented. A serialized
 `Datum(String)` reference is not silently interpreted: unresolved arbitrary
 Datum planes are rejected rather than assigned a guessed transform.
+
+
+## Arbitrary placed sketch frames
+
+Sketch placement now also supports an explicit local frame through
+`SketchPlane::Placed { origin, u_axis, v_axis }`. The origin and two local
+basis vectors are persisted with the Sketch definition; the normal is derived
+as `u_axis × v_axis`. Validation rejects non-finite values, non-unit axes,
+non-orthogonal axes, and degenerate frames. Existing serialized
+`global_xy`, `global_yz`, `global_zx`, and unresolved `datum` variants
+retain their previous representation.
+
+The profile-to-OCCT boundary maps every line, arc, and circle from local 2D
+coordinates through the same frame, and Extrude follows its derived positive
+normal. This is an explicit placed frame, not yet a document-owned Datum Plane
+feature: named datum references still require a persistent datum object,
+dependency edges, edit propagation, and lifecycle support. Pocket, Revolve,
+Sweep, and Loft retain their existing supported-placement guards.
