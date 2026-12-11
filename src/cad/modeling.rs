@@ -308,22 +308,71 @@ impl NativeModelingSession {
         Ok(solid)
     }
 
-    /// Atomically edit the profile and depth of the existing Pocket feature.
+    /// Resolve a selected Pocket or its owned Sketch to the owning Pocket feature.
+    pub fn pocket_feature_for_editor(&self, selected: &FeatureId) -> Result<Option<FeatureId>, String> {
+        self.validate_supported_document()?;
+        let Some(node) = self.document.features.get(selected) else { return Ok(None); };
+        match &node.definition {
+            FeatureDefinition::Pocket { .. } => Ok(Some(selected.clone())),
+            FeatureDefinition::Sketch { .. } => Ok(self.document.features.values().find_map(|candidate| {
+                match &candidate.definition {
+                    FeatureDefinition::Pocket { profile, .. } if profile == selected => Some(candidate.id.clone()),
+                    _ => None,
+                }
+            })),
+            _ => Ok(None),
+        }
+    }
+
+    /// Return a Pocket's persisted sketch and depth by stable feature ID.
+    pub fn pocket_parameters(&self, pocket_id: &FeatureId) -> Result<(SketchDefinition, f64), String> {
+        self.validate_supported_document()?;
+        let node = self.document.features.get(pocket_id).ok_or("找不到指定 Pocket 特征")?;
+        let FeatureDefinition::Pocket { profile, depth, .. } = &node.definition else {
+            return Err("指定特征不是 Pocket".into());
+        };
+        let sketch_node = self.document.features.get(profile).ok_or("Pocket 输入草图不存在")?;
+        let FeatureDefinition::Sketch { sketch } = &sketch_node.definition else {
+            return Err("Pocket 输入特征不是草图".into());
+        };
+        let depth_mm = match depth {
+            ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => *value,
+            _ => return Err("Pocket 深度不是有效的毫米数值参数".into()),
+        };
+        Ok((sketch.clone(), depth_mm))
+    }
+
+    /// Whether the current Body tip can accept another serial Pocket.
+    pub fn can_append_pocket(&self) -> bool {
+        if self.validate_supported_document().is_err() { return false; }
+        let Some(tip) = self.document.bodies.get(&BodyId::new(BODY_ID)).and_then(|body| body.tip.as_ref()) else {
+            return false;
+        };
+        self.document.features.get(tip).is_some_and(|node| {
+            matches!(&node.definition, FeatureDefinition::Extrude { .. } | FeatureDefinition::Pocket { .. })
+        })
+    }
+
+    /// Compatibility entry point for editing the first Pocket.
     pub fn edit_pocket(&mut self, sketch: SketchDefinition, depth: f64) -> Result<Solid, String> {
+        self.edit_pocket_feature(&FeatureId::new(POCKET_ID), sketch, depth)
+    }
+
+    /// Atomically edit any Pocket by stable feature ID and recompute its entire downstream chain.
+    pub fn edit_pocket_feature(
+        &mut self, pocket_id: &FeatureId, sketch: SketchDefinition, depth: f64,
+    ) -> Result<Solid, String> {
         validate_depth(depth)?;
         evaluate_profile(&sketch)?;
         self.validate_supported_document()?;
-        if !self.document.features.contains_key(&FeatureId::new(POCKET_ID))
-            || !self.document.features.contains_key(&FeatureId::new(POCKET_SKETCH_ID))
-        {
-            return Err("当前文档没有完整、可编辑的 Pocket 特征及其草图".into());
-        }
-        // Preserve serial downstream modifiers. Full-chain recompute is the acceptance
-        // gate; stale edge references trigger the transactional rollback below.
+        let pocket_node = self.document.features.get(pocket_id).ok_or("找不到指定 Pocket 特征")?;
+        let FeatureDefinition::Pocket { profile, .. } = &pocket_node.definition else {
+            return Err("指定特征不是 Pocket".into());
+        };
+        let sketch_id = profile.clone();
         let before = self.document.clone();
         let result = (|| {
-            let sketch_node = self.document.features.get_mut(&FeatureId::new(POCKET_SKETCH_ID))
-                .ok_or("找不到 Pocket 草图")?;
+            let sketch_node = self.document.features.get_mut(&sketch_id).ok_or("找不到 Pocket 草图")?;
             let FeatureDefinition::Sketch { sketch: current } = &mut sketch_node.definition else {
                 return Err("Pocket 输入特征不是草图".to_string());
             };
@@ -332,15 +381,11 @@ impl NativeModelingSession {
             sketch_node.state = FeatureState::UpToDate;
             sketch_node.last_error = None;
 
-            let pocket_node = self.document.features.get_mut(&FeatureId::new(POCKET_ID))
-                .ok_or("找不到 Pocket 特征")?;
+            let pocket_node = self.document.features.get_mut(pocket_id).ok_or("找不到 Pocket 特征")?;
             let FeatureDefinition::Pocket { depth: current_depth, .. } = &mut pocket_node.definition else {
                 return Err("Pocket 特征定义类型不匹配".to_string());
             };
-            *current_depth = ParameterValue::Scalar {
-                value: depth,
-                unit: ParameterUnit::Millimeter,
-            };
+            *current_depth = ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter };
             pocket_node.name = format!("Pocket（切除深度 {depth:.3} mm）");
             pocket_node.state = FeatureState::UpToDate;
             pocket_node.last_error = None;
@@ -350,15 +395,8 @@ impl NativeModelingSession {
             self.rebuild_current_solid()
         })();
         match result {
-            Ok(solid) => {
-                self.undo.push(before);
-                self.redo.clear();
-                Ok(solid)
-            }
-            Err(error) => {
-                self.document = before;
-                Err(error)
-            }
+            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
+            Err(error) => { self.document = before; Err(error) }
         }
     }
 
@@ -1285,20 +1323,13 @@ impl NativeModelingSession {
     }
 
     pub fn current_pocket_profile_text(&self) -> Result<String, String> {
-        self.validate_supported_document()?;
-        let node = self.document.features.get(&FeatureId::new(POCKET_SKETCH_ID)).ok_or("文档中没有 Pocket 草图")?;
-        let FeatureDefinition::Sketch { sketch } = &node.definition else { return Err("Pocket 草图特征类型不匹配".into()); };
-        profile_to_text(sketch)
+        let (sketch, _) = self.pocket_parameters(&FeatureId::new(POCKET_ID))?;
+        profile_to_text(&sketch)
     }
 
     pub fn current_pocket_depth(&self) -> Result<f64, String> {
-        self.validate_supported_document()?;
-        let node = self.document.features.get(&FeatureId::new(POCKET_ID)).ok_or("文档中没有 Pocket 特征")?;
-        let FeatureDefinition::Pocket { depth, .. } = &node.definition else { return Err("Pocket 特征定义类型不匹配".into()); };
-        match depth {
-            ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => Ok(*value),
-            _ => Err("Pocket 深度不是有效的毫米数值参数".into()),
-        }
+        let (_, depth) = self.pocket_parameters(&FeatureId::new(POCKET_ID))?;
+        Ok(depth)
     }
 
     fn build_exact_solid(&self, _parameters: RectExtrudeParameters) -> Result<Solid, String> { self.rebuild_current_solid() }
