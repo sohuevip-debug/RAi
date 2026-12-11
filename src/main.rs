@@ -1593,17 +1593,25 @@ impl RaiApp {
             self.status = "请先选择原生圆角/倒角特征".into();
             return;
         };
-        let is_modifier = self.native_modeling.document.features
+        let selected_kind = self.native_modeling.document.features
             .get(&cad::FeatureId::new(selected_id.clone()))
-            .is_some_and(|node| matches!(
-                &node.definition,
-                cad::FeatureDefinition::Fillet { .. } | cad::FeatureDefinition::Chamfer { .. }
-            ));
-        if !is_modifier {
-            self.status = "只有末端 Fillet/Chamfer 支持抑制与恢复".into();
+            .map(|node| node.definition.clone());
+        let is_modifier = selected_kind.as_ref().is_some_and(|definition| matches!(
+            definition, cad::FeatureDefinition::Fillet { .. } | cad::FeatureDefinition::Chamfer { .. }
+        ));
+        let is_pattern = selected_kind.as_ref().is_some_and(|definition| matches!(
+            definition, cad::FeatureDefinition::LinearPocketPattern { .. } | cad::FeatureDefinition::CircularPocketPattern { .. }
+        ));
+        if !is_modifier && !is_pattern {
+            self.status = "只有末端 Fillet/Chamfer 或 Pocket 阵列支持抑制与恢复".into();
             return;
         }
-        match self.native_modeling.set_terminal_modifier_suppressed(suppressed) {
+        let result = if is_pattern {
+            self.native_modeling.set_terminal_pattern_suppressed(suppressed)
+        } else {
+            self.native_modeling.set_terminal_modifier_suppressed(suppressed)
+        };
+        match result {
             Ok(solid) => {
                 self.apply_native_solid(solid);
                 self.native_selected_feature_id = Some(selected_id);
@@ -4738,17 +4746,21 @@ impl eframe::App for RaiApp {
                                 &feature.definition,
                                 cad::FeatureDefinition::Fillet { .. } | cad::FeatureDefinition::Chamfer { .. }
                             );
-                            let modifier_suppressed = feature.suppressed;
-                            let modifier_can_toggle = is_modifier && self.native_modeling
+                            let is_pattern = matches!(
+                                &feature.definition,
+                                cad::FeatureDefinition::LinearPocketPattern { .. } | cad::FeatureDefinition::CircularPocketPattern { .. }
+                            );
+                            let feature_suppressed = feature.suppressed;
+                            let feature_can_toggle = (is_modifier || is_pattern) && self.native_modeling
                                 .feature_dependency_graph().ok().is_some_and(|graph| {
                                     graph.iter().find(|entry| entry.id.0 == selected_id)
                                         .is_some_and(|entry| entry.downstream.is_empty())
                                 });
                             if ui.add_enabled(
-                                modifier_can_toggle,
-                                egui::Button::new(if modifier_suppressed { "恢复末端修饰特征" } else { "抑制末端修饰特征" })
-                            ).on_hover_text("保留特征历史；抑制时回退到上一个有效实体，恢复时重新解析持久边引用").clicked() {
-                                set_native_modifier_suppression = Some((!modifier_suppressed, selected_id.clone()));
+                                feature_can_toggle,
+                                egui::Button::new(if feature_suppressed { "恢复末端特征" } else { "抑制末端特征" })
+                            ).on_hover_text("保留特征历史；仅允许切换当前末端，抑制后回退到输入实体，恢复时事务性重算").clicked() {
+                                set_native_modifier_suppression = Some((!feature_suppressed, selected_id.clone()));
                             }
                             if ui.button("预览级联删除影响").clicked() {
                                 preview_cascade_delete_target = Some(selected_id.clone());
