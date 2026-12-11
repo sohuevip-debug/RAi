@@ -1496,7 +1496,10 @@ impl RaiApp {
                 cad::FeatureDefinition::LinearPocketPattern { .. } => {
                     match self.native_modeling.linear_pocket_pattern_parameters(&cad::FeatureId::new(feature_id.clone())) {
                         Ok((sketch, depth, count, spacing, direction)) => {
-                            self.native_pattern_profile_text = cad::profile_to_text(&sketch);
+                            self.native_pattern_profile_text = match cad::profile_to_text(&sketch) {
+                                Ok(text) => text,
+                                Err(error) => { self.status = format!("序列化线性阵列草图失败：{error}"); self.log(self.status.clone()); return; }
+                            };
                             self.native_pattern_depth = depth;
                             self.native_pattern_count = count;
                             self.native_pattern_spacing = spacing;
@@ -1514,7 +1517,10 @@ impl RaiApp {
                 cad::FeatureDefinition::CircularPocketPattern { .. } => {
                     match self.native_modeling.circular_pocket_pattern_parameters(&cad::FeatureId::new(feature_id.clone())) {
                         Ok((sketch, depth, count, center)) => {
-                            self.native_pattern_profile_text = cad::profile_to_text(&sketch);
+                            self.native_pattern_profile_text = match cad::profile_to_text(&sketch) {
+                                Ok(text) => text,
+                                Err(error) => { self.status = format!("序列化圆周阵列草图失败：{error}"); self.log(self.status.clone()); return; }
+                            };
                             self.native_pattern_depth = depth;
                             self.native_pattern_count = count;
                             self.native_pattern_center_x = center[0];
