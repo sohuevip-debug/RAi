@@ -246,3 +246,15 @@ cycles, duplicate tool bodies, detached Boolean nodes, and invalid tool-body
 ownership. This enables a reviewed command plan to perform successive cuts,
 unions, or intersections without flattening the model into disconnected solids.
 All geometry remains OCCT B-Rep output; no second Boolean kernel is introduced.
+
+
+## Mixed Pocket and Boolean feature history
+
+The primary Body machining chain can now alternate native Pocket and Boolean
+features. Pocket appends to the current primary Body tip even when separate
+Boolean tool Bodies exist; Boolean can then consume the latest Pocket result.
+The shared validator walks the combined dependency chain, rejects branches and
+detached operations, and validates Pocket sketches/depths plus each Boolean
+tool's ownership. Tool Bodies remain separate construction inputs and are not
+promoted to independent final solids. Geometry evaluation remains delegated to
+the existing OCCT-backed feature evaluators.
