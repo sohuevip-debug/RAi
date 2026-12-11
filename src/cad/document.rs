@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
-use super::feature::{BodyId, FeatureId, FeatureNode};
+use super::feature::{BodyId, FeatureDefinition, FeatureId, FeatureNode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -139,6 +139,85 @@ impl CadDocument {
                 }
                 if dependency == *id {
                     return Err(fail("FEATURE_DEPENDENCY_SELF", format!("Feature '{}' depends on itself.", id.0)));
+                }
+            }
+
+            let is_sketch = |dependency: &FeatureId| {
+                self.features.get(dependency).is_some_and(|node| {
+                    matches!(&node.definition, FeatureDefinition::Sketch { .. })
+                })
+            };
+            let is_solid = |dependency: &FeatureId| {
+                self.features.get(dependency).is_some_and(|node| {
+                    !matches!(&node.definition, FeatureDefinition::Sketch { .. })
+                })
+            };
+            let type_error = match &feature.definition {
+                FeatureDefinition::Sketch { .. } => None,
+                FeatureDefinition::Extrude { profile, .. }
+                | FeatureDefinition::Revolve { profile, .. } => {
+                    (!is_sketch(profile)).then(|| format!("profile '{}' must reference a Sketch feature", profile.0))
+                }
+                FeatureDefinition::Pocket { target, profile, .. }
+                | FeatureDefinition::LinearPocketPattern { target, profile, .. }
+                | FeatureDefinition::CircularPocketPattern { target, profile, .. } => {
+                    if !is_solid(target) {
+                        Some(format!("target '{}' must reference a solid-producing feature", target.0))
+                    } else if !is_sketch(profile) {
+                        Some(format!("profile '{}' must reference a Sketch feature", profile.0))
+                    } else { None }
+                }
+                FeatureDefinition::Sweep { profile, path } => {
+                    if !is_sketch(profile) {
+                        Some(format!("sweep profile '{}' must reference a Sketch feature", profile.0))
+                    } else if !is_sketch(path) {
+                        Some(format!("sweep path '{}' must reference a Sketch feature", path.0))
+                    } else { None }
+                }
+                FeatureDefinition::Loft { profiles } => {
+                    profiles.iter().find(|profile| !is_sketch(profile)).map(|profile| {
+                        format!("loft profile '{}' must reference a Sketch feature", profile.0)
+                    })
+                }
+                FeatureDefinition::Boolean { target, tool, .. } => {
+                    if !is_solid(target) {
+                        Some(format!("Boolean target '{}' must reference a solid-producing feature", target.0))
+                    } else if !is_solid(tool) {
+                        Some(format!("Boolean tool '{}' must reference a solid-producing feature", tool.0))
+                    } else { None }
+                }
+                FeatureDefinition::Fillet { source, .. }
+                | FeatureDefinition::Chamfer { source, .. } => {
+                    (!is_solid(source)).then(|| format!("modifier source '{}' must reference a solid-producing feature", source.0))
+                }
+            };
+            if let Some(message) = type_error {
+                return Err(fail("FEATURE_DEPENDENCY_TYPE_MISMATCH", format!(
+                    "Feature '{}': {message}.", id.0
+                )));
+            }
+
+            for dependency in feature.definition.dependencies() {
+                let dependency_node = &self.features[&dependency];
+                if dependency_node.body != feature.body {
+                    let is_boolean_tool = matches!(
+                        &feature.definition,
+                        FeatureDefinition::Boolean { tool, .. } if tool == &dependency
+                    );
+                    if !is_boolean_tool {
+                        return Err(fail("FEATURE_DEPENDENCY_BODY_MISMATCH", format!(
+                            "Feature '{}' and dependency '{}' must belong to the same Body.",
+                            id.0, dependency.0
+                        )));
+                    }
+                }
+            }
+            if let FeatureDefinition::Boolean { target, .. } = &feature.definition {
+                if self.features.get(target).is_some_and(|node| node.body != feature.body) {
+                    return Err(fail("BOOLEAN_TARGET_BODY_MISMATCH", format!(
+                        "Boolean feature '{}' must belong to its target Body '{}'.",
+                        id.0, target.0
+                    )));
                 }
             }
         }
