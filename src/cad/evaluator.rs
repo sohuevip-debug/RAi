@@ -3,7 +3,10 @@
 //! Feature definitions and persisted documents remain kernel-independent.
 //! Kernel-specific OCCT/cadrum objects exist only in this transient recompute layer.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    hash::{Hash, Hasher},
+};
 
 use cadrum::{DVec3, Edge, Solid};
 
@@ -16,6 +19,7 @@ use super::{
 };
 
 /// Transient output produced while evaluating a native feature.
+#[derive(Clone)]
 pub enum FeatureOutput {
     Sketch(SketchDefinition),
     Solid(Solid),
@@ -233,13 +237,22 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
         self.evaluators.insert(kind, evaluator);
     }
 
-    fn evaluate_document(&self, document: &CadDocument) -> Result<Solid, String> {
+    fn evaluate_document(
+        &self,
+        document: &CadDocument,
+        cache: &mut FeatureOutputCache,
+    ) -> Result<Solid, String> {
         let plan = document.recompute_plan().map_err(|error| error.to_string())?;
         let mut outputs = HashMap::with_capacity(plan.ordered_features.len());
+        let mut dependency_fingerprints = HashMap::with_capacity(plan.ordered_features.len());
+        let mut next_entries = HashMap::with_capacity(plan.ordered_features.len());
+        let mut cache_hits = 0usize;
+        let mut cache_misses = 0usize;
 
         for feature_id in plan.ordered_features {
             let feature = document.features.get(&feature_id)
                 .ok_or_else(|| format!("Feature '{}' disappeared during recompute.", feature_id.0))?;
+            let fingerprint = feature_fingerprint(document, feature, &dependency_fingerprints)?;
             let kind = match &feature.definition {
                 FeatureDefinition::Sketch { .. } => FeatureEvaluatorKind::Sketch,
                 FeatureDefinition::Extrude { .. } => FeatureEvaluatorKind::Extrude,
@@ -253,9 +266,23 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                     "Feature '{}' has no registered native evaluator yet.", feature.id.0
                 )),
             };
-            let evaluator = self.evaluators.get(&kind)
-                .ok_or_else(|| format!("No evaluator registered for feature '{}'.", feature.id.0))?;
-            let output = evaluator(feature, &outputs, self.kernel)?;
+            let output = match cache.entries.get(&feature_id) {
+                Some(entry) if entry.fingerprint == fingerprint => {
+                    cache_hits += 1;
+                    entry.output.clone()
+                }
+                _ => {
+                    cache_misses += 1;
+                    let evaluator = self.evaluators.get(&kind)
+                        .ok_or_else(|| format!("No evaluator registered for feature '{}'.", feature.id.0))?;
+                    evaluator(feature, &outputs, self.kernel)?
+                }
+            };
+            dependency_fingerprints.insert(feature_id.clone(), fingerprint);
+            next_entries.insert(feature_id.clone(), CachedFeatureOutput {
+                fingerprint,
+                output: output.clone(),
+            });
             outputs.insert(feature_id, output);
         }
 
@@ -281,6 +308,9 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                 body_solids.len()
             ));
         }
+        cache.entries = next_entries;
+        cache.last_hits = cache_hits;
+        cache.last_misses = cache_misses;
         Ok(body_solids.remove(0))
     }
 }
@@ -329,13 +359,92 @@ fn evaluate_extrude(
     Ok(FeatureOutput::Solid(kernel.extrude_sketch(sketch, depth_mm)?))
 }
 
-/// Recompute a native document in dependency order and return its single Body tip.
-///
-/// This is the entry point used by the current Sketch → Extrude vertical slice.
-pub fn recompute_document(document: &CadDocument) -> Result<Solid, String> {
+/// A transient cache of evaluated native feature outputs. OCCT shapes and
+/// sketch outputs are process-local only and are never serialized into .rai.
+#[derive(Clone, Default)]
+pub struct FeatureOutputCache {
+    entries: HashMap<FeatureId, CachedFeatureOutput>,
+    last_hits: usize,
+    last_misses: usize,
+}
+
+#[derive(Clone)]
+struct CachedFeatureOutput {
+    fingerprint: u64,
+    output: FeatureOutput,
+}
+
+impl std::fmt::Debug for FeatureOutputCache {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("FeatureOutputCache")
+            .field("entries", &self.entries.len())
+            .field("last_hits", &self.last_hits)
+            .field("last_misses", &self.last_misses)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FeatureOutputCacheStats {
+    pub hits: usize,
+    pub misses: usize,
+    pub retained_outputs: usize,
+}
+
+impl FeatureOutputCache {
+    pub fn stats(&self) -> FeatureOutputCacheStats {
+        FeatureOutputCacheStats {
+            hits: self.last_hits,
+            misses: self.last_misses,
+            retained_outputs: self.entries.len(),
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.last_hits = 0;
+        self.last_misses = 0;
+    }
+}
+
+fn feature_fingerprint(
+    document: &CadDocument,
+    feature: &FeatureNode,
+    dependency_fingerprints: &HashMap<FeatureId, u64>,
+) -> Result<u64, String> {
+    let definition = serde_json::to_vec(&(
+        document.schema_version,
+        document.length_unit,
+        &feature.body,
+        &feature.definition,
+    )).map_err(|error| format!("无法生成特征缓存指纹：{error}"))?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    // Bump this whenever evaluator semantics or the OCCT adapter contract changes.
+    2u32.hash(&mut hasher);
+    definition.hash(&mut hasher);
+    for dependency in feature.definition.dependencies() {
+        dependency.hash(&mut hasher);
+        dependency_fingerprints.get(&dependency).copied()
+            .ok_or_else(|| format!("特征 '{}' 的依赖 '{}' 缺少求值指纹。", feature.id.0, dependency.0))?
+            .hash(&mut hasher);
+    }
+    Ok(hasher.finish())
+}
+
+/// Recompute a native document with reusable transient feature outputs.
+pub fn recompute_document_with_cache(
+    document: &CadDocument,
+    cache: &mut FeatureOutputCache,
+) -> Result<Solid, String> {
     document.validate().map_err(|error| error.to_string())?;
     let kernel = CadrumKernel;
-    FeatureEvaluatorRegistry::new(&kernel).evaluate_document(document)
+    FeatureEvaluatorRegistry::new(&kernel).evaluate_document(document, cache)
+}
+
+/// Stateless compatibility entry point. Callers that own a modeling session
+/// should retain a FeatureOutputCache and use recompute_document_with_cache.
+pub fn recompute_document(document: &CadDocument) -> Result<Solid, String> {
+    recompute_document_with_cache(document, &mut FeatureOutputCache::default())
 }
 
 
