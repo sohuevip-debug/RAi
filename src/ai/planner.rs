@@ -1,7 +1,7 @@
 use super::request::{CircularPocketParameters, LengthUnit, LoftSectionParameters, ModelingIntent, ModelingRequest};
 use crate::cad::{
     command::{CadCommand, CadPlan},
-    feature::{ParameterUnit, ParameterValue, TopologyReference, TopologyReferenceKind},
+    feature::{BooleanOperation, ParameterUnit, ParameterValue, TopologyReference, TopologyReferenceKind},
     sketch::{SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
 };
 
@@ -173,6 +173,52 @@ pub fn plan_from_text_with_selection(
     let width = dimension_mm(source, &["width", "length", "宽度", "宽"], global_unit, "宽度")?;
     let height = dimension_mm(source, &["height", "高度", "高"], global_unit, "高度")?;
     let depth = dimension_mm(source, &["base_depth", "extrusion_depth", "base depth", "extrusion depth", "底座深度", "拉伸深度", "depth=", "depth:", "thickness=", "thickness:", "深=", "深:", "厚度", "厚"], global_unit, "深度")?;
+    let operation = if lower.contains("布尔切除") || lower.contains("boolean cut") || lower.contains("boolean subtract") {
+        Some(BooleanOperation::Cut)
+    } else if lower.contains("布尔合并") || lower.contains("布尔并集") || lower.contains("boolean union") {
+        Some(BooleanOperation::Union)
+    } else if lower.contains("布尔交集") || lower.contains("boolean common") || lower.contains("boolean intersection") {
+        Some(BooleanOperation::Common)
+    } else { None };
+    if let Some(operation) = operation {
+        let tool_width = dimension_mm(source, &["工具宽", "tool_width"], global_unit, "布尔工具宽度")?;
+        let tool_height = dimension_mm(source, &["工具高", "工具长", "tool_height"], global_unit, "布尔工具高度")?;
+        let tool_depth = dimension_mm(source, &["工具深", "工具深度", "tool_depth"], global_unit, "布尔工具深度")?;
+        let center_x = coordinate_mm(source, &["工具中心x", "tool_center_x"], global_unit, "工具中心 X")?.unwrap_or(0.0);
+        let center_y = coordinate_mm(source, &["工具中心y", "tool_center_y"], global_unit, "工具中心 Y")?.unwrap_or(0.0);
+        let min_x = center_x - tool_width * 0.5; let max_x = center_x + tool_width * 0.5;
+        let min_y = center_y - tool_height * 0.5; let max_y = center_y + tool_height * 0.5;
+        let inside = min_x >= -width * 0.5 && max_x <= width * 0.5 && min_y >= -height * 0.5 && max_y <= height * 0.5 && tool_depth <= depth;
+        let overlaps = min_x < width * 0.5 && max_x > -width * 0.5 && min_y < height * 0.5 && max_y > -height * 0.5 && tool_depth > 0.0;
+        if !overlaps || (matches!(operation, BooleanOperation::Cut | BooleanOperation::Common) && !inside) {
+            return Err(PlanError::OutOfRange("布尔工具必须与主体相交；切除/交集工具必须完整位于主体内部"));
+        }
+        let base_volume = width * height * depth; let tool_volume = tool_width * tool_height * tool_depth;
+        let estimate = match operation { BooleanOperation::Cut => base_volume - tool_volume, BooleanOperation::Common => tool_volume, BooleanOperation::Union => base_volume + tool_volume };
+        if !estimate.is_finite() || estimate <= 0.0 { return Err(PlanError::OutOfRange("布尔结果估算体积")); }
+        let label = match operation { BooleanOperation::Cut => "切除", BooleanOperation::Union => "合并", BooleanOperation::Common => "交集" };
+        return Ok(FeaturePlan {
+            request: ModelingRequest {
+                source_text: source.to_string(),
+                intent: ModelingIntent::RectangularExtrusionWithBooleanTool {
+                    width_mm: width, height_mm: height, depth_mm: depth,
+                    tool_width_mm: tool_width, tool_height_mm: tool_height, tool_depth_mm: tool_depth,
+                    tool_center_x_mm: center_x, tool_center_y_mm: center_y, operation,
+                },
+                assumptions: vec![
+                    "先创建矩形主体，再创建独立工具 Body；Boolean 由 OCCT 对两个真实 B-Rep 实体执行。".into(),
+                    "工具为全局 XY 矩形并沿 +Z 拉伸；切除/交集要求工具完整位于主体范围内。".into(),
+                    "体积仅为输入阶段估算，最终结果以 OCCT 隔离预览为准。".into(),
+                ],
+            },
+            feature_steps: vec![
+                format!("创建主体：{width:.3} × {height:.3} × {depth:.3} mm"),
+                format!("创建工具：{tool_width:.3} × {tool_height:.3} × {tool_depth:.3} mm，中心 ({center_x:.3}, {center_y:.3}) mm"),
+                format!("执行 OCCT 布尔{label}并校验 B-Rep"),
+            ],
+            volume_mm3: estimate, selected_topology: Vec::new(),
+        });
+    }
     if let Some((pockets, pattern_label)) = parse_hole_pattern(source, global_unit, width, height, depth)? {
         let removed_volume: f64 = pockets.iter().map(|hole| std::f64::consts::PI * hole.radius_mm * hole.radius_mm * hole.depth_mm).sum();
         let volume = width * height * depth - removed_volume;
@@ -897,6 +943,23 @@ mod tests {
     use super::*;
     use crate::cad::modeling::NativeModelingSession;
     #[test]
+    #[test]
+    fn plans_boolean_cut_as_base_extrusion_then_occt_boolean_command() {
+        let plan = plan_from_text("长方体 宽=80mm 高=55mm 深=35mm 布尔切除 工具宽=20mm 工具高=15mm 工具深=25mm 工具中心x=5mm 工具中心y=0mm").unwrap();
+        let ModelingIntent::RectangularExtrusionWithBooleanTool { operation, tool_width_mm, tool_center_x_mm, .. } = &plan.request.intent else { panic!("expected Boolean intent"); };
+        assert_eq!(*operation, BooleanOperation::Cut); assert_eq!(*tool_width_mm, 20.0); assert_eq!(*tool_center_x_mm, 5.0);
+        let command_plan = plan.to_plan(); assert_eq!(command_plan.commands.len(), 2);
+        assert!(matches!(&command_plan.commands[0], CadCommand::CreateRectangularExtrusion { .. }));
+        assert!(matches!(&command_plan.commands[1], CadCommand::CreateBooleanFromSketch { operation: BooleanOperation::Cut, .. }));
+        let preview = command_plan.preview(&NativeModelingSession::new()).unwrap();
+        assert_eq!(preview.steps.len(), 2); assert!(preview.steps[1].volume_mm3 > 0.0);
+    }
+
+    #[test]
+    fn boolean_planner_rejects_tool_outside_target_for_cut() {
+        assert!(matches!(plan_from_text("长方体 宽=80mm 高=55mm 深=35mm 布尔切除 工具宽=20mm 工具高=15mm 工具深=25mm 工具中心x=40mm 工具中心y=0mm"), Err(PlanError::OutOfRange(_))));
+    }
+
     fn parses_dimensioned_loft_sections_into_native_occt_command() {
         let plan = plan_from_text("放样 截面1宽=40mm 截面1高=30mm 截面1Z=0mm 截面2宽=25mm 截面2高=20mm 截面2Z=30mm 截面3宽=12mm 截面3高=10mm 截面3Z=60mm").unwrap();
         let ModelingIntent::LoftedRectangularSections { sections, ruled } = &plan.request.intent else { panic!("expected typed Loft intent"); };
@@ -1324,6 +1387,16 @@ impl FeaturePlan {
                         constraints: Vec::new(),
                     },
                     depth_mm: *depth_mm,
+                },
+            ],
+            ModelingIntent::RectangularExtrusionWithBooleanTool {
+                width_mm, height_mm, depth_mm, tool_width_mm, tool_height_mm, tool_depth_mm,
+                tool_center_x_mm, tool_center_y_mm, operation,
+            } => vec![
+                CadCommand::CreateRectangularExtrusion { parameters: crate::cad::modeling::RectExtrudeParameters { width: *width_mm, height: *height_mm, depth: *depth_mm } },
+                CadCommand::CreateBooleanFromSketch {
+                    tool_sketch: rectangular_pocket_sketch(*tool_center_x_mm, *tool_center_y_mm, *tool_width_mm, *tool_height_mm, 0.0),
+                    tool_depth_mm: *tool_depth_mm, operation: *operation,
                 },
             ],
             ModelingIntent::RectangularExtrusion { width_mm, height_mm, depth_mm } => vec![
