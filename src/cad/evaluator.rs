@@ -14,7 +14,7 @@ use super::{
     document::CadDocument,
     feature::{BooleanOperation, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue},
     profile::{build_profile_edges, build_profile_edges_on_plane, evaluate_profile},
-    sketch::{SketchDefinition, SketchEntityGeometry},
+    sketch::{SketchDefinition, SketchEntityGeometry, SketchPlane},
     topology::resolve_edge_references,
 };
 
