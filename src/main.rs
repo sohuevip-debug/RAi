@@ -1362,12 +1362,12 @@ impl RaiApp {
             self.log(self.status.clone());
             return;
         };
-        match self.native_modeling.edit_modifier_parameter(
+        match self.native_modeling.edit_modifier_parameter_all_bodies(
             &cad::FeatureId::new(feature_id.clone()),
             self.native_modifier_edit_value,
         ) {
-            Ok(solid) => {
-                self.apply_native_solid(solid);
+            Ok(solids) => {
+                self.apply_native_body_solids(solids);
                 self.native_selected_edge_indices.clear();
                 self.native_selected_edge_references.clear();
                 self.native_selected_feature_id = Some(feature_id.clone());
@@ -1540,7 +1540,7 @@ impl RaiApp {
             cad::PocketExtent::ThroughAll
         } else { cad::PocketExtent::Blind };
         let result = if let Some(feature_id) = self.native_pocket_edit_feature_id.clone() {
-            self.native_modeling.edit_pocket_feature_with_extent(
+            self.native_modeling.edit_pocket_all_bodies(
                 &cad::FeatureId::new(feature_id), sketch, self.native_pocket_depth, extent,
             )
         } else {
@@ -1556,22 +1556,19 @@ impl RaiApp {
                     match termination {
                         Some(Ok(face)) => self.native_modeling.create_pocket_on_body(
                             &body_id, sketch, self.native_pocket_depth, extent, Some(face),
-                        ),
+                        ).and_then(|_| self.native_modeling.current_body_solids()),
                         Some(Err(error)) => Err(error),
                         None => self.native_modeling.create_pocket_on_body(
                             &body_id, sketch, self.native_pocket_depth, extent, None,
-                        ),
+                        ).and_then(|_| self.native_modeling.current_body_solids()),
                     }
                 }
                 None => Err("请先在 Body 树中激活要切除的零件。".into()),
             }
         };
         match result {
-            Ok(_solid) => {
-                match self.native_modeling.current_body_solids() {
-                    Ok(solids) => self.apply_native_body_solids(solids),
-                    Err(error) => { self.status = format!("Pocket 已提交但视口重算失败：{error}"); return; }
-                }
+            Ok(solids) => {
+                self.apply_native_body_solids(solids);
                 self.native_pocket_edit_feature_id = None;
                 self.current_file = None;
                 let extent_label = if self.native_pocket_up_to_face {
@@ -5330,9 +5327,9 @@ impl eframe::App for RaiApp {
         }
         if commit_native_shell_edit {
             if let Some(id) = self.native_shell_edit_feature_id.clone() {
-                match self.native_modeling.edit_shell_thickness(&cad::FeatureId::new(id.clone()), self.native_shell_edit_thickness) {
-                    Ok(solid) => {
-                        self.apply_native_solid(solid);
+                match self.native_modeling.edit_shell_thickness_all_bodies(&cad::FeatureId::new(id.clone()), self.native_shell_edit_thickness) {
+                    Ok(solids) => {
+                        self.apply_native_body_solids(solids);
                         self.current_file = None;
                         self.native_selected_feature_id = Some(id);
                         self.status = "Shell 壁厚已更新；下游特征完成事务性重算，可撤销恢复。".into();

@@ -608,6 +608,121 @@ impl NativeModelingSession {
         }
     }
 
+    /// Edit one or more native features and rebuild every Body atomically.
+    pub fn edit_feature_definitions_all_bodies(
+        &mut self, changes: Vec<(FeatureId, FeatureDefinition)>,
+    ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
+        if changes.is_empty() { return Err("至少需要一个特征定义变更。".into()); }
+        let mut unique = std::collections::HashSet::with_capacity(changes.len());
+        for (feature_id, definition) in &changes {
+            if !unique.insert(feature_id.clone()) {
+                return Err(format!("同一事务重复修改特征：{}", feature_id.0));
+            }
+            let existing = self.document.features.get(feature_id)
+                .ok_or_else(|| format!("找不到待编辑特征：{}", feature_id.0))?;
+            if std::mem::discriminant(&existing.definition) != std::mem::discriminant(definition) {
+                return Err("特征编辑不能改变节点类型。".into());
+            }
+            definition.validate()?;
+        }
+        let before = self.document.clone();
+        let result = (|| {
+            for (feature_id, definition) in &changes {
+                self.document.features.get_mut(feature_id)
+                    .ok_or_else(|| format!("找不到待编辑特征：{}", feature_id.0))?
+                    .definition = definition.clone();
+                self.document.mark_dirty_from(feature_id).map_err(|error| error.to_string())?;
+            }
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            let solids = self.rebuild_current_body_solids()?;
+            let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
+            for id in plan.ordered_features {
+                let node = self.document.features.get_mut(&id).ok_or("重算后特征节点丢失")?;
+                node.state = FeatureState::UpToDate;
+                node.last_error = None;
+            }
+            for id in plan.skipped_suppressed {
+                let node = self.document.features.get_mut(&id).ok_or("抑制特征节点丢失")?;
+                node.state = FeatureState::Suppressed;
+                node.last_error = None;
+            }
+            self.document.validate().map_err(|error| error.to_string())?;
+            Ok(solids)
+        })();
+        match result {
+            Ok(solids) => {
+                self.undo.push(before);
+                self.redo.clear();
+                Ok(solids)
+            }
+            Err(error) => {
+                self.document = before;
+                self.output_cache.borrow_mut().clear();
+                Err(error)
+            }
+        }
+    }
+
+    pub fn edit_modifier_parameter_all_bodies(
+        &mut self, feature_id: &FeatureId, value_mm: f64,
+    ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
+        validate_depth(value_mm)?;
+        let node = self.document.features.get(feature_id).ok_or("修饰特征不存在")?;
+        let mut definition = node.definition.clone();
+        match &mut definition {
+            FeatureDefinition::Fillet { radius, .. } =>
+                *radius = ParameterValue::Scalar { value: value_mm, unit: ParameterUnit::Millimeter },
+            FeatureDefinition::Chamfer { distance, .. } =>
+                *distance = ParameterValue::Scalar { value: value_mm, unit: ParameterUnit::Millimeter },
+            _ => return Err("指定特征不是 Fillet/Chamfer".into()),
+        }
+        self.edit_feature_definitions_all_bodies(vec![(feature_id.clone(), definition)])
+    }
+
+    pub fn edit_shell_thickness_all_bodies(
+        &mut self, feature_id: &FeatureId, thickness_mm: f64,
+    ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
+        if !thickness_mm.is_finite() || thickness_mm.abs() <= 1.0e-9 || thickness_mm.abs() > 1.0e6 {
+            return Err("Shell 壁厚必须是非零有限毫米数值。".into());
+        }
+        let node = self.document.features.get(feature_id).ok_or("Shell 特征不存在")?;
+        let FeatureDefinition::Shell { source, faces, .. } = &node.definition else {
+            return Err("指定特征不是 Shell。".into());
+        };
+        self.edit_feature_definitions_all_bodies(vec![(
+            feature_id.clone(),
+            FeatureDefinition::Shell {
+                source: source.clone(),
+                thickness: ParameterValue::Scalar { value: thickness_mm, unit: ParameterUnit::Millimeter },
+                faces: faces.clone(),
+            },
+        )])
+    }
+
+    pub fn edit_pocket_all_bodies(
+        &mut self, pocket_id: &FeatureId, sketch: SketchDefinition,
+        depth_mm: f64, extent: PocketExtent,
+    ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
+        if extent != PocketExtent::UpToFace { validate_depth(depth_mm)?; }
+        let resolved = self.resolve_sketch_plane(&sketch)?;
+        evaluate_profile(&resolved)?;
+        let node = self.document.features.get(pocket_id).ok_or("Pocket 特征不存在")?;
+        let FeatureDefinition::Pocket { target, profile, termination_face, .. } = &node.definition else {
+            return Err("指定特征不是 Pocket。".into());
+        };
+        let definition = FeatureDefinition::Pocket {
+            target: target.clone(), profile: profile.clone(),
+            depth: ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter },
+            extent,
+            termination_face: if extent == PocketExtent::UpToFace { termination_face.clone() } else { None },
+        };
+        self.edit_feature_definitions_all_bodies(vec![
+            (profile.clone(), FeatureDefinition::Sketch { sketch }),
+            (pocket_id.clone(), definition),
+        ])
+    }
+
     /// Append an OCCT solid-producing feature to an explicitly selected Body.
     /// The operation is atomic: document, Body tip, and cache roll back together.
     fn append_feature_to_body(
