@@ -953,6 +953,37 @@ mod tests {
 
 
     #[test]
+    fn named_parameter_expressions_resolve_to_typed_feature_values() {
+        let values = BTreeMap::from([
+            ("wall".to_string(), 12.0),
+            ("angle".to_string(), std::f64::consts::PI),
+        ]);
+        let mut definition = FeatureDefinition::LinearPocketPattern {
+            target: FeatureId::new("base"),
+            profile: FeatureId::new("profile"),
+            depth: ParameterValue::Expression("wall * 2".into()),
+            count: 3,
+            spacing: ParameterValue::Expression("wall / 3".into()),
+            direction: [1.0, 0.0],
+        };
+        resolve_feature_parameters(&mut definition, &values).unwrap();
+        match definition {
+            FeatureDefinition::LinearPocketPattern { depth: ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter }, spacing: ParameterValue::Scalar { value: spacing, unit: ParameterUnit::Millimeter }, .. } => {
+                assert_eq!(depth, 24.0);
+                assert_eq!(spacing, 4.0);
+            }
+            other => panic!("unexpected resolved definition: {other:?}"),
+        }
+        let mut revolve = FeatureDefinition::Revolve {
+            profile: FeatureId::new("profile"),
+            axis: AxisReference { origin: [0.0; 3], direction: [0.0, 1.0, 0.0], sketch_local: None },
+            angle: ParameterValue::Expression("angle".into()),
+        };
+        resolve_feature_parameters(&mut revolve, &values).unwrap();
+        assert!(matches!(revolve, FeatureDefinition::Revolve { angle: ParameterValue::Scalar { value, unit: ParameterUnit::Radian }, .. } if (value - std::f64::consts::PI).abs() < 1.0e-12));
+    }
+
+    #[test]
     fn loft_kernel_builds_valid_solid_from_positioned_sketch_sections() {
         let square = |half: f64| SketchDefinition {
             plane: SketchPlane::GlobalXy,
