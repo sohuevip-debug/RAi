@@ -380,7 +380,7 @@ impl NativeModelingSession {
             *stored_direction = direction;
             pattern_node.name = format!("线性 Pocket 阵列（{} × {:.3} mm）", count, spacing_mm);
             self.document.revision = self.document.revision.saturating_add(1);
-            self.document.mark_dirty_from(pattern_id).map_err(|e| e.to_string())?;
+            self.document.mark_dirty_from(&profile_id).map_err(|e| e.to_string())?;
             self.document.validate().map_err(|e| e.to_string())?;
             self.validate_supported_document()?;
             let solid = self.rebuild_current_solid()?;
@@ -1611,7 +1611,12 @@ mod tests {
         let pattern_id = FeatureId::new("linear-pocket-pattern");
         let (stored, depth, count, spacing, direction) = session.linear_pocket_pattern_parameters(&pattern_id).unwrap();
         assert_eq!(stored, seed); assert_eq!((depth, count, spacing, direction), (8.0, 3, 20.0, [1.0, 0.0]));
-        let edited = session.edit_linear_pocket_pattern(&pattern_id, seed, 12.0, 4, 15.0, [0.0, 1.0]).unwrap();
+        let edited_seed = SketchDefinition { plane: SketchPlane::GlobalXy, entities: vec![SketchEntity {
+            id: "seed-edited".into(), geometry: SketchEntityGeometry::Circle {
+                center: [0.0, -15.0], radius: ParameterValue::Scalar { value: 2.0, unit: ParameterUnit::Millimeter },
+            },
+        }], constraints: Vec::new() };
+        let edited = session.edit_linear_pocket_pattern(&pattern_id, edited_seed, 12.0, 4, 10.0, [0.0, 1.0]).unwrap();
         assert!(edited.is_valid());
         assert_ne!(edited.volume(), first.volume());
         assert_eq!(session.linear_pocket_pattern_parameters(&pattern_id).unwrap().1, 12.0);
