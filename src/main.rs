@@ -4247,9 +4247,9 @@ impl eframe::App for RaiApp {
                     section_header(ui, "原生特征历史", |ui| {
                         ui.label(egui::RichText::new(format!("Rev {}", self.native_modeling.document.revision)).weak().size(10.0));
                     });
-                    if let Ok(plan) = self.native_modeling.document.recompute_plan() {
-                        for feature_id in plan.ordered_features {
-                            if let Some(feature) = self.native_modeling.document.features.get(&feature_id) {
+                    if let Ok(entries) = self.native_modeling.feature_dependency_graph() {
+                        for entry in entries {
+                            if let Some(feature) = self.native_modeling.document.features.get(&entry.id) {
                                 let glyph = match &feature.definition {
                                     cad::FeatureDefinition::Sketch { .. } => "▧",
                                     cad::FeatureDefinition::Pocket { .. } => "⌑",
@@ -4258,10 +4258,10 @@ impl eframe::App for RaiApp {
                                     cad::FeatureDefinition::Chamfer { .. } => "◢",
                                     _ => "↥",
                                 };
-                                let selected = self.native_selected_feature_id.as_deref() == Some(feature_id.0.as_str());
-                                let label = format!("{glyph} {}", feature.name);
+                                let selected = self.native_selected_feature_id.as_deref() == Some(entry.id.0.as_str());
+                                let label = format!("{glyph} {}{}", if entry.is_suppressed { "⏸ " } else { "" }, feature.name);
                                 if ui.selectable_label(selected, label).clicked() {
-                                    self.native_selected_feature_id = Some(feature_id.0.clone());
+                                    self.native_selected_feature_id = Some(entry.id.0.clone());
                                 }
                             }
                         }
