@@ -4,14 +4,14 @@
 //! Kernel-specific OCCT/cadrum objects exist only in this transient recompute layer.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     hash::{Hash, Hasher},
 };
 
 use cadrum::{DVec3, Edge, Face, Frame, Solid, SurfaceKind};
 
 use super::{
-    document::CadDocument,
+    document::{BodyId, CadDocument},
     feature::{BooleanOperation, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, PocketExtent},
     profile::{build_profile_edges, build_profile_edges_on_plane, evaluate_profile},
     sketch::{SketchDefinition, SketchEntityGeometry, SketchPlane},
@@ -368,11 +368,11 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
         self.evaluators.insert(kind, evaluator);
     }
 
-    fn evaluate_document(
+    fn evaluate_document_bodies(
         &self,
         document: &CadDocument,
         cache: &mut FeatureOutputCache,
-    ) -> Result<Solid, String> {
+    ) -> Result<BTreeMap<BodyId, Solid>, String> {
         let plan = document.recompute_plan().map_err(|error| error.to_string())?;
         let mut outputs = HashMap::with_capacity(plan.ordered_features.len());
         let mut dependency_fingerprints = HashMap::with_capacity(plan.ordered_features.len());
@@ -427,7 +427,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
             outputs.insert(feature_id, output);
         }
 
-        let mut body_solids = Vec::new();
+        let mut body_solids = BTreeMap::new();
         for body in document.bodies.values() {
             let Some(tip) = &body.tip else { continue };
             match outputs.get(tip) {
@@ -437,22 +437,16 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                 }
                 None => return Err(format!("Body '{}' tip '{}' has no evaluated output.", body.id.0, tip.0)),
             }
-            // Move the final shape out of the output cache after all dependent
-            // features have been evaluated.
-            if let Some(FeatureOutput::Solid(solid)) = outputs.remove(tip) {
-                body_solids.push(solid);
+            // Keep the feature output alive for downstream cross-Body consumers;
+            // return a clone as the viewport/export projection for this Body.
+            if let Some(FeatureOutput::Solid(solid)) = outputs.get(tip) {
+                body_solids.insert(body.id.clone(), solid.clone());
             }
-        }
-        if body_solids.len() != 1 {
-            return Err(format!(
-                "当前 OCCT 视口消费链要求恰好一个有末端实体的 Body，实际为 {}。",
-                body_solids.len()
-            ));
         }
         cache.entries = next_entries;
         cache.last_hits = cache_hits;
         cache.last_misses = cache_misses;
-        Ok(body_solids.remove(0))
+        Ok(body_solids)
     }
 }
 
@@ -581,17 +575,32 @@ fn feature_fingerprint(
 }
 
 /// Recompute a native document with reusable transient feature outputs.
+/// Recompute every Body and return its final OCCT B-Rep keyed by persistent Body ID.
+pub fn recompute_document_bodies_with_cache(
+    document: &CadDocument,
+    cache: &mut FeatureOutputCache,
+) -> Result<BTreeMap<BodyId, Solid>, String> {
+    document.validate().map_err(|error| error.to_string())?;
+    let kernel = CadrumKernel;
+    FeatureEvaluatorRegistry::new(&kernel).evaluate_document_bodies(document, cache)
+}
+
+/// Compatibility projection for legacy single-solid consumers.
 pub fn recompute_document_with_cache(
     document: &CadDocument,
     cache: &mut FeatureOutputCache,
 ) -> Result<Solid, String> {
-    document.validate().map_err(|error| error.to_string())?;
-    let kernel = CadrumKernel;
-    FeatureEvaluatorRegistry::new(&kernel).evaluate_document(document, cache)
+    let mut bodies = recompute_document_bodies_with_cache(document, cache)?;
+    if bodies.len() != 1 {
+        return Err(format!(
+            "当前单实体接口要求恰好一个有末端实体的 Body，实际为 {}；请使用 recompute_document_bodies_with_cache。",
+            bodies.len()
+        ));
+    }
+    bodies.into_values().next().ok_or_else(|| "文档没有可输出的 Body 实体。".into())
 }
 
-/// Stateless compatibility entry point. Callers that own a modeling session
-/// should retain a FeatureOutputCache and use recompute_document_with_cache.
+/// Stateless compatibility entry point.
 pub fn recompute_document(document: &CadDocument) -> Result<Solid, String> {
     recompute_document_with_cache(document, &mut FeatureOutputCache::default())
 }

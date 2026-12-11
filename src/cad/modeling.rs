@@ -2301,6 +2301,29 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         Ok(rebuilt)
     }
 
+    /// Save a native document without imposing the legacy single-Body UI workflow.
+    pub fn save_document(&self, path: &std::path::Path) -> Result<(), String> {
+        self.document.validate().map_err(|error| error.to_string())?;
+        if self.document.features.is_empty() { return Err("空文档没有可保存的参数化实体".into()); }
+        self.current_body_solids()?;
+        let json = self.document.to_json().map_err(|error| error.to_string())?;
+        std::fs::write(path, json).map_err(|error| format!("保存 .rai 文件失败：{error}"))
+    }
+
+    /// Open and recompute all Body outputs. Multi-Body counterpart to the
+    /// compatibility open method that returns one legacy solid.
+    pub fn open_document(path: &std::path::Path) -> Result<(Self, std::collections::BTreeMap<BodyId, Solid>), String> {
+        let json = std::fs::read_to_string(path).map_err(|error| format!("读取 .rai 文件失败：{error}"))?;
+        let document = CadDocument::from_json(&json).map_err(|error| error.to_string())?;
+        let active_body_id = document.bodies.keys().next().cloned();
+        let session = Self {
+            document, active_body_id, undo: Vec::new(), redo: Vec::new(),
+            output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()),
+        };
+        let solids = session.current_body_solids()?;
+        Ok((session, solids))
+    }
+
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
         self.validate_supported_document()?;
         if self.document.features.is_empty() { return Err("空文档没有可保存的参数化实体".into()); }
@@ -5013,5 +5036,35 @@ mod tests {
         assert_eq!(session.document.datum_planes["rename-plane"].name, "Before");
     }
 
+
+    #[test]
+    fn independent_bodies_recompute_as_separate_occt_solids_and_roundtrip() {
+        let mut session = NativeModelingSession::new();
+        let first = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 10.0, depth: 5.0,
+        }).unwrap();
+        let first_id = BodyId::new(BODY_ID);
+        let second = session.create_body_rectangle_extrusion(
+            "body-bracket", "支架",
+            RectExtrudeParameters { width: 8.0, height: 6.0, depth: 12.0 },
+        ).unwrap();
+        assert!(first.is_valid() && second.is_valid());
+        assert!((first.volume() - 1_000.0).abs() < 1.0e-6);
+        assert!((second.volume() - 576.0).abs() < 1.0e-6);
+        let bodies = session.current_body_solids().unwrap();
+        assert_eq!(bodies.len(), 2);
+        assert!(bodies[&first_id].is_valid());
+        assert!(bodies[&BodyId::new("body-bracket")].is_valid());
+        assert_eq!(session.body_tree_entries().len(), 2);
+        assert_eq!(session.feature_tree_snapshot_for_body(&BodyId::new("body-bracket")).unwrap().entries.len(), 2);
+        assert!(session.current_solid().is_err(), "legacy single-solid API must not silently fuse Bodies");
+        let json = session.document.to_json().unwrap();
+        let reopened = CadDocument::from_json(&json).unwrap();
+        let mut cache = super::super::evaluator::FeatureOutputCache::default();
+        let rebuilt = super::super::evaluator::recompute_document_bodies_with_cache(&reopened, &mut cache).unwrap();
+        assert_eq!(rebuilt.len(), 2);
+        assert!((rebuilt[&first_id].volume() - 1_000.0).abs() < 1.0e-6);
+        assert!((rebuilt[&BodyId::new("body-bracket")].volume() - 576.0).abs() < 1.0e-6);
+    }
 
 }
