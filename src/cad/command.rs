@@ -22,6 +22,7 @@ pub enum CadCommand {
     CreateChamfer { edges: Vec<TopologyReference>, distance_mm: f64 },
     EditFeatureDefinition { feature_id: FeatureId, definition: FeatureDefinition },
     EditFeatureDefinitions { changes: Vec<(FeatureId, FeatureDefinition)> },
+    RenameFeature { feature_id: FeatureId, name: String },
 }
 
 impl CadCommand {
@@ -36,6 +37,7 @@ impl CadCommand {
             Self::CreateFillet { .. } => "圆角",
             Self::CreateChamfer { .. } => "倒角",
             Self::EditFeatureDefinition { .. } | Self::EditFeatureDefinitions { .. } => "编辑原生特征",
+            Self::RenameFeature { .. } => "重命名特征",
         }
     }
 
@@ -62,6 +64,10 @@ impl CadCommand {
                 session.edit_feature_definition(feature_id, definition.clone()),
             Self::EditFeatureDefinitions { changes } =>
                 session.edit_feature_definitions(changes.clone()),
+            Self::RenameFeature { feature_id, name } => {
+                session.rename_feature(feature_id, name)?;
+                session.current_solid()
+            },
         }
     }
 }
