@@ -3398,7 +3398,7 @@ impl RaiApp {
                     self.native_selected_edge_indices.clear(); self.native_selected_edge_references.clear();
                     if let (Some(face_id), Some(model_index)) = (hit_id, self.selected_model) {
                         let face_index = self.models.get(model_index).and_then(|m| m.solid.as_ref())
-                            .and_then(|solid| solid.iter_face().enumerate().find_map(|(i, face)| (face.id() == face_id).then_some(i)));
+                            .and_then(|solid| native_face_explorer_index(solid, face_id));
                         if let Some(face_index) = face_index {
                             if let Some(pos) = self.native_selected_face_indices.iter().position(|i| *i == face_index) { self.native_selected_face_indices.remove(pos); }
                             else { self.native_selected_face_indices.push(face_index); self.native_selected_face_indices.sort_unstable(); }
@@ -5200,6 +5200,12 @@ fn ray_intersects_aabb(origin: DVec3, direction: DVec3, min: DVec3, max: DVec3) 
     t_far >= 0.0
 }
 
+/// Resolve the OCCT TShape face ID emitted by Solid::mesh to its current Face explorer index.
+/// Both APIs use the same cadrum face_tshape_id identity; this is not a display triangle index.
+fn native_face_explorer_index(solid: &Solid, face_id: u64) -> Option<usize> {
+    solid.iter_face().enumerate().find_map(|(index, face)| (face.id() == face_id).then_some(index))
+}
+
 fn ray_triangle(origin: DVec3, direction: DVec3, a: DVec3, b: DVec3, c: DVec3) -> Option<f64> {
     let edge1 = b - a;
     let edge2 = c - a;
@@ -5246,6 +5252,25 @@ mod model_tree_tests {
         let mut item = model(hierarchy, name);
         item.hierarchy_keys = keys.iter().map(|key| (*key).to_string()).collect();
         item
+    }
+
+    #[test]
+    fn mesh_triangle_face_ids_map_to_exact_occt_face_explorer_indices() {
+        let mut session = NativeModelingSession::new();
+        let solid = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 80.0, height: 50.0, depth: 30.0,
+        }).unwrap();
+        let mesh = Solid::mesh(std::iter::once(&solid), cadrum::Tessellation {
+            deflection_linear: 0.0008, deflection_angular: 0.15, relative_linear: true,
+        }).unwrap();
+        let explorer_ids = solid.iter_face().map(|face| face.id()).collect::<std::collections::HashSet<_>>();
+        let mesh_ids = mesh.face_ids.iter().copied().collect::<std::collections::HashSet<_>>();
+        assert!(!mesh_ids.is_empty());
+        assert_eq!(mesh_ids, explorer_ids, "every triangulated face must preserve the OCCT TShape face ID");
+        for face_id in mesh_ids {
+            let index = native_face_explorer_index(&solid, face_id).expect("mesh face ID must map to OCCT Face explorer");
+            assert_eq!(solid.iter_face().nth(index).unwrap().id(), face_id);
+        }
     }
 
     #[test]
