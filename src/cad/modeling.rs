@@ -1243,6 +1243,12 @@ impl NativeModelingSession {
         }
     }
 
+    /// Convenience entry point for native OCCT face explorer indices; indices are immediately persisted as geometric references.
+    pub fn create_shell(&mut self, face_indices: &[usize], thickness_mm: f64) -> Result<Solid, String> {
+        let faces = self.capture_current_face_references(face_indices)?;
+        self.create_shell_from_references(&faces, thickness_mm)
+    }
+
     pub fn create_shell_from_references(&mut self, faces: &[TopologyReference], thickness_mm: f64) -> Result<Solid, String> {
         if !thickness_mm.is_finite() || thickness_mm.abs() <= 1.0e-9 || thickness_mm.abs() > 1.0e6 { return Err("Shell 壁厚必须是非零有限毫米数值。".into()); }
         self.validate_supported_document()?; self.validate_modifier_face_references(faces)?;
@@ -2790,6 +2796,30 @@ fn rectangle_dimensions(sketch: &SketchDefinition) -> Result<(f64, f64), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shell_is_a_native_occt_feature_with_persistent_opening_face_and_history() {
+        let mut session = NativeModelingSession::new();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 80.0, height: 50.0, depth: 30.0,
+        }).unwrap();
+        let opened = session.create_shell(&[0], 2.0).unwrap();
+        assert!(opened.is_valid());
+        assert!(opened.volume() > 0.0);
+        let shell_id = session.document.bodies[&BodyId::new(BODY_ID)].tip.clone().unwrap();
+        assert!(matches!(&session.document.features[&shell_id].definition, FeatureDefinition::Shell { faces, .. } if faces.len() == 1 && faces[0].kind == TopologyReferenceKind::Face));
+        let json = session.document.to_json().unwrap();
+        let restored_document = CadDocument::from_json(&json).unwrap();
+        let mut restored = NativeModelingSession {
+            document: restored_document, undo: Vec::new(), redo: Vec::new(),
+            output_cache: RefCell::new(super::super::evaluator::FeatureOutputCache::default()),
+        };
+        let rebuilt = restored.rebuild_current_solid().unwrap();
+        assert!((rebuilt.volume() - opened.volume()).abs() < 1.0e-6);
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - base.volume()).abs() < 1.0e-6);
+        assert!(!session.document.features.values().any(|node| matches!(&node.definition, FeatureDefinition::Shell { .. })));
+    }
+
     #[test]
     fn linear_pocket_pattern_is_one_native_feature_and_roundtrips() {
         let mut session = NativeModelingSession::new();
