@@ -29,6 +29,23 @@ impl Default for RectExtrudeParameters {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeatureDependencyEntry {
+    pub id: FeatureId,
+    pub name: String,
+    pub kind: &'static str,
+    pub dependencies: Vec<FeatureId>,
+    pub downstream: Vec<FeatureId>,
+    pub is_body_tip: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeatureDeletionPlan {
+    pub target: FeatureId,
+    pub removal_order: Vec<FeatureId>,
+    pub removes_entire_body: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct NativeModelingSession {
     pub document: CadDocument,
@@ -398,6 +415,108 @@ impl NativeModelingSession {
             self.document.validate().map_err(|error| error.to_string())?;
             self.validate_supported_document()?;
             self.rebuild_current_solid()
+        })();
+        match result {
+            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
+            Err(error) => { self.document = before; Err(error) }
+        }
+    }
+
+    pub fn feature_dependency_graph(&self) -> Result<Vec<FeatureDependencyEntry>, String> {
+        self.validate_supported_document()?;
+        let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
+        let tip = self.document.bodies.get(&BodyId::new(BODY_ID)).and_then(|body| body.tip.as_ref());
+        let mut entries = Vec::with_capacity(plan.ordered_features.len());
+        for id in &plan.ordered_features {
+            let node = self.document.features.get(id).ok_or("重算顺序引用了不存在的特征")?;
+            let dependencies = node.definition.dependencies();
+            let downstream = plan.ordered_features.iter().filter(|candidate| {
+                self.document.features.get(*candidate).is_some_and(|other| {
+                    other.definition.dependencies().iter().any(|dependency| dependency == id)
+                })
+            }).cloned().collect();
+            let kind = match &node.definition {
+                FeatureDefinition::Sketch { .. } => "Sketch",
+                FeatureDefinition::Extrude { .. } => "Extrude",
+                FeatureDefinition::Revolve { .. } => "Revolve",
+                FeatureDefinition::Pocket { .. } => "Pocket",
+                FeatureDefinition::Fillet { .. } => "Fillet",
+                FeatureDefinition::Chamfer { .. } => "Chamfer",
+                FeatureDefinition::Sweep { .. } => "Sweep",
+                FeatureDefinition::Loft { .. } => "Loft",
+                FeatureDefinition::Boolean { .. } => "Boolean",
+            };
+            entries.push(FeatureDependencyEntry {
+                id: id.clone(), name: node.name.clone(), kind,
+                dependencies, downstream, is_body_tip: tip == Some(id),
+            });
+        }
+        Ok(entries)
+    }
+
+    pub fn plan_feature_cascade_delete(&self, target: &FeatureId) -> Result<FeatureDeletionPlan, String> {
+        self.validate_supported_document()?;
+        if !self.document.features.contains_key(target) {
+            return Err(format!("找不到待删除特征：{}", target.0));
+        }
+        let recompute = self.document.recompute_plan().map_err(|error| error.to_string())?;
+        let mut impacted = std::collections::HashSet::new();
+        impacted.insert(target.clone());
+        loop {
+            let before = impacted.len();
+            for node in self.document.features.values() {
+                if node.definition.dependencies().iter().any(|dependency| impacted.contains(dependency)) {
+                    impacted.insert(node.id.clone());
+                }
+            }
+            if impacted.len() == before { break; }
+        }
+        if impacted.contains(&FeatureId::new(POCKET_ID)) {
+            impacted.insert(FeatureId::new(POCKET_SKETCH_ID));
+        }
+        let solid_survives = self.document.features.values().any(|node| {
+            !impacted.contains(&node.id) && !matches!(&node.definition, FeatureDefinition::Sketch { .. })
+        });
+        if !solid_survives {
+            for node in self.document.features.values() {
+                if matches!(&node.definition, FeatureDefinition::Sketch { .. }) {
+                    impacted.insert(node.id.clone());
+                }
+            }
+        }
+        let mut removal_order: Vec<_> = recompute.ordered_features.iter()
+            .filter(|id| impacted.contains(*id)).cloned().collect();
+        removal_order.reverse();
+        Ok(FeatureDeletionPlan {
+            target: target.clone(), removal_order, removes_entire_body: !solid_survives,
+        })
+    }
+
+    pub fn delete_feature_cascade(&mut self, target: &FeatureId) -> Result<Option<Solid>, String> {
+        let plan = self.plan_feature_cascade_delete(target)?;
+        let before = self.document.clone();
+        let result = (|| {
+            for id in &plan.removal_order { self.document.features.remove(id); }
+            if plan.removes_entire_body {
+                self.document.features.clear();
+                self.document.bodies.clear();
+            } else {
+                let recompute = self.document.recompute_plan().map_err(|error| error.to_string())?;
+                let new_tip = recompute.ordered_features.iter().rev().find(|id| {
+                    self.document.features.get(*id).is_some_and(|node| {
+                        !matches!(&node.definition, FeatureDefinition::Sketch { .. })
+                    })
+                }).cloned().ok_or("级联删除后没有可用的实体末端特征")?;
+                self.document.bodies.get_mut(&BodyId::new(BODY_ID))
+                    .ok_or("级联删除后原生 Body 丢失")?.tip = Some(new_tip);
+            }
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            if self.document.features.is_empty() { Ok(None) }
+            else {
+                self.validate_supported_document()?;
+                self.rebuild_current_solid().map(Some)
+            }
         })();
         match result {
             Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
@@ -1255,6 +1374,63 @@ mod tests {
         assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip, tip);
         assert_eq!(session.document.features.len(), feature_count);
         session.validate_supported_document().unwrap();
+    }
+
+    #[test]
+    fn dependency_graph_and_cascade_preview_are_non_mutating_and_ordered() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let pocket = crate::cad::parse_profile_text(
+            "L,10,10,30,10\nL,30,10,30,30\nL,30,30,10,30\nL,10,30,10,10"
+        ).unwrap();
+        session.create_pocket(pocket, 8.0).unwrap();
+        let selected = session.capture_current_edge_references(&[0]).unwrap();
+        session.create_chamfer_from_references(&selected, 0.5).unwrap();
+        let original = session.document.clone();
+        let graph = session.feature_dependency_graph().unwrap();
+        assert_eq!(graph.first().unwrap().kind, "Sketch");
+        assert!(graph.iter().any(|entry| entry.kind == "Chamfer" && entry.is_body_tip));
+        let preview = session.plan_feature_cascade_delete(&FeatureId::new(EXTRUDE_ID)).unwrap();
+        assert!(preview.removal_order.iter().any(|id| id == &FeatureId::new(POCKET_ID)));
+        assert!(preview.removal_order.iter().any(|id| id == &FeatureId::new(CHAMFER_ID)));
+        assert!(preview.removes_entire_body);
+        assert_eq!(session.document, original);
+    }
+
+    #[test]
+    fn cascade_delete_pocket_keeps_base_body_and_supports_undo_redo() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let pocket = crate::cad::parse_profile_text(
+            "L,10,10,30,10\nL,30,10,30,30\nL,30,30,10,30\nL,10,30,10,10"
+        ).unwrap();
+        session.create_pocket(pocket, 8.0).unwrap();
+        let selected = session.capture_current_edge_references(&[0]).unwrap();
+        session.create_chamfer_from_references(&selected, 0.5).unwrap();
+        let remaining = session.delete_feature_cascade(&FeatureId::new(POCKET_ID)).unwrap().unwrap();
+        assert!(remaining.is_valid());
+        assert!(session.document.features.contains_key(&FeatureId::new(EXTRUDE_ID)));
+        assert!(!session.document.features.contains_key(&FeatureId::new(POCKET_ID)));
+        assert!(!session.document.features.contains_key(&FeatureId::new(POCKET_SKETCH_ID)));
+        assert!(!session.document.features.contains_key(&FeatureId::new(CHAMFER_ID)));
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip, Some(FeatureId::new(EXTRUDE_ID)));
+        assert!(session.undo().unwrap().is_some());
+        assert!(session.document.features.contains_key(&FeatureId::new(CHAMFER_ID)));
+        assert!(session.redo().unwrap().is_some());
+        assert!(!session.document.features.contains_key(&FeatureId::new(POCKET_ID)));
+    }
+
+    #[test]
+    fn cascade_delete_base_feature_can_clear_document_transactionally() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let preview = session.plan_feature_cascade_delete(&FeatureId::new(SKETCH_ID)).unwrap();
+        assert!(preview.removes_entire_body);
+        assert!(session.delete_feature_cascade(&FeatureId::new(SKETCH_ID)).unwrap().is_none());
+        assert!(session.document.features.is_empty());
+        assert!(session.document.bodies.is_empty());
+        assert!(session.undo().unwrap().is_some());
+        assert!(session.document.features.contains_key(&FeatureId::new(EXTRUDE_ID)));
     }
 
     #[test]
