@@ -2753,6 +2753,15 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         Ok((axis.clone(), degrees))
     }
 
+    pub fn pocket_termination_face(&self, pocket_id: &FeatureId) -> Result<Option<TopologyReference>, String> {
+        self.validate_supported_document()?;
+        let node = self.document.features.get(pocket_id).ok_or("找不到指定 Pocket 特征")?;
+        let FeatureDefinition::Pocket { termination_face, .. } = &node.definition else {
+            return Err("指定特征不是 Pocket".into());
+        };
+        Ok(termination_face.clone())
+    }
+
     pub fn pocket_extent(&self, pocket_id: &FeatureId) -> Result<PocketExtent, String> {
         self.validate_supported_document()?;
         let node = self.document.features.get(pocket_id).ok_or("找不到指定 Pocket 特征")?;

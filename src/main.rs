@@ -938,6 +938,7 @@ struct RaiApp {
     native_pocket_profile_text: String,
     native_pocket_depth: f64,
     native_pocket_through_all: bool,
+    native_pocket_up_to_face: bool,
     native_pocket_edit_feature_id: Option<String>,
     native_pattern_edit_feature_id: Option<String>,
     native_pattern_profile_text: String,
@@ -1051,6 +1052,7 @@ impl RaiApp {
             native_pocket_profile_text: "L,-10,-10,10,-10\nL,10,-10,10,10\nL,10,10,-10,10\nL,-10,10,-10,-10".into(),
             native_pocket_depth: 10.0,
             native_pocket_through_all: false,
+            native_pocket_up_to_face: false,
             native_pocket_edit_feature_id: None,
             native_pattern_edit_feature_id: None,
             native_pattern_profile_text: String::new(),
@@ -1460,11 +1462,21 @@ impl RaiApp {
                 return;
             }
         };
-        let extent = if self.native_pocket_through_all { cad::PocketExtent::ThroughAll } else { cad::PocketExtent::Blind };
+        let extent = if self.native_pocket_up_to_face {
+            cad::PocketExtent::UpToFace
+        } else if self.native_pocket_through_all {
+            cad::PocketExtent::ThroughAll
+        } else { cad::PocketExtent::Blind };
         let result = if let Some(feature_id) = self.native_pocket_edit_feature_id.clone() {
             self.native_modeling.edit_pocket_feature_with_extent(
                 &cad::FeatureId::new(feature_id), sketch, self.native_pocket_depth, extent,
             )
+        } else if self.native_pocket_up_to_face {
+            match self.native_selected_face_references.as_slice() {
+                [face] => self.native_modeling.create_pocket_with_termination_face(sketch, face.clone()),
+                [] => Err("Up To Face 需要先启用面选择并在视口中选择一个终止面。".into()),
+                _ => Err("Up To Face 目前要求且只允许选择一个终止面。".into()),
+            }
         } else if self.native_pocket_through_all {
             self.native_modeling.create_through_all_pocket(sketch)
         } else {
@@ -1475,11 +1487,17 @@ impl RaiApp {
                 self.apply_native_solid(solid);
                 self.native_pocket_edit_feature_id = None;
                 self.current_file = None;
-                let extent_label = if self.native_pocket_through_all {
+                let extent_label = if self.native_pocket_up_to_face {
+                    "终止于指定面".to_string()
+                } else if self.native_pocket_through_all {
                     "贯穿切除".to_string()
                 } else {
                     format!("盲孔切除 {:.3} mm", self.native_pocket_depth)
                 };
+                self.native_pocket_up_to_face = false;
+                self.native_selected_face_indices.clear();
+                self.native_selected_face_references.clear();
+                self.face_selection_mode = false;
                 self.status = format!(
                     "Pocket 已提交：{}；当前实体体积 {:.3} mm³",
                     extent_label,
@@ -1623,8 +1641,9 @@ impl RaiApp {
                     self.native_pocket_profile_text = self.native_modeling.pocket_profile_text(&pocket_id)?;
                     let (_, depth) = self.native_modeling.pocket_parameters(&pocket_id)?;
                     self.native_pocket_depth = depth;
-                    self.native_pocket_through_all = self.native_modeling.pocket_extent(&pocket_id)?
-                        == cad::PocketExtent::ThroughAll;
+                    let extent = self.native_modeling.pocket_extent(&pocket_id)?;
+                    self.native_pocket_through_all = extent == cad::PocketExtent::ThroughAll;
+                    self.native_pocket_up_to_face = extent == cad::PocketExtent::UpToFace;
                     self.native_pocket_edit_feature_id = Some(pocket_id.0);
                     Ok("选中 Pocket 的草图与深度已载入编辑器")
                 })(),
@@ -4277,19 +4296,43 @@ impl eframe::App for RaiApp {
                             .desired_width(ui.available_width())
                             .hint_text("L,-10,-10,10,-10\nL,10,-10,10,10\nL,10,10,-10,10\nL,-10,10,-10,-10"));
                         ui.horizontal(|ui| {
-                            ui.checkbox(&mut self.native_pocket_through_all, "贯穿目标实体（Through All）");
+                            if ui.checkbox(&mut self.native_pocket_through_all, "贯穿（Through All）").changed()
+                                && self.native_pocket_through_all {
+                                self.native_pocket_up_to_face = false;
+                            }
+                            if ui.checkbox(&mut self.native_pocket_up_to_face, "终止于面（Up To Face）").changed()
+                                && self.native_pocket_up_to_face {
+                                self.native_pocket_through_all = false;
+                                self.face_selection_mode = true;
+                                self.edge_selection_mode = false;
+                                self.native_selected_face_indices.clear();
+                                self.native_selected_face_references.clear();
+                            }
                             ui.label("切除深度");
-                            ui.add_enabled(!self.native_pocket_through_all,
+                            ui.add_enabled(!self.native_pocket_through_all && !self.native_pocket_up_to_face,
                                 egui::DragValue::new(&mut self.native_pocket_depth)
                                     .speed(0.5).range(0.001..=1_000_000.0).suffix(" mm"));
-                            let can_create_or_edit_pocket =
-                                self.native_pocket_edit_feature_id.is_some()
-                                || self.native_modeling.can_append_pocket();
-                            if ui.add_enabled(
-                                can_create_or_edit_pocket,
-                                egui::Button::new("创建 / 更新 Pocket")
-                            ).clicked() { action = 9; }
                         });
+                        if self.native_pocket_up_to_face {
+                            ui.horizontal(|ui| {
+                                ui.label(format!("终止面：{} 个已选", self.native_selected_face_references.len()));
+                                if ui.button("重新选择面").clicked() {
+                                    self.face_selection_mode = true;
+                                    self.edge_selection_mode = false;
+                                    self.native_selected_face_indices.clear();
+                                    self.native_selected_face_references.clear();
+                                }
+                                if ui.button("结束面选择").clicked() { self.face_selection_mode = false; }
+                            });
+                            ui.label("在视口中单击目标实体的一个平面；仅接受与切除方向平行的平面，选择引用将随特征保存。");
+                        }
+                        let can_create_or_edit_pocket =
+                            self.native_pocket_edit_feature_id.is_some()
+                            || self.native_modeling.can_append_pocket();
+                        if ui.add_enabled(
+                            can_create_or_edit_pocket,
+                            egui::Button::new("创建 / 更新 Pocket")
+                        ).clicked() { action = 9; }
                     });
                     ui.separator();
                     egui::Grid::new("rai_native_extrude_parameters")
