@@ -957,6 +957,7 @@ struct RaiApp {
     native_datum_offset_text: String,
     native_datum_rotation_text: String,
     native_datum_name_text: String,
+    native_datum_origin_text: [String; 3],
     native_feature_rename_id: Option<String>,
     native_feature_rename_text: String,
     native_cascade_delete_preview: Option<String>,
@@ -1063,6 +1064,7 @@ impl RaiApp {
             native_datum_offset_text: String::new(),
             native_datum_rotation_text: String::new(),
             native_datum_name_text: String::new(),
+            native_datum_origin_text: std::array::from_fn(|_| String::new()),
             native_feature_rename_id: None,
             native_feature_rename_text: String::new(),
             native_cascade_delete_preview: None,
@@ -4518,6 +4520,7 @@ impl eframe::App for RaiApp {
         let mut commit_datum_plane_attachment: Option<String> = None;
         let mut delete_datum_plane: Option<String> = None;
         let mut rename_datum_plane: Option<String> = None;
+        let mut update_fixed_datum_plane: Option<String> = None;
         let mut set_native_modifier_suppression: Option<(bool, String)> = None;
         let mut preview_cascade_delete_target: Option<String> = None;
         let mut confirm_cascade_delete_target: Option<String> = None;
@@ -4694,6 +4697,7 @@ impl eframe::App for RaiApp {
                                 if ui.selectable_label(selected, format!("▱ {}", plane.name)).clicked() {
                                     self.native_selected_datum_plane_id = Some(plane.id.clone());
                                     self.native_datum_name_text = plane.name.clone();
+                                    self.native_datum_origin_text = std::array::from_fn(|axis| format!("{:.6}", plane.origin[axis]));
                                     if let Some(attachment) = self.native_modeling.document.datum_plane_attachments.get(&plane.id) {
                                         self.native_datum_offset_text = format!("{:.6}", attachment.offset_mm);
                                         self.native_datum_rotation_text = format!("{:.6}", attachment.rotation_degrees);
@@ -4738,8 +4742,15 @@ impl eframe::App for RaiApp {
                                     }
                                 } else {
                                     ui.label("固定基准面 · 世界坐标");
-                                    ui.label(format!("原点：{:.3}, {:.3}, {:.3}", plane.origin[0], plane.origin[1], plane.origin[2]));
-                                    ui.label("固定基准面的坐标编辑暂保留在建模 API，避免 UI 输入误改参考系。");
+                                    ui.horizontal(|ui| {
+                                        for (axis, label) in ["X", "Y", "Z"].into_iter().enumerate() {
+                                            ui.label(label);
+                                            ui.add(egui::TextEdit::singleline(&mut self.native_datum_origin_text[axis]).desired_width(58.0));
+                                        }
+                                    });
+                                    if ui.button("应用基准面原点").clicked() {
+                                        update_fixed_datum_plane = Some(id.clone());
+                                    }
                                 }
                                 if ui.button("删除基准面").clicked() {
                                     delete_datum_plane = Some(id.clone());
@@ -4975,6 +4986,26 @@ impl eframe::App for RaiApp {
                     Err(error) => self.status = format!("基准面更新失败，模型保持原状：{error}"),
                 },
                 Err(_) => self.status = "偏移和角度必须是有效数字。".into(),
+            }
+            self.log(self.status.clone());
+        }
+        if let Some(id) = update_fixed_datum_plane {
+            let parsed: Result<Vec<f64>, _> = self.native_datum_origin_text.iter()
+                .map(|value| value.trim().parse::<f64>()).collect();
+            match parsed {
+                Ok(values) if values.len() == 3 && values.iter().all(|v| v.is_finite()) => {
+                    if let Some(mut plane) = self.native_modeling.document.datum_planes.get(&id).cloned() {
+                        plane.origin = [values[0], values[1], values[2]];
+                        match self.native_modeling.update_datum_plane(plane) {
+                            Ok(()) => {
+                                self.current_file = None;
+                                self.status = format!("固定基准面 {id} 的原点已更新；下游依赖已重算。");
+                            }
+                            Err(error) => self.status = format!("固定基准面更新失败：{error}"),
+                        }
+                    }
+                }
+                _ => self.status = "基准面原点必须是三个有限数值。".into(),
             }
             self.log(self.status.clone());
         }
