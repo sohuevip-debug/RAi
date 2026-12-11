@@ -1229,6 +1229,7 @@ impl RaiApp {
                 self.native_selected_edge_indices.clear();
                 self.native_selected_edge_references.clear();
                 self.native_selected_feature_id = Some(feature_id.clone());
+                self.native_modifier_edit_feature_id = Some(feature_id.clone());
                 self.current_file = None;
                 self.status = format!("修饰特征 {feature_id} 参数已更新为 {:.3} mm；所有下游特征已重算并验证持久边引用。",
                     self.native_modifier_edit_value);
