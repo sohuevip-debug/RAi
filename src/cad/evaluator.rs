@@ -13,7 +13,7 @@ use cadrum::{DVec3, Edge, Frame, Solid};
 use super::{
     document::CadDocument,
     feature::{BooleanOperation, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue},
-    profile::{build_profile_edges, evaluate_profile},
+    profile::{build_profile_edges, build_profile_edges_on_plane, evaluate_profile},
     sketch::{SketchDefinition, SketchEntityGeometry},
     topology::resolve_edge_references,
 };
@@ -68,8 +68,14 @@ impl CadKernel for CadrumKernel {
             return Err("拉伸深度必须是有效的正毫米数值（0 < depth ≤ 1,000,000）".into());
         }
         let profile = evaluate_profile(sketch)?;
-        let edges = build_profile_edges(&profile)?;
-        let solid = Solid::extrude(&edges, DVec3::Z * depth_mm)
+        let edges = build_profile_edges_on_plane(&profile, &sketch.plane)?;
+        let direction = match &sketch.plane {
+            super::sketch::SketchPlane::GlobalXy => DVec3::Z,
+            super::sketch::SketchPlane::GlobalYz => DVec3::X,
+            super::sketch::SketchPlane::GlobalZx => DVec3::Y,
+            super::sketch::SketchPlane::Datum(id) => return Err(format!("Datum Plane '{id}' 尚未解析。")),
+        };
+        let solid = Solid::extrude(&edges, direction * depth_mm)
             .map_err(|error| format!("OCCT 多环轮廓拉伸失败：{error:?}"))?
             .color("#8aa9c9");
         if !solid.is_valid() {
@@ -139,6 +145,9 @@ impl CadKernel for CadrumKernel {
             ));
         }
 
+        if !matches!(&sketch.plane, super::sketch::SketchPlane::GlobalXy) {
+            return Err("当前 Pocket 仅支持 GlobalXY 草图；请使用对应方向的切除特征。".into());
+        }
         let profile = evaluate_profile(sketch)?;
         let edges = build_profile_edges(&profile)?;
         // Current native base extrusion starts on global XY and grows +Z.
