@@ -24,7 +24,7 @@ impl std::fmt::Display for PlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::EmptyRequest => write!(f, "请输入建模需求。"),
-            Self::UnsupportedIntent => write!(f, "当前解析器支持长方体拉伸、圆孔/孔阵列、沉孔、精确圆弧长圆孔盲孔 Pocket，以及基于显式边选择的圆角/倒角。"),
+            Self::UnsupportedIntent => write!(f, "当前解析器支持长方体拉伸、矩形/圆形/长圆孔 Pocket、圆孔阵列、沉孔，以及基于显式边选择的圆角/倒角。"),
             Self::MissingTopologySelection => write!(f, "请先在视口选择一个或多个原生实体边，再生成圆角/倒角计划；不允许自动猜测边。"),
             Self::MissingDimension(n) => write!(f, "缺少尺寸：{n}。请使用“宽=80mm 高=55mm 深=35mm”格式。"),
             Self::MissingUnit(n) => write!(f, "{n}未声明单位。请为每个尺寸写明 mm、cm 或 m；RAi 不会猜测单位。"),
@@ -125,6 +125,35 @@ pub fn plan_from_text_with_selection(
                 ],
             },
             feature_steps, volume_mm3: volume, selected_topology: Vec::new(),
+        });
+    }
+    if let Some(pocket) = parse_rectangular_pocket(source, global_unit, width, height, depth)? {
+        let removed_volume = pocket.pocket_width_mm * pocket.pocket_height_mm * pocket.pocket_depth_mm;
+        let volume = width * height * depth - removed_volume;
+        if !volume.is_finite() || volume <= 0.0 { return Err(PlanError::OutOfRange("矩形 Pocket 切除后体积")); }
+        return Ok(FeaturePlan {
+            request: ModelingRequest {
+                source_text: source.to_string(),
+                intent: ModelingIntent::RectangularExtrusionWithRectangularPocket {
+                    width_mm: width, height_mm: height, depth_mm: depth,
+                    pocket_width_mm: pocket.pocket_width_mm, pocket_height_mm: pocket.pocket_height_mm,
+                    pocket_depth_mm: pocket.pocket_depth_mm, center_x_mm: pocket.center_x_mm,
+                    center_y_mm: pocket.center_y_mm, angle_degrees: pocket.angle_degrees,
+                },
+                assumptions: vec![
+                    "矩形 Pocket 使用单一四边闭合 Sketch 和一个原生 Pocket 特征，不拆分成多个重叠切削体。".into(),
+                    "矩形尺寸是 XY 平面内的全长和全宽；方向角相对全局 +X 逆时针为正，省略时为 0°。".into(),
+                    "轮廓必须完整位于底座边界内，Pocket 深度不得超过底座拉伸深度。".into(),
+                    "体积为解析估算，最终以隔离 OCCT B-Rep 预览为准。".into(),
+                ],
+            },
+            feature_steps: vec![
+                format!("创建 {:.3} × {:.3} mm 底座并沿 +Z 拉伸 {:.3} mm", width, height, depth),
+                format!("创建矩形 Pocket：{:.3} × {:.3} mm，中心 ({:.3}, {:.3}) mm，方向 {:.3}°",
+                    pocket.pocket_width_mm, pocket.pocket_height_mm, pocket.center_x_mm, pocket.center_y_mm, pocket.angle_degrees),
+                format!("执行 {:.3} mm 深度 Pocket", pocket.pocket_depth_mm),
+            ],
+            volume_mm3: volume, selected_topology: Vec::new(),
         });
     }
     if let Some(counterbore) = parse_counterbore(source, global_unit, width, height, depth)? {
@@ -292,6 +321,71 @@ pub fn plan_from_text_with_selection(
         selected_topology: Vec::new(),
     })
 }
+#[derive(Debug, Clone, Copy)]
+struct RectangularPocketParameters {
+    pocket_width_mm: f64,
+    pocket_height_mm: f64,
+    pocket_depth_mm: f64,
+    center_x_mm: f64,
+    center_y_mm: f64,
+    angle_degrees: f64,
+}
+
+fn parse_rectangular_pocket(
+    source: &str, global_unit: Option<LengthUnit>, width: f64, height: f64, base_depth: f64,
+) -> Result<Option<RectangularPocketParameters>, PlanError> {
+    let lower = source.to_ascii_lowercase();
+    let is_rectangular = ["矩形槽", "矩形口袋", "矩形凹槽", "rectangular pocket"].iter().any(|key| lower.contains(key));
+    if !is_rectangular { return Ok(None); }
+    let pocket_width_mm = dimension_mm(source, &["矩形槽宽", "矩形口袋宽", "pocket_width"], global_unit, "矩形 Pocket 宽度")?;
+    let pocket_height_mm = dimension_mm(source, &["矩形槽长", "矩形槽高", "矩形口袋长", "pocket_height"], global_unit, "矩形 Pocket 长度")?;
+    let pocket_depth_mm = dimension_mm(source, &["矩形槽深", "矩形口袋深", "pocket_depth"], global_unit, "矩形 Pocket 深度")?;
+    if pocket_width_mm >= width || pocket_height_mm >= height || pocket_depth_mm > base_depth {
+        return Err(PlanError::OutOfRange("矩形 Pocket 尺寸或深度"));
+    }
+    let center_x_mm = coordinate_mm(source, &["矩形槽中心x", "矩形口袋中心x", "pocket_center_x"], global_unit, "矩形 Pocket 中心 X")?.unwrap_or(0.0);
+    let center_y_mm = coordinate_mm(source, &["矩形槽中心y", "矩形口袋中心y", "pocket_center_y"], global_unit, "矩形 Pocket 中心 Y")?.unwrap_or(0.0);
+    let angle_degrees = optional_angle_degrees(source, &["矩形槽方向角", "矩形口袋方向角", "pocket_angle"])?.unwrap_or(0.0);
+    let angle = angle_degrees.to_radians();
+    let extent_x = 0.5 * (pocket_width_mm * angle.cos().abs() + pocket_height_mm * angle.sin().abs());
+    let extent_y = 0.5 * (pocket_width_mm * angle.sin().abs() + pocket_height_mm * angle.cos().abs());
+    if center_x_mm - extent_x < -width * 0.5 || center_x_mm + extent_x > width * 0.5
+        || center_y_mm - extent_y < -height * 0.5 || center_y_mm + extent_y > height * 0.5 {
+        return Err(PlanError::OutOfRange("旋转后的矩形 Pocket 必须完整位于底座边界内"));
+    }
+    Ok(Some(RectangularPocketParameters {
+        pocket_width_mm, pocket_height_mm, pocket_depth_mm, center_x_mm, center_y_mm, angle_degrees,
+    }))
+}
+
+fn rectangular_pocket_sketch(
+    center_x: f64, center_y: f64, width: f64, height: f64, angle_degrees: f64,
+) -> SketchDefinition {
+    let angle = angle_degrees.to_radians();
+    let ux = [angle.cos(), angle.sin()];
+    let uy = [-angle.sin(), angle.cos()];
+    let corners = [
+        [center_x - ux[0] * width * 0.5 - uy[0] * height * 0.5,
+         center_y - ux[1] * width * 0.5 - uy[1] * height * 0.5],
+        [center_x + ux[0] * width * 0.5 - uy[0] * height * 0.5,
+         center_y + ux[1] * width * 0.5 - uy[1] * height * 0.5],
+        [center_x + ux[0] * width * 0.5 + uy[0] * height * 0.5,
+         center_y + ux[1] * width * 0.5 + uy[1] * height * 0.5],
+        [center_x - ux[0] * width * 0.5 + uy[0] * height * 0.5,
+         center_y - ux[1] * width * 0.5 + uy[1] * height * 0.5],
+    ];
+    SketchDefinition {
+        plane: SketchPlane::GlobalXy,
+        entities: (0..4).map(|index| SketchEntity {
+            id: format!("ai-rect-pocket-edge-{}", index + 1),
+            geometry: SketchEntityGeometry::Line {
+                start: corners[index], end: corners[(index + 1) % 4],
+            },
+        }).collect(),
+        constraints: Vec::new(),
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct CounterboreParameters {
     pilot_radius_mm: f64,
@@ -716,9 +810,52 @@ mod tests {
     }
 
     #[test]
+    fn rectangular_pocket_builds_one_closed_four_line_profile() {
+        let plan = plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 矩形槽 矩形槽宽=30mm 矩形槽长=20mm 矩形槽深=12mm 矩形槽中心X=5mm 矩形槽中心Y=-4mm 矩形槽方向角=30deg").unwrap();
+        assert!(matches!(&plan.request.intent,
+            ModelingIntent::RectangularExtrusionWithRectangularPocket {
+                pocket_width_mm, pocket_height_mm, pocket_depth_mm, center_x_mm, center_y_mm, angle_degrees, ..
+            } if *pocket_width_mm == 30.0 && *pocket_height_mm == 20.0 && *pocket_depth_mm == 12.0
+                && *center_x_mm == 5.0 && *center_y_mm == -4.0 && *angle_degrees == 30.0));
+        let commands = plan.to_plan().commands;
+        assert_eq!(commands.len(), 2);
+        let CadCommand::CreatePocket { sketch, .. } = &commands[1] else { panic!("expected rectangular Pocket"); };
+        assert_eq!(sketch.entities.len(), 4);
+        let preview = plan.to_plan().preview(&NativeModelingSession::new()).unwrap();
+        assert_eq!(preview.steps.len(), 2);
+    }
+
+    #[test]
+    fn rectangular_pocket_inherits_units_and_rejects_out_of_bounds_rotation() {
+        let plan = plan_from_text("单位=cm 长方体 宽=12 高=10 深=3 矩形槽 矩形槽宽=2 矩形槽长=1 矩形槽深=1").unwrap();
+        assert!(matches!(&plan.request.intent,
+            ModelingIntent::RectangularExtrusionWithRectangularPocket { pocket_width_mm, pocket_height_mm, .. }
+                if *pocket_width_mm == 20.0 && *pocket_height_mm == 10.0));
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 矩形槽 矩形槽宽=30mm 矩形槽长=20mm 矩形槽深=12mm 矩形槽中心X=40mm").is_err());
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 矩形槽 矩形槽宽=30mm 矩形槽长=20mm 矩形槽深=35mm").is_err());
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 矩形槽 矩形槽宽=30mm 矩形槽长=20mm 矩形槽深=12mm 矩形槽方向角=30").is_err());
+    }
+
+    #[test]
     fn counterbore_builds_deep_pilot_then_shallow_wide_seat() {
         let plan = plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 沉孔 底孔半径=3mm 底孔深度=18mm 沉孔半径=6mm 沉孔深度=4mm 沉孔中心X=10mm 沉孔中心Y=-5mm").unwrap();
         assert!(matches!(&plan.request.intent,
+            ModelingIntent::RectangularExtrusionWithRectangularPocket {
+                width_mm, height_mm, depth_mm, pocket_width_mm, pocket_height_mm,
+                pocket_depth_mm, center_x_mm, center_y_mm, angle_degrees,
+            } => vec![
+                CadCommand::CreateRectangularExtrusion {
+                    parameters: crate::cad::modeling::RectExtrudeParameters {
+                        width: *width_mm, height: *height_mm, depth: *depth_mm,
+                    },
+                },
+                CadCommand::CreatePocket {
+                    sketch: rectangular_pocket_sketch(
+                        *center_x_mm, *center_y_mm, *pocket_width_mm, *pocket_height_mm, *angle_degrees,
+                    ),
+                    depth_mm: *pocket_depth_mm,
+                },
+            ],
             ModelingIntent::RectangularExtrusionWithCounterborePocket {
                 pilot_radius_mm, pilot_depth_mm, counterbore_radius_mm, counterbore_depth_mm,
                 center_x_mm, center_y_mm, ..
