@@ -191,3 +191,11 @@ The cache is process-local and uses a versioned in-process fingerprint; it is no
 - Exposed the operation through `CadCommand::CreateBooleanFromSketch`, so the same isolated preview/apply boundary can drive it from AI planning and automation.
 - Boolean documents are validated as a two-Body graph with one Boolean terminal feature; dependency and cross-Body rules remain enforced by `CadDocument::validate`.
 - Regression coverage includes all three Boolean operations, expected analytic volumes, B-Rep validity, transaction rollback through undo/redo, and cache/evaluator integration. Tests have been added but not executed; no build or test was run.
+
+### Native Sweep evaluator (OCCT-backed first slice)
+
+- Registered the existing `FeatureDefinition::Sweep` in the typed evaluator; profile and path are resolved from upstream Sketch outputs.
+- The kernel adapter delegates solid construction to cadrum's `Solid::sweep` and `Frame::Torsion`; RAi does not implement sweep surfaces or B-Rep topology.
+- Initial supported input is deliberately explicit: a closed GlobalXY profile plus an ordered, connected GlobalXY polyline path. Unsupported datum planes, arc/curve path segments, disconnected paths, and non-Sketch inputs fail with actionable errors rather than being approximated.
+- The produced result is checked for valid B-Rep topology and finite positive volume. Evaluator contract fingerprint was bumped to invalidate stale cached outputs.
+- A regression test covers a two-segment polyline sweep. This is evaluator/kernel support only: a dedicated transactional creation command, arbitrary datum-plane transforms, curved paths, and Loft remain follow-up work. Tests have not been executed; no build or test was run.
