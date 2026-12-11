@@ -540,6 +540,12 @@ impl NativeModelingSession {
         let body_tip = self.document.bodies.get(&body_id).and_then(|body| body.tip.clone())
             .ok_or("原生主体没有有效末端实体特征")?;
         let target_id = if suppressed {
+            let node = self.document.features.get(&body_tip).ok_or("Body 末端特征不存在")?;
+            if node.suppressed || !matches!(&node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. }) {
+                return Err("当前 Body 末端不是可抑制的有效 Fillet/Chamfer".into());
+            }
+            node.id.clone()
+        } else {
             let candidates: Vec<_> = self.document.features.values().filter(|node| {
                 node.suppressed && matches!(&node.definition,
                     FeatureDefinition::Fillet { source, .. } | FeatureDefinition::Chamfer { source, .. }
@@ -547,12 +553,6 @@ impl NativeModelingSession {
             }).map(|node| node.id.clone()).collect();
             if candidates.len() != 1 { return Err("找不到唯一可恢复的末端抑制圆角/倒角".into()); }
             candidates[0].clone()
-        } else {
-            let node = self.document.features.get(&body_tip).ok_or("Body 末端特征不存在")?;
-            if !matches!(&node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. }) {
-                return Err("当前 Body 末端不是可抑制的 Fillet/Chamfer".into());
-            }
-            node.id.clone()
         };
         let before = self.document.clone();
         let result = (|| {
@@ -1942,6 +1942,32 @@ mod tests {
         assert!(session.create_fillet(&[0], f64::NAN).is_err());
         assert_eq!(session.document, before);
         assert!(!session.can_undo() || session.undo.len() == 1);
+    }
+
+    #[test]
+    fn terminal_modifier_suppression_and_restore_are_transactional_and_keep_history() {
+        let mut session = NativeModelingSession::new();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let edges = session.capture_current_edge_references(&[0]).unwrap();
+        let rounded = session.create_fillet_from_references(&edges, 1.0).unwrap();
+        let feature_id = FeatureId::new(FILLET_ID);
+        let suppressed_solid = session.set_terminal_modifier_suppressed(true).unwrap();
+        assert!(suppressed_solid.is_valid());
+        assert!((suppressed_solid.volume() - base.volume()).abs() < 1.0e-6);
+        assert!(session.document.features.contains_key(&feature_id));
+        assert!(session.document.features[&feature_id].suppressed);
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref(), Some(&FeatureId::new(EXTRUDE_ID)));
+        let graph = session.feature_dependency_graph().unwrap();
+        assert!(graph.iter().any(|entry| entry.id == feature_id && entry.is_suppressed));
+        let restored = session.set_terminal_modifier_suppressed(false).unwrap();
+        assert!(restored.is_valid());
+        assert!((restored.volume() - rounded.volume()).abs() < 1.0e-6);
+        assert!(!session.document.features[&feature_id].suppressed);
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref(), Some(&feature_id));
+        assert!(session.undo().unwrap().unwrap().is_valid());
+        assert!(session.document.features[&feature_id].suppressed);
+        assert!(session.redo().unwrap().unwrap().is_valid());
+        assert!(!session.document.features[&feature_id].suppressed);
     }
 
     #[test]
