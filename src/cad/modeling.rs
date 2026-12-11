@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use super::{
     document::{Body, CadDocument, CadLengthUnit, FeatureState},
     feature::{AxisReference, BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, TopologyReference, TopologyReferenceKind},
@@ -78,6 +80,7 @@ pub struct NativeModelingSession {
     pub document: CadDocument,
     undo: Vec<CadDocument>,
     redo: Vec<CadDocument>,
+    output_cache: RefCell<super::evaluator::FeatureOutputCache>,
 }
 
 impl Default for NativeModelingSession {
@@ -90,6 +93,7 @@ impl NativeModelingSession {
             document: CadDocument::new("rai-native-document", "未命名零件", CadLengthUnit::Millimeter),
             undo: Vec::new(),
             redo: Vec::new(),
+            output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()),
         }
     }
 
@@ -1679,7 +1683,22 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         self.rebuild_current_solid()
     }
 
-    fn rebuild_current_solid(&self) -> Result<Solid, String> { super::evaluator::recompute_document(&self.document) }
+    fn rebuild_current_solid(&self) -> Result<Solid, String> {
+        super::evaluator::recompute_document_with_cache(
+            &self.document,
+            &mut self.output_cache.borrow_mut(),
+        )
+    }
+
+    /// Return the most recent transient evaluator-cache counters.
+    pub fn recompute_cache_stats(&self) -> super::evaluator::FeatureOutputCacheStats {
+        self.output_cache.borrow().stats()
+    }
+
+    /// Drop process-local OCCT outputs without changing the native document.
+    pub fn clear_recompute_cache(&self) {
+        self.output_cache.borrow_mut().clear();
+    }
 
     pub fn current_extrusion_depth(&self) -> Result<f64, String> {
         let extrude = self.document.features.get(&FeatureId::new(EXTRUDE_ID)).ok_or("文档中没有拉伸特征")?;
