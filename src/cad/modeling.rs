@@ -938,12 +938,12 @@ impl NativeModelingSession {
         }
     }
 
-    /// Backward-compatible entry point; all terminal feature kinds share one lifecycle.
+    /// Backward-compatible entry point for terminal Fillet/Chamfer modifiers.
     pub fn set_terminal_modifier_suppressed(&mut self, suppressed: bool) -> Result<Solid, String> {
         self.set_terminal_feature_suppressed(suppressed)
     }
 
-    /// Backward-compatible entry point for Pocket patterns.
+    /// Backward-compatible entry point for terminal Pocket patterns.
     pub fn set_terminal_pattern_suppressed(&mut self, suppressed: bool) -> Result<Solid, String> {
         self.set_terminal_feature_suppressed(suppressed)
     }
@@ -1868,7 +1868,7 @@ mod tests {
         let tree = session.feature_tree_snapshot().unwrap();
         assert!(tree.entries.iter().any(|entry| entry.id == pattern_id && entry.is_suppressed));
         assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref(), Some(&FeatureId::new(EXTRUDE_ID)));
-        let restored = session.set_terminal_pattern_suppressed(false).unwrap();
+        let restored = session.set_terminal_feature_suppressed(false).unwrap();
         assert!(restored.is_valid());
         assert!((restored.volume() - patterned.volume()).abs() < 1.0e-6);
         assert!(!session.document.features[&pattern_id].suppressed);
@@ -1878,7 +1878,7 @@ mod tests {
         assert!(session.redo().unwrap().unwrap().is_valid());
         assert!(!session.document.features[&pattern_id].suppressed);
 
-        session.set_terminal_pattern_suppressed(true).unwrap();
+        session.set_terminal_feature_suppressed(true).unwrap();
         let deletion = session.plan_feature_cascade_delete(&pattern_id).unwrap();
         assert!(deletion.removal_order.contains(&pattern_id));
         assert!(deletion.removal_order.contains(&FeatureId::new("linear-pattern-sketch")));
@@ -2951,7 +2951,7 @@ mod tests {
         };
         let persisted_solid = persisted.rebuild_current_solid().unwrap();
         assert!((persisted_solid.volume() - base.volume()).abs() < 1.0e-6);
-        let restored = session.set_terminal_modifier_suppressed(false).unwrap();
+        let restored = session.set_terminal_feature_suppressed(false).unwrap();
         assert!(restored.is_valid());
         assert!((restored.volume() - rounded.volume()).abs() < 1.0e-6);
         assert!(!session.document.features[&feature_id].suppressed);
