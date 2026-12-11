@@ -958,8 +958,8 @@ mod tests {
     #[test]
     fn named_parameter_expressions_resolve_to_typed_feature_values() {
         let values = BTreeMap::from([
-            ("wall".to_string(), 12.0),
-            ("angle".to_string(), std::f64::consts::PI),
+            ("wall".to_string(), super::super::expression::ExpressionQuantity { value: 12.0, dimension: super::super::expression::Dimension::Length }),
+            ("angle".to_string(), super::super::expression::ExpressionQuantity { value: std::f64::consts::PI, dimension: super::super::expression::Dimension::Angle }),
         ]);
         let mut definition = FeatureDefinition::LinearPocketPattern {
             target: FeatureId::new("base"),
@@ -984,6 +984,19 @@ mod tests {
         };
         resolve_feature_parameters(&mut revolve, &values).unwrap();
         assert!(matches!(revolve, FeatureDefinition::Revolve { angle: ParameterValue::Scalar { value, unit: ParameterUnit::Radian }, .. } if (value - std::f64::consts::PI).abs() < 1.0e-12));
+
+        let mut wrong_length = FeatureDefinition::Extrude {
+            profile: FeatureId::new("profile"),
+            distance: ParameterValue::Expression("angle".into()),
+            symmetric: false,
+        };
+        assert!(resolve_feature_parameters(&mut wrong_length, &values).unwrap_err().contains("要求长度量纲"));
+        let mut wrong_angle = FeatureDefinition::Revolve {
+            profile: FeatureId::new("profile"),
+            axis: AxisReference { origin: [0.0; 3], direction: [0.0, 1.0, 0.0], sketch_local: None },
+            angle: ParameterValue::Expression("wall".into()),
+        };
+        assert!(resolve_feature_parameters(&mut wrong_angle, &values).unwrap_err().contains("要求角度量纲"));
     }
 
     #[test]
