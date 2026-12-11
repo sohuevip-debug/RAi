@@ -1239,7 +1239,7 @@ mod tests {
         let mut session = NativeModelingSession::new();
         session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
         let profile = crate::cad::parse_profile_text(
-            "L,10,10,30,10\\nL,30,10,30,30\\nL,30,30,10,30\\nL,10,30,10,10"
+            "L,10,10,30,10\nL,30,10,30,30\nL,30,30,10,30\nL,10,30,10,10"
         ).unwrap();
         session.create_pocket(profile.clone(), 8.0).unwrap();
         let selected = session.capture_current_edge_references(&[0]).unwrap();
