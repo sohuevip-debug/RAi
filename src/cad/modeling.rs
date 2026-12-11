@@ -499,13 +499,18 @@ impl NativeModelingSession {
         let tip = self.document.bodies.get(&body_id)
             .and_then(|body| body.tip.clone())
             .ok_or("当前原生 Body 没有可删除的末端特征")?;
-        let node = self.document.features.get(&tip).ok_or("Body 末端特征不存在")?;
-        match &node.definition {
-            FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } => {
-                return self.delete_terminal_modifier();
-            }
-            FeatureDefinition::Pocket { .. } => {}
-            _ => return Err("为保护基础实体及其依赖，目前只允许删除末端 Pocket 或末端 Fillet/Chamfer。".into()),
+        let definition = &self.document.features.get(&tip)
+            .ok_or("Body 末端特征不存在")?.definition;
+        let is_modifier = matches!(
+            definition,
+            FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. }
+        );
+        let is_pocket = matches!(definition, FeatureDefinition::Pocket { .. });
+        if is_modifier {
+            return self.delete_terminal_modifier();
+        }
+        if !is_pocket {
+            return Err("为保护基础实体及其依赖，目前只允许删除末端 Pocket 或末端 Fillet/Chamfer。".into());
         }
         if tip != FeatureId::new(POCKET_ID)
             || self.document.features.len() != 4
