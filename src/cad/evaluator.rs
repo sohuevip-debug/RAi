@@ -70,9 +70,9 @@ impl CadKernel for CadrumKernel {
         let profile = evaluate_profile(sketch)?;
         let edges = build_profile_edges_on_plane(&profile, &sketch.plane)?;
         let direction = match &sketch.plane {
-            super::sketch::SketchPlane::GlobalXy => DVec3::Z,
-            super::sketch::SketchPlane::GlobalYz => DVec3::X,
-            super::sketch::SketchPlane::GlobalZx => DVec3::Y,
+            super::sketch::SketchPlane::GlobalXy => DVec3::new(0.0, 0.0, 1.0),
+            SketchPlane::GlobalYz => DVec3::new(1.0, 0.0, 0.0),
+            SketchPlane::GlobalZx => DVec3::new(0.0, 1.0, 0.0),
             super::sketch::SketchPlane::Datum(id) => return Err(format!("Datum Plane '{id}' 尚未解析。")),
         };
         let solid = Solid::extrude(&edges, direction * depth_mm)
@@ -1026,9 +1026,9 @@ mod tests {
     #[test]
     fn axis_aligned_datum_plane_extrusions_are_native_occt_solids() {
         for (plane, expected_axis) in [
-            (SketchPlane::GlobalXy, DVec3::Z),
-            (SketchPlane::GlobalYz, DVec3::X),
-            (SketchPlane::GlobalZx, DVec3::Y),
+            (SketchPlane::GlobalXy, DVec3::new(0.0, 0.0, 1.0)),
+            (SketchPlane::GlobalYz, DVec3::new(1.0, 0.0, 0.0)),
+            (SketchPlane::GlobalZx, DVec3::new(0.0, 1.0, 0.0)),
         ] {
             let sketch = SketchDefinition {
                 plane,
