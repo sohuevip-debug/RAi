@@ -13,6 +13,7 @@ use cadrum::Solid;
 #[derive(Debug, Clone, PartialEq)]
 pub enum CadCommand {
     CreateRectangularExtrusion { parameters: RectExtrudeParameters },
+    CreateSketchExtrusion { sketch: SketchDefinition, depth_mm: f64 },
     CreateRevolve { sketch: SketchDefinition, axis: AxisReference, angle_degrees: f64 },
     CreatePocket { sketch: SketchDefinition, depth_mm: f64 },
     CreateLinearPocketPattern { sketch: SketchDefinition, depth_mm: f64, count: u32, spacing_mm: f64, direction: [f64; 2] },
@@ -25,6 +26,7 @@ impl CadCommand {
     pub fn label(&self) -> &'static str {
         match self {
             Self::CreateRectangularExtrusion { .. } => "矩形拉伸",
+            Self::CreateSketchExtrusion { .. } => "轮廓拉伸",
             Self::CreateRevolve { .. } => "旋转",
             Self::CreatePocket { .. } => "Pocket 切除",
             Self::CreateLinearPocketPattern { .. } => "线性 Pocket 阵列",
@@ -39,6 +41,8 @@ impl CadCommand {
         match self {
             Self::CreateRectangularExtrusion { parameters } =>
                 session.create_rectangle_extrusion(*parameters),
+            Self::CreateSketchExtrusion { sketch, depth_mm } =>
+                session.create_sketch_extrusion(sketch.clone(), *depth_mm),
             Self::CreateRevolve { sketch, axis, angle_degrees } =>
                 session.create_revolve(sketch.clone(), axis.clone(), *angle_degrees),
             Self::CreatePocket { sketch, depth_mm } =>
