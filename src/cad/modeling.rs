@@ -264,8 +264,8 @@ impl NativeModelingSession {
         }
         let before = self.document.clone();
         let result = (|| {
-            let pocket_sketch_id = self.next_modifier_feature_id(POCKET_SKETCH_ID);
-            let pocket_id = self.next_modifier_feature_id(POCKET_ID);
+            let pocket_sketch_id = self.next_pocket_feature_id(POCKET_SKETCH_ID);
+            let pocket_id = self.next_pocket_feature_id(POCKET_ID);
             self.document.features.insert(pocket_sketch_id.clone(), FeatureNode {
                 id: pocket_sketch_id.clone(), body: body_id.clone(),
                 name: format!("Pocket 草图（{} 个曲线实体）", sketch.entities.len()),
@@ -809,6 +809,22 @@ impl NativeModelingSession {
             }
         }
         Ok(())
+    }
+
+    fn next_pocket_feature_id(&self, base_id: &str) -> FeatureId {
+        if !self.document.features.contains_key(&FeatureId::new(base_id)) {
+            return FeatureId::new(base_id);
+        }
+        // Zero-padded suffixes keep independent Sketch nodes in numeric order in
+        // the document's BTree-backed deterministic topological traversal.
+        let mut suffix = 2usize;
+        loop {
+            let candidate = FeatureId::new(format!("{base_id}-{suffix:02}"));
+            if !self.document.features.contains_key(&candidate) {
+                return candidate;
+            }
+            suffix += 1;
+        }
     }
 
     fn next_modifier_feature_id(&self, base_id: &str) -> FeatureId {
@@ -1533,9 +1549,9 @@ mod tests {
         let second = session.create_pocket(profile(20.0), 15.0).unwrap();
         assert!(second.is_valid());
         assert!(second.volume() < first.volume());
-        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref().unwrap().0, "pocket-main-2");
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref().unwrap().0, "pocket-main-02");
         assert_eq!(session.document.features[&FeatureId::new("pocket-main-2")].definition.dependencies(),
-            vec![FeatureId::new("pocket-main"), FeatureId::new("z-pocket-sketch-2")]);
+            vec![FeatureId::new("pocket-main"), FeatureId::new("z-pocket-sketch-02")]);
         let json = session.document.to_json().unwrap();
         let restored = NativeModelingSession {
             document: CadDocument::from_json(&json).unwrap(),
