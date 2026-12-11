@@ -1877,41 +1877,25 @@ impl RaiApp {
 
     fn set_selected_native_modifier_suppressed(&mut self, suppressed: bool) {
         let Some(selected_id) = self.native_selected_feature_id.clone() else {
-            self.status = "请先选择原生圆角/倒角特征".into();
+            self.status = "请先在原生特征历史中选择特征".into();
             return;
         };
-        let selected_kind = self.native_modeling.document.features
-            .get(&cad::FeatureId::new(selected_id.clone()))
-            .map(|node| node.definition.clone());
-        let is_modifier = selected_kind.as_ref().is_some_and(|definition| matches!(
-            definition, cad::FeatureDefinition::Fillet { .. } | cad::FeatureDefinition::Chamfer { .. }
-        ));
-        let is_pattern = selected_kind.as_ref().is_some_and(|definition| matches!(
-            definition, cad::FeatureDefinition::LinearPocketPattern { .. } | cad::FeatureDefinition::CircularPocketPattern { .. }
-        ));
-        if !is_modifier && !is_pattern {
-            self.status = "只有末端 Fillet/Chamfer 或 Pocket 阵列支持抑制与恢复".into();
-            return;
-        }
-        let result = if is_pattern {
-            self.native_modeling.set_terminal_feature_suppressed(suppressed)
-        } else {
-            self.native_modeling.set_terminal_feature_suppressed(suppressed)
-        };
+        let feature_id = cad::FeatureId::new(selected_id.clone());
+        let result = self.native_modeling.set_feature_suppressed(&feature_id, suppressed);
         match result {
-            Ok(solid) => {
-                self.apply_native_solid(solid);
+            Ok(solids) => {
+                self.apply_native_body_solids(solids);
                 self.native_selected_feature_id = Some(selected_id);
                 self.current_file = None;
                 self.status = if suppressed {
-                    "末端修饰特征已抑制；历史保留，主体回退到上一个有效实体".into()
+                    "末端特征已抑制；Feature Tree 历史保留，Body 回退到前序实体。".into()
                 } else {
-                    "末端修饰特征已恢复；持久边引用重新解析并完成实体重算".into()
+                    "末端特征已恢复；OCCT 实体已事务性重算。".into()
                 };
             }
             Err(error) => {
                 self.status = format!("{}失败，原模型保持不变：{error}",
-                    if suppressed { "抑制修饰特征" } else { "恢复修饰特征" });
+                    if suppressed { "抑制特征" } else { "恢复特征" });
             }
         }
         self.log(self.status.clone());
@@ -5210,7 +5194,7 @@ impl eframe::App for RaiApp {
                                 cad::FeatureDefinition::Sketch { sketch } =>
                                     format!("草图实体：{} · 约束：{}", sketch.entities.len(), sketch.constraints.len()),
                                 cad::FeatureDefinition::Sweep { .. } => "扫掠特征".to_string(),
-                                cad::FeatureDefinition::Loft { profiles } =>
+                                cad::FeatureDefinition::Loft { profiles, .. } =>
                                     format!("放样截面：{} 个", profiles.len()),
                                 cad::FeatureDefinition::Boolean { operation, .. } =>
                                     format!("布尔操作：{operation:?}"),
@@ -5298,35 +5282,29 @@ impl eframe::App for RaiApp {
                                 });
                             }
                             let is_body_tip = self.native_modeling.document.bodies
-                                .get(&cad::BodyId::new("body-main"))
+                                .get(&feature.body)
                                 .and_then(|body| body.tip.as_ref())
                                 .is_some_and(|tip| tip.0 == selected_id);
-                            let is_deletable_terminal = is_body_tip && matches!(
+                            let is_terminal_modifier = matches!(
                                 &feature.definition,
                                 cad::FeatureDefinition::Pocket { .. }
                                     | cad::FeatureDefinition::LinearPocketPattern { .. }
                                     | cad::FeatureDefinition::CircularPocketPattern { .. }
+                                    | cad::FeatureDefinition::Boolean { .. }
                                     | cad::FeatureDefinition::Fillet { .. }
                                     | cad::FeatureDefinition::Chamfer { .. }
                                     | cad::FeatureDefinition::Shell { .. }
                             );
+                            let is_deletable_terminal = is_body_tip && is_terminal_modifier;
                             if ui.add_enabled(
                                 is_deletable_terminal,
                                 egui::Button::new("删除末端特征")
                             ).on_hover_text("只删除当前 Body 末端；Pocket 会同时删除其专属草图").clicked() {
                                 delete_selected_native_terminal_feature = true;
                             }
-                            let is_modifier = matches!(
-                                &feature.definition,
-                                cad::FeatureDefinition::Fillet { .. } | cad::FeatureDefinition::Chamfer { .. }
-                            );
-                            let is_pattern = matches!(
-                                &feature.definition,
-                                cad::FeatureDefinition::LinearPocketPattern { .. } | cad::FeatureDefinition::CircularPocketPattern { .. }
-                            );
                             let feature_suppressed = feature.suppressed;
-                            let feature_can_toggle = (is_modifier || is_pattern) && self.native_modeling
-                                .feature_tree_snapshot().ok().is_some_and(|snapshot| {
+                            let feature_can_toggle = is_body_tip && is_terminal_modifier
+                                && self.native_modeling.feature_tree_snapshot_for_body(&feature.body).ok().is_some_and(|snapshot| {
                                     snapshot.entries.iter().find(|entry| entry.id.0 == selected_id)
                                         .is_some_and(|entry| entry.downstream.is_empty())
                                 });
