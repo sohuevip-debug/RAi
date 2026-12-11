@@ -3,6 +3,7 @@
 //! This module deliberately does not depend on cad-IR. Imported source models
 //! remain immutable source documents; this is the separate native authoring domain.
 
+pub mod expression;
 mod document;
 mod feature;
 mod sketch;
