@@ -2219,7 +2219,8 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
                 FeatureDefinition::Boolean { target, .. }
                 | FeatureDefinition::Pocket { target, .. } => Some(target.clone()),
                 FeatureDefinition::Fillet { source, .. }
-                | FeatureDefinition::Chamfer { source, .. } => Some(source.clone()),
+                | FeatureDefinition::Chamfer { source, .. }
+                | FeatureDefinition::Shell { source, .. } => Some(source.clone()),
                 _ => None,
             }
         };
