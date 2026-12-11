@@ -126,16 +126,22 @@ impl CadDocument {
                 .ok_or_else(|| format!("Datum Plane '{}' does not exist.", id))?;
             let mut resolved = plane.clone();
             if let Some(attachment) = document.datum_plane_attachments.get(id) {
-                if !attachment.offset_mm.is_finite() {
-                    return Err(format!("Datum Plane '{}' offset must be finite.", id));
+                if !attachment.offset_mm.is_finite() || !attachment.rotation_degrees.is_finite() {
+                    return Err(format!("Datum Plane '{}' attachment offset and angle must be finite.", id));
                 }
                 let parent = resolve(document, &attachment.parent_id, visiting)?;
                 let (_, _, _, normal) = parent.sketch_plane().frame()?;
                 for axis in 0..3 {
                     resolved.origin[axis] = parent.origin[axis] + normal[axis] * attachment.offset_mm;
                 }
-                resolved.u_axis = parent.u_axis;
-                resolved.v_axis = parent.v_axis;
+                let angle = attachment.rotation_degrees.to_radians();
+                let (sin, cos) = angle.sin_cos();
+                resolved.u_axis = std::array::from_fn(|axis| {
+                    parent.u_axis[axis] * cos + parent.v_axis[axis] * sin
+                });
+                resolved.v_axis = std::array::from_fn(|axis| {
+                    parent.v_axis[axis] * cos - parent.u_axis[axis] * sin
+                });
             }
             visiting.remove(id);
             resolved.validate()?;
@@ -181,9 +187,11 @@ impl CadDocument {
                     "Datum Plane attachment '{}' references a missing child or parent plane '{}'.", id, attachment.parent_id
                 )));
             }
-            if id == &attachment.parent_id || !attachment.offset_mm.is_finite() {
+            if id == &attachment.parent_id || !attachment.offset_mm.is_finite()
+                || !attachment.rotation_degrees.is_finite()
+            {
                 return Err(fail("DATUM_PLANE_ATTACHMENT_INVALID", format!(
-                    "Datum Plane attachment '{}' has a self-reference or non-finite offset.", id
+                    "Datum Plane attachment '{}' has a self-reference or non-finite offset/angle.", id
                 )));
             }
         }
