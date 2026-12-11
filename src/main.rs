@@ -1392,6 +1392,10 @@ impl RaiApp {
                 self.face_details_by_model.clear();
                 self.model_tree_cache = None;
                 self.selected_model = None;
+                self.selected_face = None;
+                self.selected_edge = None;
+                self.native_selected_edge_indices.clear();
+                self.native_selected_edge_references.clear();
                 self.rebuild_mesh();
                 self.status = "已撤销首次建模，原生文档恢复为空".into();
             }
@@ -2912,10 +2916,8 @@ impl RaiApp {
                         // Native edges are highlighted by the B-Rep overlay below;
                         // never feed their explorer index into the flattened mesh-edge renderer.
                         self.selected_edge = None;
-                        self.native_selected_edge_indices.clear();
-                        self.native_selected_edge_references.clear();
-                        self.native_selected_edge_references.clear();
                         self.status = if self.native_selected_edge_indices.is_empty() {
+                            self.native_selected_edge_references.clear();
                             "原生边选择已清空".into()
                         } else {
                             match self.native_modeling.capture_current_edge_references(&self.native_selected_edge_indices) {
@@ -2925,8 +2927,6 @@ impl RaiApp {
                                     format!("已选择 {count} 条原生 B-Rep 边；持久拓扑引用已捕获")
                                 }
                                 Err(error) => {
-                                    self.native_selected_edge_indices.clear();
-                                    self.selected_edge = None;
                                     self.native_selected_edge_indices.clear();
                                     self.native_selected_edge_references.clear();
                                     format!("边选择无法建立持久引用，已清空选择：{error}")
@@ -3727,23 +3727,21 @@ impl eframe::App for RaiApp {
                         ui.horizontal(|ui| {
                             ui.label("圆角半径");
                             ui.add(egui::DragValue::new(&mut self.native_fillet_radius).speed(0.1).range(0.001..=1_000_000.0).suffix(" mm"));
-                            let enabled = self.is_native_model_active() && !self.native_selected_edge_indices.is_empty()
-                                && !self.native_modeling.document.features.contains_key(&cad::FeatureId::new("fillet-main"));
+                            let enabled = self.is_native_model_active() && !self.native_selected_edge_indices.is_empty();
                             if ui.add_enabled(enabled, egui::Button::new("应用 Fillet")).clicked() { action = 11; }
                         });
                         ui.horizontal(|ui| {
                             ui.label("倒角距离");
                             ui.add(egui::DragValue::new(&mut self.native_chamfer_distance).speed(0.1).range(0.001..=1_000_000.0).suffix(" mm"));
-                            let enabled = self.is_native_model_active() && !self.native_selected_edge_indices.is_empty()
-                                && !self.native_modeling.document.features.contains_key(&cad::FeatureId::new("chamfer-main"));
+                            let enabled = self.is_native_model_active() && !self.native_selected_edge_indices.is_empty();
                             if ui.add_enabled(enabled, egui::Button::new("应用 Chamfer")).clicked() { action = 12; }
                         });
-                        if self.native_modeling.document.features.contains_key(&cad::FeatureId::new("fillet-main")) {
-                            ui.label("当前文档已有 Fillet；暂不支持重复添加多个 Fillet 特征。");
-                        }
-                        if self.native_modeling.document.features.contains_key(&cad::FeatureId::new("chamfer-main")) {
-                            ui.label("当前文档已有 Chamfer；暂不支持重复添加多个 Chamfer 特征。");
-                        }
+                        let fillet_count = self.native_modeling.document.features.values()
+                            .filter(|feature| matches!(feature.definition, cad::FeatureDefinition::Fillet { .. })).count();
+                        let chamfer_count = self.native_modeling.document.features.values()
+                            .filter(|feature| matches!(feature.definition, cad::FeatureDefinition::Chamfer { .. })).count();
+                        ui.label(format!("当前特征链：Fillet {fillet_count} 个 · Chamfer {chamfer_count} 个"));
+                        ui.label("支持连续添加圆角/倒角；每次提交后需按新实体重新选择边。");
                     });
                     ui.collapsing("Pocket（拉伸切除）", |ui| {
                         ui.label("独立切除草图：位于全局 XY 平面；系统将切除体放置到实体顶面并沿 -Z 切除。");
@@ -4020,6 +4018,8 @@ impl eframe::App for RaiApp {
                                         cad::FeatureDefinition::Sketch { .. } => "▧",
                                         cad::FeatureDefinition::Pocket { .. } => "⌑",
                                         cad::FeatureDefinition::Revolve { .. } => "⟳",
+                                        cad::FeatureDefinition::Fillet { .. } => "◜",
+                                        cad::FeatureDefinition::Chamfer { .. } => "◢",
                                         _ => "↥",
                                     };
                                     ui.label(glyph);
