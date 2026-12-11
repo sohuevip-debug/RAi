@@ -119,7 +119,13 @@ pub enum FeatureDefinition {
     LinearPocketPattern { target: FeatureId, profile: FeatureId, depth: ParameterValue, count: u32, spacing: ParameterValue, direction: [f64; 2] },
     CircularPocketPattern { target: FeatureId, profile: FeatureId, depth: ParameterValue, count: u32, center: [f64; 2] },
     Sweep { profile: FeatureId, path: FeatureId },
-    Loft { profiles: Vec<FeatureId> },
+    Loft {
+        profiles: Vec<FeatureId>,
+        #[serde(default)]
+        offsets: Vec<[f64; 3]>,
+        #[serde(default)]
+        ruled: bool,
+    },
     Boolean {
         target: FeatureId,
         tool: FeatureId,
@@ -146,7 +152,7 @@ impl FeatureDefinition {
             Self::Pocket { target, profile, .. } | Self::LinearPocketPattern { target, profile, .. } | Self::CircularPocketPattern { target, profile, .. } =>
                 vec![target.clone(), profile.clone()],
             Self::Sweep { profile, path } => vec![profile.clone(), path.clone()],
-            Self::Loft { profiles } => profiles.clone(),
+            Self::Loft { profiles, .. } => profiles.clone(),
             Self::Boolean { target, tool, .. } => vec![target.clone(), tool.clone()],
             Self::Fillet { source, .. } | Self::Chamfer { source, .. } => vec![source.clone()],
         }
@@ -183,8 +189,14 @@ impl FeatureDefinition {
                 match spacing { ParameterValue::Scalar { unit: ParameterUnit::Millimeter, .. } => Ok(()), _ => Err("Linear Pocket Pattern spacing must be in millimeters.".into()) }
             },
             Self::Sweep { .. } => Ok(()),
-            Self::Loft { profiles } if profiles.len() < 2 =>
+            Self::Loft { profiles, .. } if profiles.len() < 2 =>
                 Err("Loft requires at least two profile features.".into()),
+            Self::Loft { profiles, offsets, .. } if offsets.len() != profiles.len() =>
+                Err("Loft requires one placement offset per profile.".into()),
+            Self::Loft { offsets, .. } if offsets.iter().flatten().any(|value| !value.is_finite()) =>
+                Err("Loft placement offsets must be finite.".into()),
+            Self::Loft { offsets, .. } if offsets.iter().all(|offset| *offset == offsets[0]) =>
+                Err("Loft profiles must occupy distinct section placements.".into()),
             Self::Loft { .. } => Ok(()),
             Self::Boolean { target, tool, .. } if target == tool =>
                 Err("Boolean target and tool must be different features.".into()),
