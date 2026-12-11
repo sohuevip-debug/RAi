@@ -3715,7 +3715,8 @@ impl eframe::App for RaiApp {
                                     && self.native_modeling.document.features.contains_key(
                                         &cad::FeatureId::new("extrude-main")
                                     ))
-                                || (self.native_modeling.document.features.len() == 4
+                                || (self.native_modeling.document.features.len() >= 4
+                                    && self.native_modeling.document.features.len() <= 6
                                     && self.native_modeling.document.features.contains_key(
                                         &cad::FeatureId::new("pocket-main")
                                     ));
@@ -3758,13 +3759,21 @@ impl eframe::App for RaiApp {
                         ui.label("尚未创建原生特征。创建后会生成 Sketch → Extrude 两级特征历史。");
                     } else {
                         ui.label(format!("文档修订：{}", self.native_modeling.document.revision));
-                        ui.label(if self.native_modeling.document.features.len() == 4 {
+                        let has_pocket = self.native_modeling.document.features.contains_key(&cad::feature::FeatureId::new("pocket-main"));
+                        let has_revolve = self.native_modeling.document.features.contains_key(&cad::feature::FeatureId::new("revolve-main"));
+                        ui.label(if has_pocket {
                             "特征树：基础草图 → 拉伸 → Pocket 草图 → 布尔切除"
-                        } else if self.native_modeling.document.features.contains_key(&cad::feature::FeatureId::new("revolve-main")) {
+                        } else if has_revolve {
                             "特征树：旋转草图 → OCCT 旋转"
                         } else {
                             "特征树：闭合草图轮廓 → OCCT 拉伸"
                         });
+                        if self.native_modeling.document.features.contains_key(&cad::feature::FeatureId::new("fillet-main")) {
+                            ui.label("后处理：Fillet（圆角）");
+                        }
+                        if self.native_modeling.document.features.contains_key(&cad::feature::FeatureId::new("chamfer-main")) {
+                            ui.label("后处理：Chamfer（倒角）");
+                        }
                         ui.label(format!("当前实体体积：{:.3} mm³", self.models.first().map_or(0.0, |model| model.volume)));
                     }
                     ui.label(egui::RichText::new("支持：直线与圆弧混合闭环、整圆内环、一个外轮廓 + 多个孔；自动识别包含层级、拒绝相交/接触与多个分离外轮廓。").weak().size(11.0));
