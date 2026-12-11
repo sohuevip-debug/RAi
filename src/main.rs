@@ -4178,7 +4178,9 @@ impl eframe::App for RaiApp {
                             .desired_width(ui.available_width())
                             .hint_text("L,-10,-10,10,-10\nL,10,-10,10,10\nL,10,10,-10,10\nL,-10,10,-10,-10"));
                         ui.horizontal(|ui| {
-                            ui.checkbox(&mut self.native_pocket_through_all, "贯穿目标实体（Through All）");
+                            let can_change_pocket_extent = self.native_pocket_edit_feature_id.is_none();
+                            ui.add_enabled(can_change_pocket_extent,
+                                egui::Checkbox::new(&mut self.native_pocket_through_all, "贯穿目标实体（Through All）"));
                             ui.label("切除深度");
                             ui.add_enabled(!self.native_pocket_through_all,
                                 egui::DragValue::new(&mut self.native_pocket_depth)
