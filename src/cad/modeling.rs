@@ -1406,7 +1406,7 @@ mod tests {
             name: "第二个圆角".into(),
             definition: FeatureDefinition::Fillet {
                 source: first.id.clone(),
-                radius,
+                radius: radius.clone(),
                 edges: edges.clone(),
             },
             suppressed: false,
