@@ -2027,6 +2027,42 @@ mod tests {
     }
 
     #[test]
+    fn intermediate_modifier_edit_recomputes_downstream_chain_transactionally() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        session.create_fillet(&[0], 2.0).unwrap();
+        let final_solid = session.create_chamfer(&[0], 1.0).unwrap();
+        let edited = session.edit_modifier_parameter(&FeatureId::new(FILLET_ID), 2.0).unwrap();
+        assert!(edited.is_valid());
+        assert!((edited.volume() - final_solid.volume()).abs() < 1.0e-5);
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref().unwrap().0, CHAMFER_ID);
+        assert_eq!(session.document.features[&FeatureId::new(FILLET_ID)].state, FeatureState::UpToDate);
+        assert_eq!(session.document.features[&FeatureId::new(CHAMFER_ID)].state, FeatureState::UpToDate);
+        assert!(session.can_undo());
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - final_solid.volume()).abs() < 1.0e-5);
+        let redone = session.redo().unwrap().unwrap();
+        assert!((redone.volume() - edited.volume()).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn intermediate_modifier_edit_rolls_back_when_downstream_reference_is_stale() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        session.create_fillet(&[0], 2.0).unwrap();
+        session.create_chamfer(&[0], 1.0).unwrap();
+        let chamfer_id = FeatureId::new(CHAMFER_ID);
+        let FeatureDefinition::Chamfer { edges, .. } = &mut session.document.features.get_mut(&chamfer_id).unwrap().definition else {
+            panic!("expected Chamfer");
+        };
+        edges[0].persistent_name = "rai-edge-v1:not-valid-json".into();
+        let before = session.document.to_json().unwrap();
+        let result = session.edit_modifier_parameter(&FeatureId::new(FILLET_ID), 2.5);
+        assert!(result.is_err());
+        assert_eq!(session.document.to_json().unwrap(), before);
+    }
+
+    #[test]
     fn terminal_modifier_parameter_edit_and_delete_are_transactional() {
         let mut session = NativeModelingSession::new();
         session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
