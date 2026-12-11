@@ -53,7 +53,7 @@ pub trait CadKernel {
         if !depth_mm.is_finite() || depth_mm <= 0.0 || depth_mm > 1.0e6 {
             return Err("Pocket 深度必须是有效的正毫米数值（0 < depth ≤ 1,000,000）。".into());
         }
-        let [_minimum, maximum] = target.bounding_box();
+        let [minimum, maximum] = target.bounding_box();
         let diagonal = (maximum.x - minimum.x).hypot(maximum.y - minimum.y).hypot(maximum.z - minimum.z);
         let tolerance = diagonal.abs().max(1.0) * 1.0e-8;
         if !diagonal.is_finite() || diagonal <= tolerance {
@@ -560,7 +560,7 @@ fn feature_fingerprint(
     )).map_err(|error| format!("无法生成特征缓存指纹：{error}"))?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     // Bump this whenever evaluator semantics or the OCCT adapter contract changes.
-    7u32.hash(&mut hasher);
+    8u32.hash(&mut hasher);
     definition.hash(&mut hasher);
     for dependency in feature.definition.dependencies() {
         dependency.hash(&mut hasher);
