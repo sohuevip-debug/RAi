@@ -1126,7 +1126,7 @@ impl RaiApp {
         self.selected_face = None;
         self.selected_edge = None;
         self.native_selected_edge_indices.clear();
-                    self.native_selected_edge_references.clear();
+        self.native_selected_edge_references.clear();
         self.rebuild_mesh();
         self.fit_all();
     }
@@ -2654,6 +2654,48 @@ impl RaiApp {
         selected
     }
 
+    fn paint_native_edge_selection(&self, painter: &egui::Painter, rect: Rect) {
+        if !self.is_native_model_active() || self.native_selected_edge_indices.is_empty() {
+            return;
+        }
+        let Some(model_index) = self.selected_model else { return; };
+        let Some(solid) = self.models.get(model_index).and_then(|model| model.solid.as_ref()) else { return; };
+        let aspect = (rect.width() / rect.height().max(1.0)).max(0.01);
+        let radius = self.model_bounds()
+            .map(|(min, max)| (max - min).length() * 0.5)
+            .unwrap_or(100.0).max(1.0);
+        let (matrix, _) = self.camera.matrices(aspect as f64, radius);
+        let project = |point: DVec3| -> Option<Pos2> {
+            let clip = matrix * point.extend(1.0);
+            if clip.w <= 1.0e-6 { return None; }
+            let ndc = clip / clip.w;
+            if ndc.z < 0.0 || ndc.z > 1.0 { return None; }
+            Some(Pos2::new(
+                rect.left() + ((ndc.x as f32 + 1.0) * 0.5) * rect.width(),
+                rect.top() + ((1.0 - ndc.y as f32) * 0.5) * rect.height(),
+            ))
+        };
+        let selected: std::collections::HashSet<usize> =
+            self.native_selected_edge_indices.iter().copied().collect();
+        let tessellation = cadrum::Tessellation {
+            deflection_linear: 0.0008,
+            deflection_angular: 0.15,
+            relative_linear: true,
+        };
+        for (edge_index, edge) in solid.iter_edge().enumerate() {
+            if !selected.contains(&edge_index) { continue; }
+            let points = edge.approximation_segments(tessellation);
+            for pair in points.windows(2) {
+                if let (Some(a), Some(b)) = (project(pair[0]), project(pair[1])) {
+                    painter.line_segment(
+                        [a, b],
+                        egui::Stroke::new(3.0, Color32::from_rgb(255, 151, 42)),
+                    );
+                }
+            }
+        }
+    }
+
     fn is_native_model_active(&self) -> bool {
         let displayed_native_body = self.selected_model
             .and_then(|index| self.models.get(index))
@@ -2676,7 +2718,8 @@ impl RaiApp {
                 if ui.small_button("清除选择").clicked() {
                     self.selected_face = None;
                     self.selected_edge = None;
-                    self.native_selected_edge_reference = None;
+                    self.native_selected_edge_indices.clear();
+                    self.native_selected_edge_references.clear();
                     if let Some(index) = self.selected_model { self.mark_model_dirty(index); }
                     self.geometry_dirty = true;
                     self.render_dirty = true;
@@ -2685,7 +2728,8 @@ impl RaiApp {
                     self.edge_selection_mode = !self.edge_selection_mode;
                     self.selected_face = None;
                     self.selected_edge = None;
-                    self.native_selected_edge_reference = None;
+                    self.native_selected_edge_indices.clear();
+                    self.native_selected_edge_references.clear();
                     if let Some(index) = self.selected_model { self.mark_model_dirty(index); }
                     self.geometry_dirty = true;
                     self.render_dirty = true;
@@ -2725,6 +2769,10 @@ impl RaiApp {
                 display_mode: self.display_mode,
             },
         )));
+
+        // Draw the native B-Rep selection overlay after the GPU scene so the
+        // highlight follows exact OCCT edge explorer identities, not mesh lines.
+        self.paint_native_edge_selection(&painter, rect);
 
         if response.hovered() && !self.walk_mode {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
@@ -2850,7 +2898,8 @@ impl RaiApp {
                 } else {
                     self.selected_face = self.pick_face(rect, pos);
                     self.selected_edge = None;
-                    self.native_selected_edge_reference = None;
+                    self.native_selected_edge_indices.clear();
+                    self.native_selected_edge_references.clear();
                     self.status = self.selected_face
                         .map(|face| format!("已选择 Face #{face}"))
                         .unwrap_or_else(|| "未选中拓扑面".into());
