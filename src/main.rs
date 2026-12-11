@@ -5246,7 +5246,7 @@ impl eframe::App for RaiApp {
                                 preview_cascade_delete_target = Some(selected_id.clone());
                             }
                             if self.native_cascade_delete_preview.as_deref() == Some(selected_id.as_str()) {
-                                if let Ok(preview) = self.native_modeling.plan_feature_cascade_delete(
+                                if let Ok(preview) = self.native_modeling.plan_feature_cascade_delete_all_bodies(
                                     &cad::FeatureId::new(selected_id.clone())
                                 ) {
                                     let names = preview.removal_order.iter().map(|id| {
@@ -5256,7 +5256,7 @@ impl eframe::App for RaiApp {
                                     ui.colored_label(egui::Color32::YELLOW, format!(
                                         "将删除 {} 个特征：{}{}",
                                         preview.removal_order.len(), names.join(" → "),
-                                        if preview.removes_entire_body { "；整个原生 Body 将被清空" } else { "" }
+                                        if preview.removes_entire_body { "；目标 Body 将被移除" } else { "" }
                                     ));
                                     ui.horizontal(|ui| {
                                         if ui.button("确认级联删除").clicked() {

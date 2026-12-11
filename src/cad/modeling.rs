@@ -2195,6 +2195,49 @@ impl NativeModelingSession {
         }
     }
 
+    pub fn plan_feature_cascade_delete_all_bodies(
+        &self, target: &FeatureId,
+    ) -> Result<FeatureDeletionPlan, String> {
+        self.document.validate().map_err(|error| error.to_string())?;
+        let target_node = self.document.features.get(target)
+            .ok_or_else(|| format!("找不到待删除特征：{}", target.0))?;
+        let target_body = target_node.body.clone();
+        let recompute = self.document.recompute_plan().map_err(|error| error.to_string())?;
+        let mut impacted = std::collections::HashSet::from([target.clone()]);
+        loop {
+            let previous = impacted.len();
+            for node in self.document.features.values() {
+                if node.definition.dependencies().iter().any(|dependency| impacted.contains(dependency)) {
+                    impacted.insert(node.id.clone());
+                }
+            }
+            if previous == impacted.len() { break; }
+        }
+        let profiles: Vec<_> = impacted.iter().filter_map(|id| {
+            self.document.features.get(id).and_then(|node| match &node.definition {
+                FeatureDefinition::Pocket { profile, .. }
+                | FeatureDefinition::LinearPocketPattern { profile, .. }
+                | FeatureDefinition::CircularPocketPattern { profile, .. } => Some(profile.clone()),
+                _ => None,
+            })
+        }).collect();
+        impacted.extend(profiles);
+        let mut order = recompute.ordered_features;
+        order.extend(recompute.skipped_suppressed);
+        order.retain(|id| impacted.contains(id));
+        order.reverse();
+        let removes_entire_body = self.document.bodies.get(&target_body)
+            .and_then(|body| body.tip.as_ref())
+            .is_some_and(|tip| impacted.contains(tip))
+            && !self.document.features.values().any(|node| {
+                node.body == target_body && !impacted.contains(&node.id)
+                    && !matches!(&node.definition, FeatureDefinition::Sketch { .. })
+            });
+        Ok(FeatureDeletionPlan {
+            target: target.clone(), removal_order: order, removes_entire_body,
+        })
+    }
+
     /// Delete a feature and every downstream dependent across the entire document.
     /// Body tips are repaired independently; only Bodies with no remaining solid
     /// history are removed. This is safe for cross-Body Boolean dependency chains.
