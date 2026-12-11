@@ -3195,6 +3195,54 @@ mod tests {
     }
 
     #[test]
+    fn document_datum_plane_drives_sketch_extrusion_and_edit_history() {
+        let mut session = NativeModelingSession::new();
+        session.create_datum_plane(DatumPlane {
+            id: "datum-oblique".into(),
+            name: "斜基准面".into(),
+            origin: [10.0, 20.0, 30.0],
+            u_axis: [std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2, 0.0],
+            v_axis: [0.0, 0.0, 1.0],
+        }).unwrap();
+        let sketch = SketchDefinition {
+            plane: SketchPlane::Datum("datum-oblique".into()),
+            entities: vec![
+                SketchEntity { id: "a".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 0.0], end: [10.0, 0.0] } },
+                SketchEntity { id: "b".into(), geometry: SketchEntityGeometry::Line { start: [10.0, 0.0], end: [10.0, 8.0] } },
+                SketchEntity { id: "c".into(), geometry: SketchEntityGeometry::Line { start: [10.0, 8.0], end: [0.0, 8.0] } },
+                SketchEntity { id: "d".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 8.0], end: [0.0, 0.0] } },
+            ],
+            constraints: Vec::new(),
+        };
+        let initial = session.create_sketch_extrusion(sketch, 12.0).unwrap();
+        assert!((initial.volume() - 960.0).abs() < 1.0e-6);
+        let original_bounds = initial.bounding_box();
+
+        session.update_datum_plane(DatumPlane {
+            id: "datum-oblique".into(),
+            name: "斜基准面".into(),
+            origin: [100.0, 200.0, 300.0],
+            u_axis: [std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2, 0.0],
+            v_axis: [0.0, 0.0, 1.0],
+        }).unwrap();
+        let moved = session.rebuild_current_solid().unwrap();
+        assert!((moved.volume() - initial.volume()).abs() < 1.0e-6);
+        let moved_bounds = moved.bounding_box();
+        assert!(moved_bounds[0].x > original_bounds[0].x + 50.0);
+        assert!(moved_bounds[0].y > original_bounds[0].y + 100.0);
+        assert!(session.document.features.values().any(|node| node.state == FeatureState::UpToDate));
+
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - initial.volume()).abs() < 1.0e-6);
+        let redone = session.redo().unwrap().unwrap();
+        assert!((redone.volume() - moved.volume()).abs() < 1.0e-6);
+        let json = session.document.to_json().unwrap();
+        assert!(json.contains("datum-oblique"));
+        let restored = CadDocument::from_json(&json).unwrap();
+        assert!(restored.datum_planes.contains_key("datum-oblique"));
+    }
+
+    #[test]
     fn placed_sketch_extrusion_commits_to_feature_tree_and_roundtrips() {
         let inv_sqrt2 = std::f64::consts::FRAC_1_SQRT_2;
         let sketch = SketchDefinition {
