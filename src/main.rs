@@ -1136,6 +1136,10 @@ impl RaiApp {
         self.selected_edge = None;
         self.native_selected_edge_indices.clear();
         self.native_selected_edge_references.clear();
+        self.native_selected_feature_id = None;
+        self.native_cascade_delete_preview = None;
+        self.native_modifier_edit_feature_id = None;
+        self.current_file = None;
         self.rebuild_mesh();
         self.fit_all();
     }
@@ -1548,12 +1552,22 @@ impl RaiApp {
             Ok(None) => {
                 self.models.clear();
                 self.face_details_by_model.clear();
+                self.source_brep = None;
+                self.ir_document = None;
+                self.ir_model_refs.clear();
+                self.ir_model_solids.clear();
+                self.ir_solids_by_geometry.clear();
+                self.ir_exact_geometries.clear();
                 self.model_tree_cache = None;
                 self.selected_model = None;
                 self.selected_face = None;
                 self.selected_edge = None;
                 self.native_selected_edge_indices.clear();
                 self.native_selected_edge_references.clear();
+                self.native_selected_feature_id = None;
+                self.native_cascade_delete_preview = None;
+                self.native_modifier_edit_feature_id = None;
+                self.current_file = None;
                 self.rebuild_mesh();
                 self.status = "已撤销首次建模，原生文档恢复为空".into();
             }
@@ -1595,8 +1609,22 @@ impl RaiApp {
             Ok(None) => {
                 self.models.clear();
                 self.face_details_by_model.clear();
+                self.source_brep = None;
+                self.ir_document = None;
+                self.ir_model_refs.clear();
+                self.ir_model_solids.clear();
+                self.ir_solids_by_geometry.clear();
+                self.ir_exact_geometries.clear();
                 self.model_tree_cache = None;
                 self.selected_model = None;
+                self.selected_face = None;
+                self.selected_edge = None;
+                self.native_selected_edge_indices.clear();
+                self.native_selected_edge_references.clear();
+                self.native_selected_feature_id = None;
+                self.native_cascade_delete_preview = None;
+                self.native_modifier_edit_feature_id = None;
+                self.current_file = None;
                 self.rebuild_mesh();
                 self.status = "重做后原生文档为空".into();
             }
