@@ -687,31 +687,49 @@ impl NativeModelingSession {
         }
     }
 
-    /// Replace one native feature definition and transactionally recompute every
-    /// downstream dependent. This is the common edit path for the Feature Tree:
-    /// parameter editors do not need a separate mutation implementation per feature.
-    ///
-    /// The feature kind and identity are immutable during an edit. A failed
-    /// validation, stale topology reference, or OCCT recompute restores both the
-    /// accepted document and its history exactly as they were before the edit.
+    /// Edit one feature through the shared multi-feature transaction path.
     pub fn edit_feature_definition(
         &mut self,
         feature_id: &FeatureId,
         definition: FeatureDefinition,
     ) -> Result<Solid, String> {
-        let existing = self.document.features.get(feature_id)
-            .ok_or_else(|| format!("找不到待编辑特征：{}", feature_id.0))?;
-        if std::mem::discriminant(&existing.definition) != std::mem::discriminant(&definition) {
-            return Err("特征编辑不能改变节点类型；请通过新建/删除特征命令改变建模历史。".into());
+        self.edit_feature_definitions(vec![(feature_id.clone(), definition)])
+    }
+
+    /// Atomically replace several native feature definitions, then recompute the
+    /// affected dependency graph once. This supports compound edits such as
+    /// changing a sketch and its consuming feature together, while preserving a
+    /// single undo step and rolling back the whole edit on any downstream failure.
+    pub fn edit_feature_definitions(
+        &mut self,
+        changes: Vec<(FeatureId, FeatureDefinition)>,
+    ) -> Result<Solid, String> {
+        if changes.is_empty() {
+            return Err("至少需要一个特征定义变更。".into());
         }
-        definition.validate()?;
+        let mut unique = std::collections::HashSet::with_capacity(changes.len());
+        for (feature_id, definition) in &changes {
+            if !unique.insert(feature_id.clone()) {
+                return Err(format!("同一事务重复修改特征：{}", feature_id.0));
+            }
+            let existing = self.document.features.get(feature_id)
+                .ok_or_else(|| format!("找不到待编辑特征：{}", feature_id.0))?;
+            if std::mem::discriminant(&existing.definition) != std::mem::discriminant(definition) {
+                return Err("特征编辑不能改变节点类型；请通过新建/删除特征命令改变建模历史。".into());
+            }
+            definition.validate()?;
+        }
 
         let before = self.document.clone();
         let result = (|| {
-            let node = self.document.features.get_mut(feature_id)
-                .ok_or_else(|| format!("找不到待编辑特征：{}", feature_id.0))?;
-            node.definition = definition;
-            self.document.mark_dirty_from(feature_id).map_err(|error| error.to_string())?;
+            for (feature_id, definition) in &changes {
+                let node = self.document.features.get_mut(feature_id)
+                    .ok_or_else(|| format!("找不到待编辑特征：{}", feature_id.0))?;
+                node.definition = definition.clone();
+            }
+            for (feature_id, _) in &changes {
+                self.document.mark_dirty_from(feature_id).map_err(|error| error.to_string())?;
+            }
             self.document.revision = self.document.revision.saturating_add(1);
 
             self.validate_supported_document()?;
