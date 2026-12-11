@@ -570,5 +570,28 @@ mod tests {
         assert_eq!(session.document.bodies.len(), 3);
         assert_eq!(session.document.bodies[&crate::cad::BodyId::new("body-main")].tip, Some(crate::cad::FeatureId::new("boolean-main-2")));
     }
+    #[test]
+    fn sketch_local_revolve_command_tracks_attached_datum_plane() {
+        use crate::cad::{DatumPlane, SketchPlane};
+        let mut session = NativeModelingSession::new();
+        session.create_datum_plane(DatumPlane {
+            id: "cmd-revolve-parent".into(), name: "Parent".into(),
+            origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0],
+        }).unwrap();
+        session.create_offset_datum_plane("cmd-revolve-child", "Child", "cmd-revolve-parent", 0.0).unwrap();
+        let mut sketch = crate::cad::parse_profile_text(
+            "L,10,0,30,0\nL,30,0,30,20\nL,30,20,10,20\nL,10,20,10,0"
+        ).unwrap();
+        sketch.plane = SketchPlane::Datum("cmd-revolve-child".into());
+        let command = CadCommand::CreateRevolveOnSketchAxis {
+            sketch, axis_origin_local: [0.0, 0.0],
+            axis_direction_local: [0.0, 1.0], angle_degrees: 360.0,
+        };
+        assert_eq!(command.label(), "旋转");
+        assert!(command.execute(&mut session).unwrap().is_valid());
+        session.update_offset_datum_plane("cmd-revolve-child", 12.0).unwrap();
+        assert!(session.current_solid().unwrap().is_valid());
+    }
+
 
 }
