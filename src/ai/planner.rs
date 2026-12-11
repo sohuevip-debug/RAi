@@ -102,8 +102,16 @@ pub fn plan_from_text_with_selection(
     if has_hole {
         let hole_radius = dimension_mm(source, &["开孔半径", "孔半径", "hole radius", "hole_radius"], global_unit, "开孔半径")?;
         let pocket_depth = dimension_mm(source, &["孔深", "切除深度", "pocket depth", "pocket_depth"], global_unit, "孔深")?;
+        let hole_center_x = coordinate_mm(source, &["孔中心x", "孔心x", "center x", "center_x", "hole center x", "hole_center_x"], "孔中心 X")?.unwrap_or(0.0);
+        let hole_center_y = coordinate_mm(source, &["孔中心y", "孔心y", "center y", "center_y", "hole center y", "hole_center_y"], "孔中心 Y")?.unwrap_or(0.0);
         if hole_radius >= width.min(height) * 0.5 {
             return Err(PlanError::OutOfRange("开孔半径（必须小于底座短边的一半）"));
+        }
+        if hole_center_x - hole_radius < -width * 0.5 || hole_center_x + hole_radius > width * 0.5 {
+            return Err(PlanError::OutOfRange("孔中心 X（圆孔必须完整位于底座范围内）"));
+        }
+        if hole_center_y - hole_radius < -height * 0.5 || hole_center_y + hole_radius > height * 0.5 {
+            return Err(PlanError::OutOfRange("孔中心 Y（圆孔必须完整位于底座范围内）"));
         }
         if pocket_depth > depth {
             return Err(PlanError::OutOfRange("孔深（不能超过底座拉伸深度）"));
@@ -116,18 +124,19 @@ pub fn plan_from_text_with_selection(
                 intent: ModelingIntent::RectangularExtrusionWithCircularPocket {
                     width_mm: width, height_mm: height, depth_mm: depth,
                     hole_radius_mm: hole_radius, pocket_depth_mm: pocket_depth,
+                    hole_center_x_mm: hole_center_x, hole_center_y_mm: hole_center_y,
                 },
                 assumptions: vec![
                     "先创建居中于全局原点的矩形 Sketch → Extrude。".into(),
-                    "再在全局 XY 平面中心创建圆形草图并执行 Pocket。".into(),
-                    "孔为中心盲孔；孔深不能超过底座厚度；未推断沉孔、螺纹或配合。".into(),
+                    "再在全局 XY 平面指定位置创建圆形草图并执行 Pocket；未提供圆心时默认为原点。".into(),
+                    "孔必须完整位于底座边界内；孔为盲孔，未推断沉孔、螺纹或配合。".into(),
                     "体积为解析估算，最终以隔离 OCCT B-Rep 预览为准。".into(),
                 ],
             },
             feature_steps: vec![
                 format!("创建 {:.3} × {:.3} mm 矩形底座", width, height),
                 format!("沿 +Z 拉伸 {:.3} mm", depth),
-                format!("在中心创建半径 {:.3} mm 圆形草图", hole_radius),
+                format!("在 ({:.3}, {:.3}) mm 创建半径 {:.3} mm 圆形草图", hole_center_x, hole_center_y, hole_radius),
                 format!("执行 {:.3} mm 深度 Pocket 切除", pocket_depth),
             ],
             volume_mm3: volume,
@@ -190,6 +199,28 @@ fn parse_global_unit(text: &str) -> Option<LengthUnit> {
     }
     None
 }
+fn coordinate_mm(source: &str, labels: &[&str], name: &'static str) -> Result<Option<f64>, PlanError> {
+    let lower = source.to_ascii_lowercase();
+    let Some((index, label)) = labels.iter()
+        .filter_map(|label| lower.find(&label.to_ascii_lowercase()).map(|index| (index, *label)))
+        .min_by_key(|(index, _)| *index) else { return Ok(None); };
+    let mut tail = source[index + label.len()..].trim_start();
+    if let Some(rest) = tail.strip_prefix('=').or_else(|| tail.strip_prefix(':')) { tail = rest.trim_start(); }
+    let mut number_len = 0usize;
+    for (i, ch) in tail.char_indices() {
+        if ch.is_ascii_digit() || matches!(ch, '.' | '+' | '-' | 'e' | 'E') { number_len = i + ch.len_utf8(); }
+        else { break; }
+    }
+    if number_len == 0 { return Err(PlanError::InvalidNumber(name)); }
+    let value = tail[..number_len].trim().parse::<f64>().map_err(|_| PlanError::InvalidNumber(name))?;
+    if !value.is_finite() { return Err(PlanError::OutOfRange(name)); }
+    let unit = LengthUnit::parse_suffix(tail[number_len..].trim_start())
+        .ok_or(PlanError::MissingUnit(name))?;
+    let mm = unit.to_mm(value);
+    if !mm.is_finite() || mm.abs() > 1_000_000.0 { return Err(PlanError::OutOfRange(name)); }
+    Ok(Some(mm))
+}
+
 fn dimension_mm(source: &str, labels: &[&str], global_unit: Option<LengthUnit>, name: &'static str) -> Result<f64, PlanError> {
     let lower = source.to_ascii_lowercase();
     let (index, label) = labels.iter()
@@ -250,9 +281,27 @@ mod tests {
             &plan.request.intent,
             ModelingIntent::RectangularExtrusionWithCircularPocket {
                 width_mm, height_mm, depth_mm, hole_radius_mm, pocket_depth_mm,
+                hole_center_x_mm, hole_center_y_mm,
             } if *width_mm == 80.0 && *height_mm == 60.0 && *depth_mm == 20.0
                 && *hole_radius_mm == 8.0 && *pocket_depth_mm == 12.0
+                && *hole_center_x_mm == 0.0 && *hole_center_y_mm == 0.0
         ));
+    }
+
+    #[test]
+    fn parses_arbitrary_pocket_center_and_builds_offset_circle() {
+        let plan = plan_from_text("长方体 宽=80mm 高=60mm 深=20mm 开孔半径=8mm 孔深=12mm 孔中心X=15mm 孔中心Y=-10mm").unwrap();
+        let commands = plan.to_plan().commands;
+        let CadCommand::CreatePocket { sketch, .. } = &commands[1] else { panic!("expected Pocket"); };
+        assert!(matches!(&sketch.entities[0].geometry,
+            SketchEntityGeometry::Circle { center, .. } if *center == [15.0, -10.0]));
+        assert!(plan.feature_steps.iter().any(|step| step.contains("(15.000, -10.000)")));
+    }
+
+    #[test]
+    fn rejects_pocket_center_that_places_circle_outside_base() {
+        assert!(plan_from_text("长方体 宽=80mm 高=60mm 深=20mm 开孔半径=8mm 孔深=12mm 孔中心X=35mm 孔中心Y=0mm").is_err());
+        assert!(plan_from_text("长方体 宽=80mm 高=60mm 深=20mm 开孔半径=8mm 孔深=12mm 孔中心X=0mm 孔中心Y=-25mm").is_err());
     }
 
     #[test]
@@ -304,7 +353,7 @@ impl FeaturePlan {
                 }
             ],
             ModelingIntent::RectangularExtrusionWithCircularPocket {
-                width_mm, height_mm, depth_mm, hole_radius_mm, pocket_depth_mm,
+                width_mm, height_mm, depth_mm, hole_radius_mm, pocket_depth_mm, hole_center_x_mm, hole_center_y_mm,
             } => vec![
                 CadCommand::CreateRectangularExtrusion {
                     parameters: crate::cad::modeling::RectExtrudeParameters {
@@ -317,7 +366,7 @@ impl FeaturePlan {
                         entities: vec![SketchEntity {
                             id: "ai-center-hole".into(),
                             geometry: SketchEntityGeometry::Circle {
-                                center: [0.0, 0.0],
+                                center: [*hole_center_x_mm, *hole_center_y_mm],
                                 radius: ParameterValue::Scalar {
                                     value: *hole_radius_mm,
                                     unit: ParameterUnit::Millimeter,
