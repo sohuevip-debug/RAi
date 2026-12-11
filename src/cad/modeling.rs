@@ -223,57 +223,24 @@ impl NativeModelingSession {
     ) -> Result<Solid, String> {
         validate_revolve_parameters(&sketch, &axis, angle_degrees)?;
         self.validate_supported_document()?;
-        if !self.document.features.contains_key(&FeatureId::new(REVOLVE_ID)) {
-            return Err("当前文档没有可编辑的 Revolve 特征".into());
-        }
-        // Keep downstream modifiers in the graph. Recompute resolves their persistent
-        // edge references against the edited Revolve result; stale/ambiguous references
-        // fail the operation and the transaction below restores the accepted document.
-        let before = self.document.clone();
-        let result = (|| {
-            let sketch_node = self.document.features.get_mut(&FeatureId::new(SKETCH_ID))
-                .ok_or("找不到旋转草图")?;
-            let FeatureDefinition::Sketch { sketch: current } = &mut sketch_node.definition else {
-                return Err("旋转输入特征不是草图".to_string());
-            };
-            *current = sketch.clone();
-            sketch_node.name = format!("旋转草图（{} 个曲线实体）", sketch.entities.len());
-            sketch_node.state = FeatureState::UpToDate;
-            sketch_node.last_error = None;
-
-            let revolve_node = self.document.features.get_mut(&FeatureId::new(REVOLVE_ID))
-                .ok_or("找不到旋转特征")?;
-            let FeatureDefinition::Revolve { axis: current_axis, angle, .. } = &mut revolve_node.definition else {
-                return Err("旋转特征定义类型不匹配".to_string());
-            };
-            *current_axis = axis;
-            *angle = ParameterValue::Scalar {
-                value: angle_degrees,
-                unit: ParameterUnit::Degree,
-            };
-            revolve_node.name = format!("旋转（{angle_degrees:.3}°）");
-            revolve_node.state = FeatureState::UpToDate;
-            revolve_node.last_error = None;
-
-            self.document.revision = self.document.revision.saturating_add(1);
-            self.document.validate().map_err(|error| error.to_string())?;
-            self.rebuild_current_solid()
-        })();
-        match result {
-            Ok(solid) => {
-                self.undo.push(before);
-                self.redo.clear();
-                Ok(solid)
-            }
-            Err(error) => {
-                self.document = before;
-                Err(error)
-            }
-        }
+        let revolve_id = FeatureId::new(REVOLVE_ID);
+        let revolve_node = self.document.features.get(&revolve_id)
+            .ok_or("当前文档没有可编辑的 Revolve 特征")?;
+        let FeatureDefinition::Revolve { profile, .. } = &revolve_node.definition else {
+            return Err("旋转特征定义类型不匹配".into());
+        };
+        let sketch_id = profile.clone();
+        let definition = FeatureDefinition::Revolve {
+            profile: sketch_id.clone(),
+            axis,
+            angle: ParameterValue::Scalar { value: angle_degrees, unit: ParameterUnit::Degree },
+        };
+        self.edit_feature_definitions(vec![
+            (sketch_id, FeatureDefinition::Sketch { sketch }),
+            (revolve_id, definition),
+        ])
     }
 
-    /// Append a serial Pocket to the current Extrude/Pocket tip. Every Pocket owns
-    /// an independent Sketch and targets the immediately preceding solid feature.
     pub fn create_pocket(&mut self, sketch: SketchDefinition, depth: f64) -> Result<Solid, String> {
         validate_depth(depth)?;
         evaluate_profile(&sketch)?;
@@ -390,38 +357,22 @@ impl NativeModelingSession {
         let direction = [direction[0] / length, direction[1] / length];
         self.validate_supported_document()?;
         let node = self.document.features.get(pattern_id).ok_or("找不到指定线性阵列特征")?;
-        let FeatureDefinition::LinearPocketPattern { profile, .. } = &node.definition else { return Err("指定特征不是线性 Pocket 阵列".into()); };
+        let FeatureDefinition::LinearPocketPattern { target, profile, .. } = &node.definition else {
+            return Err("指定特征不是线性 Pocket 阵列".into());
+        };
         let profile_id = profile.clone();
-        let before = self.document.clone();
-        let result = (|| {
-            let profile_node = self.document.features.get_mut(&profile_id).ok_or("线性阵列种子草图不存在")?;
-            profile_node.definition = FeatureDefinition::Sketch { sketch };
-            let pattern_node = self.document.features.get_mut(pattern_id).ok_or("线性阵列特征不存在")?;
-            let FeatureDefinition::LinearPocketPattern { depth, count: stored_count, spacing, direction: stored_direction, .. } = &mut pattern_node.definition else {
-                return Err("指定特征不是线性 Pocket 阵列".into());
-            };
-            *depth = ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter };
-            *stored_count = count;
-            *spacing = ParameterValue::Scalar { value: spacing_mm, unit: ParameterUnit::Millimeter };
-            *stored_direction = direction;
-            pattern_node.name = format!("线性 Pocket 阵列（{} × {:.3} mm）", count, spacing_mm);
-            self.document.revision = self.document.revision.saturating_add(1);
-            self.document.mark_dirty_from(&profile_id).map_err(|e| e.to_string())?;
-            self.document.validate().map_err(|e| e.to_string())?;
-            self.validate_supported_document()?;
-            let solid = self.rebuild_current_solid()?;
-            for node in self.document.features.values_mut() {
-                if node.state == FeatureState::Dirty {
-                    node.state = FeatureState::UpToDate;
-                    node.last_error = None;
-                }
-            }
-            Ok(solid)
-        })();
-        match result {
-            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
-            Err(error) => { self.document = before; Err(error) }
-        }
+        let definition = FeatureDefinition::LinearPocketPattern {
+            target: target.clone(),
+            profile: profile_id.clone(),
+            depth: ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter },
+            count,
+            spacing: ParameterValue::Scalar { value: spacing_mm, unit: ParameterUnit::Millimeter },
+            direction,
+        };
+        self.edit_feature_definitions(vec![
+            (profile_id, FeatureDefinition::Sketch { sketch }),
+            (pattern_id.clone(), definition),
+        ])
     }
 
     pub fn create_circular_pocket_pattern(&mut self, sketch: SketchDefinition, depth_mm: f64, count: u32, center: [f64; 2]) -> Result<Solid, String> {
@@ -468,30 +419,26 @@ impl NativeModelingSession {
     pub fn edit_circular_pocket_pattern(&mut self, pattern_id: &FeatureId, sketch: SketchDefinition, depth_mm: f64, count: u32, center: [f64; 2]) -> Result<Solid, String> {
         validate_depth(depth_mm)?;
         evaluate_profile(&sketch)?;
-        if !(2..=128).contains(&count) || center.iter().any(|value| !value.is_finite()) { return Err("圆周孔阵列数量须为 2–128，中心坐标必须有限。".into()); }
+        if !(2..=128).contains(&count) || center.iter().any(|value| !value.is_finite()) {
+            return Err("圆周孔阵列数量须为 2–128，中心坐标必须有限。".into());
+        }
         self.validate_supported_document()?;
         let node = self.document.features.get(pattern_id).ok_or("找不到指定圆周阵列特征")?;
-        let FeatureDefinition::CircularPocketPattern { profile, .. } = &node.definition else { return Err("指定特征不是圆周 Pocket 阵列".into()); };
+        let FeatureDefinition::CircularPocketPattern { target, profile, .. } = &node.definition else {
+            return Err("指定特征不是圆周 Pocket 阵列".into());
+        };
         let profile_id = profile.clone();
-        let before = self.document.clone();
-        let result = (|| {
-            self.document.features.get_mut(&profile_id).ok_or("圆周阵列种子草图不存在")?.definition = FeatureDefinition::Sketch { sketch };
-            let pattern_node = self.document.features.get_mut(pattern_id).ok_or("圆周阵列特征不存在")?;
-            let FeatureDefinition::CircularPocketPattern { depth, count: stored_count, center: stored_center, .. } = &mut pattern_node.definition else { return Err("指定特征不是圆周 Pocket 阵列".into()); };
-            *depth = ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter };
-            *stored_count = count; *stored_center = center;
-            pattern_node.name = format!("圆周 Pocket 阵列（{} 个）", count);
-            self.document.revision = self.document.revision.saturating_add(1);
-            self.document.mark_dirty_from(&profile_id).map_err(|e| e.to_string())?;
-            self.document.validate().map_err(|e| e.to_string())?;
-            self.validate_supported_document()?;
-            let solid = self.rebuild_current_solid()?;
-            for node in self.document.features.values_mut() {
-                if node.state == FeatureState::Dirty { node.state = FeatureState::UpToDate; node.last_error = None; }
-            }
-            Ok(solid)
-        })();
-        match result { Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }, Err(error) => { self.document = before; Err(error) } }
+        let definition = FeatureDefinition::CircularPocketPattern {
+            target: target.clone(),
+            profile: profile_id.clone(),
+            depth: ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter },
+            count,
+            center,
+        };
+        self.edit_feature_definitions(vec![
+            (profile_id, FeatureDefinition::Sketch { sketch }),
+            (pattern_id.clone(), definition),
+        ])
     }
 
     /// Create several serial Pockets as one failure-atomic native transaction.
@@ -570,38 +517,19 @@ impl NativeModelingSession {
         evaluate_profile(&sketch)?;
         self.validate_supported_document()?;
         let pocket_node = self.document.features.get(pocket_id).ok_or("找不到指定 Pocket 特征")?;
-        let FeatureDefinition::Pocket { profile, .. } = &pocket_node.definition else {
+        let FeatureDefinition::Pocket { target, profile, .. } = &pocket_node.definition else {
             return Err("指定特征不是 Pocket".into());
         };
         let sketch_id = profile.clone();
-        let before = self.document.clone();
-        let result = (|| {
-            let sketch_node = self.document.features.get_mut(&sketch_id).ok_or("找不到 Pocket 草图")?;
-            let FeatureDefinition::Sketch { sketch: current } = &mut sketch_node.definition else {
-                return Err("Pocket 输入特征不是草图".to_string());
-            };
-            *current = sketch.clone();
-            sketch_node.name = format!("Pocket 草图（{} 个曲线实体）", sketch.entities.len());
-            sketch_node.state = FeatureState::UpToDate;
-            sketch_node.last_error = None;
-
-            let pocket_node = self.document.features.get_mut(pocket_id).ok_or("找不到 Pocket 特征")?;
-            let FeatureDefinition::Pocket { depth: current_depth, .. } = &mut pocket_node.definition else {
-                return Err("Pocket 特征定义类型不匹配".to_string());
-            };
-            *current_depth = ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter };
-            pocket_node.name = format!("Pocket（切除深度 {depth:.3} mm）");
-            pocket_node.state = FeatureState::UpToDate;
-            pocket_node.last_error = None;
-
-            self.document.revision = self.document.revision.saturating_add(1);
-            self.document.validate().map_err(|error| error.to_string())?;
-            self.rebuild_current_solid()
-        })();
-        match result {
-            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
-            Err(error) => { self.document = before; Err(error) }
-        }
+        let definition = FeatureDefinition::Pocket {
+            target: target.clone(),
+            profile: sketch_id.clone(),
+            depth: ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter },
+        };
+        self.edit_feature_definitions(vec![
+            (sketch_id, FeatureDefinition::Sketch { sketch }),
+            (pocket_id.clone(), definition),
+        ])
     }
 
     /// Append a native OCCT Fillet to the current Body tip using transient edge indices.
