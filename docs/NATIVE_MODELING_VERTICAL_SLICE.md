@@ -181,3 +181,13 @@ The native document exposes `recompute_scope_from(changed_feature)` for dependen
 The cache is committed only after a complete successful recompute. Failed recomputes leave the previously accepted cache intact, matching the document transaction rollback behavior. Suppressed and removed features are pruned after a successful recompute. `NativeModelingSession::recompute_cache_stats` exposes last-pass hit/miss counts for diagnostics, and `clear_recompute_cache` drops transient geometry without changing the document. The revision-stamped `FeatureTreeSnapshot` also carries these counters so tree/inspector UI can show actual reuse and rebuild activity alongside each node's Dirty/UpToDate/Failed/Suppressed state. The stateless `recompute_document` API remains as a compatibility wrapper and intentionally uses a temporary cache.
 
 The cache is process-local and uses a versioned in-process fingerprint; it is not a persistent geometry cache and does not claim cross-session reuse. A regression test covers unchanged recompute hits, parameter-edit downstream invalidation with upstream reuse, failed-recompute cache preservation, and explicit cache clearing. Tests have not been executed.
+
+
+### Native Boolean feature evaluation
+
+- Registered the existing `FeatureDefinition::Boolean` in the native evaluator; no parallel geometry implementation was added.
+- Union, Cut, and Common are dispatched directly to cadrum's OCCT-backed Boolean expression API. The result must be one valid positive-volume B-Rep solid.
+- Added a transactional `NativeModelingSession::create_boolean_from_sketch` path. It creates a separate tool Body with a native Sketch and Extrude, then appends the Boolean feature to the primary Body tip. The tool Body remains in the feature graph but is not emitted as a second final viewport solid.
+- Exposed the operation through `CadCommand::CreateBooleanFromSketch`, so the same isolated preview/apply boundary can drive it from AI planning and automation.
+- Boolean documents are validated as a two-Body graph with one Boolean terminal feature; dependency and cross-Body rules remain enforced by `CadDocument::validate`.
+- Regression coverage includes all three Boolean operations, expected analytic volumes, B-Rep validity, transaction rollback through undo/redo, and cache/evaluator integration. Tests have been added but not executed; no build or test was run.
