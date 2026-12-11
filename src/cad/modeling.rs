@@ -2462,7 +2462,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
                 ParameterValue::Scalar { value, unit: ParameterUnit::Radian } => value.to_degrees(),
                 _ => return Err("旋转角度必须是有效的角度数值参数".into()),
             };
-            validate_revolve_parameters(sketch, axis, degrees)?;
+            validate_revolve_parameters(&resolved_sketch, axis, degrees)?;
         } else { let _ = self.current_extrusion_depth()?; }
         let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
         let expected_ids: std::collections::HashSet<_> = expected_order.iter().cloned().collect();
