@@ -934,6 +934,8 @@ struct RaiApp {
     show_native_modeler: bool,
     native_modeling: NativeModelingSession,
     native_parameters: RectExtrudeParameters,
+    native_boolean_tool_body_id: Option<String>,
+    native_boolean_operation: usize,
     native_profile_text: String,
     native_pocket_profile_text: String,
     native_pocket_depth: f64,
@@ -1048,6 +1050,8 @@ impl RaiApp {
             show_native_modeler: false,
             native_modeling: NativeModelingSession::new(),
             native_parameters: RectExtrudeParameters::default(),
+            native_boolean_tool_body_id: None,
+            native_boolean_operation: 1,
             native_profile_text: "0,0\n80,0\n80,55\n0,55".into(),
             native_pocket_profile_text: "L,-10,-10,10,-10\nL,10,-10,10,10\nL,10,10,-10,10\nL,-10,10,-10,-10".into(),
             native_pocket_depth: 10.0,
@@ -1246,6 +1250,38 @@ impl RaiApp {
         self.current_file = None;
         self.rebuild_mesh();
         self.fit_all();
+    }
+
+    fn commit_native_body_boolean(&mut self) {
+        let Some(target_id) = self.native_modeling.active_body_id().cloned() else {
+            self.status = "请先在 Body 树中激活 Boolean 目标 Body。".into();
+            return;
+        };
+        let Some(tool_text) = self.native_boolean_tool_body_id.clone() else {
+            self.status = "请先选择 Boolean 工具 Body。".into();
+            return;
+        };
+        let tool_id = cad::feature::BodyId::new(tool_text);
+        let operation = match self.native_boolean_operation {
+            0 => cad::feature::BooleanOperation::Union,
+            1 => cad::feature::BooleanOperation::Cut,
+            _ => cad::feature::BooleanOperation::Common,
+        };
+        match self.native_modeling.boolean_bodies(&target_id, &tool_id, operation) {
+            Ok(_solid) => match self.native_modeling.current_body_solids() {
+                Ok(solids) => {
+                    self.apply_native_body_solids(solids);
+                    self.current_file = None;
+                    self.status = format!("OCCT 多 Body Boolean 已提交：目标 {}，工具 {}，操作 {:?}。工具 Body 保留独立历史。", target_id.0, tool_id.0, operation);
+                    self.log(self.status.clone());
+                }
+                Err(error) => self.status = format!("Boolean 已提交但视口重算失败：{error}"),
+            },
+            Err(error) => {
+                self.status = format!("多 Body Boolean 失败，文档已回滚：{error}");
+                self.log(self.status.clone());
+            }
+        }
     }
 
     fn commit_native_new_body(&mut self) {
@@ -4454,6 +4490,30 @@ impl eframe::App for RaiApp {
                         if ui.button("打开 .rai").clicked() { action = 5; }
                         if ui.add_enabled(!self.native_modeling.document.features.is_empty(), egui::Button::new("导出 STEP（全部 Body）")).clicked() { action = 6; }
                         if ui.add_enabled(!self.native_modeling.document.features.is_empty(), egui::Button::new("新建独立 Body")).clicked() { action = 15; }
+                        let active_id = self.native_modeling.active_body_id().map(|id| id.0.clone());
+                        let tool_options: Vec<_> = self.native_modeling.body_tree_entries().into_iter()
+                            .filter(|body| Some(body.id.0.clone()) != active_id)
+                            .map(|body| (body.id.0, body.name)).collect();
+                        if !tool_options.is_empty() {
+                            egui::ComboBox::from_id_salt("rai_boolean_tool_body")
+                                .selected_text(self.native_boolean_tool_body_id.as_deref()
+                                    .and_then(|id| tool_options.iter().find(|(candidate, _)| candidate == id))
+                                    .map(|(_, name)| name.as_str()).unwrap_or("选择工具 Body"))
+                                .show_ui(ui, |ui| {
+                                    for (id, name) in &tool_options {
+                                        ui.selectable_value(&mut self.native_boolean_tool_body_id, Some(id.clone()), name);
+                                    }
+                                });
+                            egui::ComboBox::from_id_salt("rai_boolean_operation")
+                                .selected_text(["Union 合并", "Cut 切除", "Common 相交"][self.native_boolean_operation.min(2)])
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.native_boolean_operation, 0, "Union 合并");
+                                    ui.selectable_value(&mut self.native_boolean_operation, 1, "Cut 切除");
+                                    ui.selectable_value(&mut self.native_boolean_operation, 2, "Common 相交");
+                                });
+                            if ui.add_enabled(active_id.is_some() && self.native_boolean_tool_body_id.is_some(),
+                                egui::Button::new("执行 Body Boolean")).clicked() { action = 16; }
+                        }
                     });
                     ui.separator();
                     if self.native_modeling.document.features.is_empty() {
@@ -4504,6 +4564,7 @@ impl eframe::App for RaiApp {
                 13 => self.edit_selected_native_modifier(),
                 14 => self.delete_terminal_native_modifier(),
                 15 => self.commit_native_new_body(),
+                16 => self.commit_native_body_boolean(),
                 _ => {}
             }
         }
