@@ -37,6 +37,7 @@ pub struct FeatureDependencyEntry {
     pub dependencies: Vec<FeatureId>,
     pub downstream: Vec<FeatureId>,
     pub is_body_tip: bool,
+    pub is_suppressed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -426,11 +427,13 @@ impl NativeModelingSession {
         self.validate_supported_document()?;
         let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
         let tip = self.document.bodies.get(&BodyId::new(BODY_ID)).and_then(|body| body.tip.as_ref());
-        let mut entries = Vec::with_capacity(plan.ordered_features.len());
-        for id in &plan.ordered_features {
-            let node = self.document.features.get(id).ok_or("重算顺序引用了不存在的特征")?;
+        let mut all_order = plan.ordered_features.clone();
+        all_order.extend(plan.skipped_suppressed.iter().cloned());
+        let mut entries = Vec::with_capacity(all_order.len());
+        for id in &all_order {
+            let node = self.document.features.get(id).ok_or("特征顺序引用了不存在的节点")?;
             let dependencies = node.definition.dependencies();
-            let downstream = plan.ordered_features.iter().filter(|candidate| {
+            let downstream = all_order.iter().filter(|candidate| {
                 self.document.features.get(*candidate).is_some_and(|other| {
                     other.definition.dependencies().iter().any(|dependency| dependency == id)
                 })
@@ -449,6 +452,7 @@ impl NativeModelingSession {
             entries.push(FeatureDependencyEntry {
                 id: id.clone(), name: node.name.clone(), kind,
                 dependencies, downstream, is_body_tip: tip == Some(id),
+                is_suppressed: node.suppressed,
             });
         }
         Ok(entries)
@@ -527,6 +531,55 @@ impl NativeModelingSession {
     /// Return the current terminal Fillet/Chamfer feature and its editable scalar parameter.
     /// Only the Body tip is editable here: changing an earlier modifier could invalidate
     /// all downstream persistent edge references.
+    /// Suppress or restore the terminal Fillet/Chamfer without deleting its history.
+    /// The Body tip always points at the last active solid feature; restoration reruns
+    /// the stored persistent edge references and rolls back if they no longer resolve.
+    pub fn set_terminal_modifier_suppressed(&mut self, suppressed: bool) -> Result<Solid, String> {
+        self.validate_supported_document()?;
+        let body_id = BodyId::new(BODY_ID);
+        let body_tip = self.document.bodies.get(&body_id).and_then(|body| body.tip.clone())
+            .ok_or("原生主体没有有效末端实体特征")?;
+        let target_id = if suppressed {
+            let candidates: Vec<_> = self.document.features.values().filter(|node| {
+                node.suppressed && matches!(&node.definition,
+                    FeatureDefinition::Fillet { source, .. } | FeatureDefinition::Chamfer { source, .. }
+                    if source == &body_tip)
+            }).map(|node| node.id.clone()).collect();
+            if candidates.len() != 1 { return Err("找不到唯一可恢复的末端抑制圆角/倒角".into()); }
+            candidates[0].clone()
+        } else {
+            let node = self.document.features.get(&body_tip).ok_or("Body 末端特征不存在")?;
+            if !matches!(&node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. }) {
+                return Err("当前 Body 末端不是可抑制的 Fillet/Chamfer".into());
+            }
+            node.id.clone()
+        };
+        let before = self.document.clone();
+        let result = (|| {
+            let node = self.document.features.get_mut(&target_id).ok_or("目标修饰特征不存在")?;
+            let source = match &node.definition {
+                FeatureDefinition::Fillet { source, .. } | FeatureDefinition::Chamfer { source, .. } => source.clone(),
+                _ => return Err("目标特征不是 Fillet/Chamfer".into()),
+            };
+            if node.suppressed == suppressed {
+                return Err(if suppressed { "该修饰特征已经处于抑制状态".into() } else { "该修饰特征当前未被抑制".into() });
+            }
+            node.suppressed = suppressed;
+            node.state = FeatureState::UpToDate;
+            node.last_error = None;
+            self.document.bodies.get_mut(&body_id).ok_or("原生文档缺少主体 Body")?.tip =
+                Some(if suppressed { source } else { target_id.clone() });
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.validate_supported_document()?;
+            self.rebuild_current_solid()
+        })();
+        match result {
+            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
+            Err(error) => { self.document = before; Err(error) }
+        }
+    }
+
     pub fn current_terminal_modifier(&self) -> Result<Option<(FeatureId, bool, f64)>, String> {
         self.validate_supported_document()?;
         let body = self.document.bodies.get(&BodyId::new(BODY_ID)).ok_or("原生文档缺少主体 Body")?;
@@ -992,9 +1045,7 @@ impl NativeModelingSession {
     fn validate_supported_document(&self) -> Result<(), String> {
         self.document.validate().map_err(|error| error.to_string())?;
         if self.document.features.is_empty() && self.document.bodies.is_empty() { return Ok(()); }
-        if self.document.bodies.len() != 1 {
-            return Err("当前建模闭环仅支持一个原生 Body。".into());
-        }
+        if self.document.bodies.len() != 1 { return Err("当前建模闭环仅支持一个原生 Body。".into()); }
         let body = self.document.bodies.get(&BodyId::new(BODY_ID)).ok_or("原生文档缺少主体 Body")?;
         let has_revolve = self.document.features.contains_key(&FeatureId::new(REVOLVE_ID));
         let has_pocket = self.document.features.contains_key(&FeatureId::new(POCKET_ID));
@@ -1006,40 +1057,47 @@ impl NativeModelingSession {
             vec![FeatureId::new(SKETCH_ID), FeatureId::new(EXTRUDE_ID)]
         };
         let mut expected_order = base_order;
+        if expected_order.iter().any(|id| self.document.features.get(id).is_some_and(|node| node.suppressed)) {
+            return Err("当前版本不允许抑制基础草图、拉伸、旋转或 Pocket 特征。".into());
+        }
         let base_tip = expected_order.last().cloned().ok_or("基础特征链为空")?;
-        let mut modifier_tip = base_tip;
+        let mut chain_tip = base_tip.clone();
+        let mut active_tip = base_tip;
         let mut visited_modifiers = 0usize;
+        let mut suppressed_terminal: Option<FeatureId> = None;
         loop {
             let next_nodes: Vec<_> = self.document.features.values().filter(|node| {
                 match &node.definition {
-                    FeatureDefinition::Fillet { source, .. }
-                    | FeatureDefinition::Chamfer { source, .. } => source == &modifier_tip,
+                    FeatureDefinition::Fillet { source, .. } | FeatureDefinition::Chamfer { source, .. } => source == &chain_tip,
                     _ => false,
                 }
             }).collect();
-            if next_nodes.len() > 1 {
-                return Err("同一实体特征不能分叉添加多个 Fillet/Chamfer；请按当前 Body 末端顺序串联。".into());
-            }
+            if next_nodes.len() > 1 { return Err("同一实体特征不能分叉添加多个 Fillet/Chamfer；请按当前 Body 末端顺序串联。".into()); }
             let Some(node) = next_nodes.first().copied() else { break; };
-            if node.body != body.id || node.id == modifier_tip {
-                return Err("圆角/倒角特征的 Body 或依赖关系无效".into());
-            }
-            modifier_tip = node.id.clone();
-            expected_order.push(modifier_tip.clone());
+            if node.body != body.id || node.id == chain_tip { return Err("圆角/倒角特征的 Body 或依赖关系无效".into()); }
+            chain_tip = node.id.clone();
             visited_modifiers += 1;
+            if node.suppressed {
+                if suppressed_terminal.replace(node.id.clone()).is_some() {
+                    return Err("当前版本只允许抑制一个末端 Fillet/Chamfer。".into());
+                }
+            } else {
+                if suppressed_terminal.is_some() { return Err("被抑制的 Fillet/Chamfer 必须位于修饰链末端。".into()); }
+                active_tip = node.id.clone();
+                expected_order.push(node.id.clone());
+            }
         }
-        let modifier_count = self.document.features.values().filter(|node| {
-            matches!(&node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. })
-        }).count();
+        let modifier_count = self.document.features.values().filter(|node| matches!(
+            &node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. }
+        )).count();
         if visited_modifiers != modifier_count {
             return Err("Fillet/Chamfer 必须依次引用前一个实体特征，不能形成断链或分叉。".into());
         }
-        if self.document.features.len() != expected_order.len() {
+        let suppressed_count = if suppressed_terminal.is_some() { 1 } else { 0 };
+        if self.document.features.len() != expected_order.len() + suppressed_count {
             return Err("当前原生文档包含尚未支持的特征类型或特征链结构。".into());
         }
-        if body.tip.as_ref() != Some(&modifier_tip) {
-            return Err("主体 Body 的末端特征与当前建模链不匹配".into());
-        }
+        if body.tip.as_ref() != Some(&active_tip) { return Err("主体 Body 的末端特征与当前有效建模链不匹配".into()); }
         let sketch_node = self.document.features.get(&FeatureId::new(SKETCH_ID)).ok_or("原生文档缺少草图轮廓")?;
         if sketch_node.body != body.id { return Err("草图特征的 Body 归属不匹配".into()); }
         let FeatureDefinition::Sketch { sketch } = &sketch_node.definition else { return Err("草图特征类型不匹配".into()); };
@@ -1055,9 +1113,7 @@ impl NativeModelingSession {
                 _ => return Err("旋转角度必须是有效的角度数值参数".into()),
             };
             validate_revolve_parameters(sketch, axis, degrees)?;
-        } else {
-            let _ = self.current_extrusion_depth()?;
-        }
+        } else { let _ = self.current_extrusion_depth()?; }
         if has_pocket {
             if has_revolve { return Err("当前版本不支持在 Revolve 后直接添加 Pocket。".into()); }
             let pocket_sketch_node = self.document.features.get(&FeatureId::new(POCKET_SKETCH_ID)).ok_or("原生文档缺少 Pocket 草图")?;
@@ -1073,8 +1129,9 @@ impl NativeModelingSession {
             }
         }
         let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
-        if plan.ordered_features != expected_order {
-            return Err("原生文档特征依赖顺序不符合当前建模链".into());
+        if plan.ordered_features != expected_order { return Err("原生文档有效特征依赖顺序不符合当前建模链".into()); }
+        if plan.skipped_suppressed.len() != suppressed_count || plan.skipped_suppressed.first() != suppressed_terminal.as_ref() {
+            return Err("当前建模链包含不受支持的抑制特征".into());
         }
         Ok(())
     }
