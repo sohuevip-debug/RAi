@@ -232,7 +232,7 @@ impl FeatureDefinition {
                 if direction.iter().any(|value| !value.is_finite()) || (direction[0].hypot(direction[1]) - 1.0).abs() > 1.0e-6 {
                     return Err("Linear Pocket Pattern direction must be a normalized finite XY vector.".into());
                 }
-                match spacing { ParameterValue::Scalar { unit: ParameterUnit::Millimeter, .. } => Ok(()), _ => Err("Linear Pocket Pattern spacing must be in millimeters.".into()) }
+                match spacing { ParameterValue::Scalar { unit: ParameterUnit::Millimeter, .. } | ParameterValue::Expression(_) => Ok(()), _ => Err("Linear Pocket Pattern spacing must be in millimeters.".into()) }
             },
             Self::Sweep { .. } => Ok(()),
             Self::Loft { profiles, .. } if profiles.len() < 2 =>
