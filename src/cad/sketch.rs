@@ -4,13 +4,48 @@ use std::collections::HashSet;
 use super::feature::ParameterValue;
 
 /// A sketch plane is a stable datum reference, not a viewport orientation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum SketchPlane {
     GlobalXy,
     GlobalYz,
     GlobalZx,
+    /// Stable reference to a document-owned datum plane (resolved by the document).
     Datum(String),
+    /// Explicit right-handed local frame for imported/generated sketch placement.
+    /// Axes are unit vectors in world coordinates; normal is u_axis × v_axis.
+    Placed { origin: [f64; 3], u_axis: [f64; 3], v_axis: [f64; 3] },
+}
+
+impl SketchPlane {
+    pub fn frame(&self) -> Result<([f64; 3], [f64; 3], [f64; 3], [f64; 3]), String> {
+        let (origin, u, v) = match self {
+            Self::GlobalXy => ([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+            Self::GlobalYz => ([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+            Self::GlobalZx => ([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+            Self::Datum(id) => return Err(format!("Datum Plane '{id}' 尚未解析。")),
+            Self::Placed { origin, u_axis, v_axis } => (*origin, *u_axis, *v_axis),
+        };
+        if origin.iter().chain(u.iter()).chain(v.iter()).any(|x| !x.is_finite()) {
+            return Err("Sketch plane frame must contain finite coordinates.".into());
+        }
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+        let cross = |a: [f64; 3], b: [f64; 3]| [
+            a[1]*b[2] - a[2]*b[1],
+            a[2]*b[0] - a[0]*b[2],
+            a[0]*b[1] - a[1]*b[0],
+        ];
+        let normal = cross(u, v);
+        if (dot(u,u)-1.0).abs() > 1.0e-6 || (dot(v,v)-1.0).abs() > 1.0e-6
+            || dot(u,v).abs() > 1.0e-6 || (dot(normal,normal)-1.0).abs() > 1.0e-6 {
+            return Err("Sketch plane axes must be orthonormal unit vectors.".into());
+        }
+        Ok((origin, u, v, normal))
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        self.frame().map(|_| ())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -74,6 +109,7 @@ pub struct SketchDefinition {
 
 impl SketchDefinition {
     pub fn validate(&self) -> Result<(), String> {
+        self.plane.validate()?;
         let mut entity_ids = HashSet::new();
         for entity in &self.entities {
             if entity.id.trim().is_empty() {
