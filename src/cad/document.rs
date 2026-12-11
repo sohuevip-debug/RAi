@@ -119,11 +119,20 @@ impl CadDocument {
                 if &feature.body != id {
                     return Err(fail("BODY_TIP_OWNER_MISMATCH", format!("Body '{}' tip '{}' belongs to another body.", id.0, tip.0)));
                 }
+                if matches!(&feature.definition, FeatureDefinition::Sketch { .. }) {
+                    return Err(fail("BODY_TIP_NOT_SOLID", format!("Body '{}' tip '{}' is a Sketch, not a solid-producing feature.", id.0, tip.0)));
+                }
+                if feature.suppressed {
+                    return Err(fail("BODY_TIP_SUPPRESSED", format!("Body '{}' cannot point at suppressed feature '{}'.", id.0, tip.0)));
+                }
             }
         }
         for (id, feature) in &self.features {
-            if id != &feature.id || id.0.trim().is_empty() || feature.name.trim().is_empty() {
-                return Err(fail("FEATURE_IDENTITY_INVALID", format!("Feature map key or identity is invalid: '{}'.", id.0)));
+            if id != &feature.id || id.0.trim().is_empty() || feature.name.trim().is_empty()
+                || feature.name.chars().count() > 128
+                || feature.name.chars().any(char::is_control)
+            {
+                return Err(fail("FEATURE_IDENTITY_INVALID", format!("Feature map key, ID, or name is invalid: '{}'.", id.0)));
             }
             if !self.bodies.contains_key(&feature.body) {
                 return Err(fail("FEATURE_BODY_MISSING", format!("Feature '{}' references missing body '{}'.", id.0, feature.body.0)));
@@ -365,6 +374,33 @@ mod tests {
             tip: Some(FeatureId::new(tip)),
         });
         body_id
+    }
+
+    #[test]
+    fn document_rejects_sketch_or_suppressed_body_tip() {
+        let mut document = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
+        let body = add_body(&mut document, "body-a", "sketch-a");
+        document.features.insert(FeatureId::new("sketch-a"), sketch_node("sketch-a", &body));
+        let error = document.validate().unwrap_err();
+        assert_eq!(error.code, "BODY_TIP_NOT_SOLID");
+
+        document.bodies.get_mut(&body).unwrap().tip = Some(FeatureId::new("extrude-a"));
+        document.features.insert(FeatureId::new("extrude-a"), extrude_node("extrude-a", &body, "sketch-a"));
+        document.features.get_mut(&FeatureId::new("extrude-a")).unwrap().suppressed = true;
+        let error = document.validate().unwrap_err();
+        assert_eq!(error.code, "BODY_TIP_SUPPRESSED");
+    }
+
+    #[test]
+    fn document_rejects_invalid_persisted_feature_names() {
+        let mut document = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
+        let body = add_body(&mut document, "body-a", "extrude-a");
+        document.features.insert(FeatureId::new("sketch-a"), sketch_node("sketch-a", &body));
+        let mut extrusion = extrude_node("extrude-a", &body, "sketch-a");
+        extrusion.name = format!("{}x", "n".repeat(128));
+        document.features.insert(FeatureId::new("extrude-a"), extrusion);
+        let error = document.validate().unwrap_err();
+        assert_eq!(error.code, "FEATURE_IDENTITY_INVALID");
     }
 
     #[test]
