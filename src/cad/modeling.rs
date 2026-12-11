@@ -186,6 +186,24 @@ impl NativeModelingSession {
         })
     }
 
+    /// Renames a document-owned Datum Plane without changing its frame or attachments.
+    pub fn rename_datum_plane(&mut self, id: &str, name: impl Into<String>) -> Result<(), String> {
+        let name = name.into();
+        if name.trim().is_empty() {
+            return Err("Datum Plane name must not be empty.".into());
+        }
+        if !self.document.datum_planes.contains_key(id) {
+            return Err(format!("Datum Plane '{}' does not exist.", id));
+        }
+        let id_owned = id.to_string();
+        self.edit_datum_plane_transaction(id, move |document| {
+            let plane = document.datum_planes.get_mut(&id_owned)
+                .ok_or_else(|| format!("Datum Plane '{}' does not exist.", id_owned))?;
+            plane.name = name;
+            Ok(())
+        })
+    }
+
     /// Updates a construction plane's absolute frame. Attached planes must be edited
     /// through update_offset_datum_plane so their parametric relationship is preserved.
     pub fn update_datum_plane(&mut self, plane: DatumPlane) -> Result<(), String> {
