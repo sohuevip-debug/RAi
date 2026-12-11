@@ -1480,18 +1480,22 @@ mod tests {
         let mut session = NativeModelingSession::new();
         session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
         let references = session.capture_current_edge_references(&[0, 1]).unwrap();
-        let solid = session.create_fillet_from_references(&references, 1.5).unwrap();
-        assert!(solid.is_valid());
+        let rounded = session.create_fillet_from_references(&references, 1.5).unwrap();
+        assert!(rounded.is_valid());
+
+        let chamfer_references = session.capture_current_edge_references(&[0]).unwrap();
+        let chamfered = session.create_chamfer_from_references(&chamfer_references, 0.75).unwrap();
+        assert!(chamfered.is_valid());
 
         let before = session.document.clone();
         let mut wrong_source = session.capture_current_edge_references(&[0]).unwrap();
         wrong_source[0].source_feature = FeatureId::new("not-the-current-tip");
-        assert!(session.create_chamfer_from_references(&wrong_source, 1.0).is_err());
+        assert!(session.create_fillet_from_references(&wrong_source, 1.0).is_err());
         assert_eq!(session.document, before);
 
         let mut duplicate = session.capture_current_edge_references(&[0]).unwrap();
         duplicate.push(duplicate[0].clone());
-        assert!(session.create_chamfer_from_references(&duplicate, 1.0).is_err());
+        assert!(session.create_fillet_from_references(&duplicate, 1.0).is_err());
         assert_eq!(session.document, before);
     }
 
