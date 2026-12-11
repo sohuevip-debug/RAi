@@ -403,6 +403,19 @@ mod tests {
     }
 
     #[test]
+    fn face_history_transfer_rejects_operations_without_occt_lineage() {
+        let source = Solid::cube(DVec3::ZERO, DVec3::splat(10.0));
+        let feature = FeatureId::new("extrude-main");
+        let reference = capture_face_reference(feature.clone(), source.iter_face().next().unwrap()).unwrap();
+        let cloned = source.clone();
+        assert!(cloned.iter_history().next().is_none());
+        assert!(matches!(
+            resolve_face_reference_through_history(&feature, &source, &cloned, &reference),
+            Err(TopologyResolutionError::StaleReference(_))
+        ));
+    }
+
+    #[test]
     fn edge_reference_resolves_after_shape_clone_and_document_roundtrip() {
         let solid = Solid::cube(DVec3::ZERO, DVec3::new(20.0, 30.0, 40.0));
         let edge = solid.iter_edge().next().unwrap();
