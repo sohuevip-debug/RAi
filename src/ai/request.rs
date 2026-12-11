@@ -27,6 +27,7 @@ pub enum ModelingIntent {
     RectangularExtrusionWithCircularPocket {
         width_mm: f64, height_mm: f64, depth_mm: f64,
         hole_radius_mm: f64, pocket_depth_mm: f64,
+        hole_center_x_mm: f64, hole_center_y_mm: f64,
     },
     FilletSelectedEdges { radius_mm: f64 },
     ChamferSelectedEdges { distance_mm: f64 },
