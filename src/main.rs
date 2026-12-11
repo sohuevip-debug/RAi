@@ -1611,9 +1611,9 @@ impl RaiApp {
             return;
         }
         let result = if is_pattern {
-            self.native_modeling.set_terminal_pattern_suppressed(suppressed)
+            self.native_modeling.set_terminal_feature_suppressed(suppressed)
         } else {
-            self.native_modeling.set_terminal_modifier_suppressed(suppressed)
+            self.native_modeling.set_terminal_feature_suppressed(suppressed)
         };
         match result {
             Ok(solid) => {
