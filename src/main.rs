@@ -1421,15 +1421,21 @@ impl RaiApp {
     }
 
     fn delete_terminal_native_modifier(&mut self) {
-        match self.native_modeling.delete_terminal_modifier() {
-            Ok(solid) => {
-                self.apply_native_solid(solid);
+        let Some(body_id) = self.native_modeling.active_body_id().cloned() else {
+            self.status = "请先激活要删除修饰特征的 Body。".into();
+            return;
+        };
+        let Some(feature_id) = self.native_modeling.document.bodies.get(&body_id).and_then(|body| body.tip.clone()) else {
+            self.status = "当前 Body 没有末端特征。".into();
+            return;
+        };
+        match self.native_modeling.delete_feature_cascade_all_bodies(&feature_id) {
+            Ok(solids) => {
+                self.apply_native_body_solids(solids);
                 self.native_selected_edge_indices.clear();
                 self.native_selected_edge_references.clear();
                 self.current_file = None;
-                self.native_modifier_edit_value = self.native_modeling
-                    .current_terminal_modifier().ok().flatten().map(|(_, _, value)| value).unwrap_or(1.0);
-                self.status = "已删除 Body 末端 Fillet/Chamfer，实体已回退并完成重算。".into();
+                self.status = format!("已删除 Body {} 的末端修饰特征；所有受影响 Body 均已重算。", body_id.0);
                 self.log(self.status.clone());
             }
             Err(error) => {
@@ -1839,53 +1845,38 @@ impl RaiApp {
             self.status = "请先选择原生特征".into();
             return;
         };
-        let current_tip = self.native_modeling.document.bodies
-            .get(&cad::BodyId::new("body-main"))
-            .and_then(|body| body.tip.as_ref())
-            .map(|id| id.0.as_str());
+        let Some(body_id) = self.native_modeling.active_body_id().cloned() else {
+            self.status = "请先激活目标 Body。".into();
+            return;
+        };
+        let current_tip = self.native_modeling.document.bodies.get(&body_id)
+            .and_then(|body| body.tip.as_ref()).map(|id| id.0.as_str());
         if current_tip != Some(selected_id.as_str()) {
-            self.status = "拒绝删除：只能删除当前 Body 末端特征，请先移除下游依赖。".into();
+            self.status = "拒绝删除：只能删除激活 Body 的末端特征。".into();
             self.log(self.status.clone());
             return;
         }
-        match self.native_modeling.delete_terminal_feature() {
-            Ok(solid) => {
-                self.apply_native_solid(solid);
+        match self.native_modeling.delete_feature_cascade_all_bodies(&cad::FeatureId::new(selected_id.clone())) {
+            Ok(solids) => {
+                self.apply_native_body_solids(solids);
                 self.native_selected_feature_id = None;
                 self.current_file = None;
-                self.status = "末端特征已删除；依赖草图（如有）同步移除，实体已重算。".into();
+                self.status = format!("Body {} 的末端特征及其依赖已删除；剩余 Body 已重算。", body_id.0);
                 self.log(self.status.clone());
             }
             Err(error) => {
-                self.status = format!("删除末端特征失败，原模型保持不变：{error}");
+                self.status = format!("删除末端特征失败，原文档保持不变：{error}");
                 self.log(self.status.clone());
             }
         }
     }
 
     fn delete_selected_native_feature_cascade(&mut self, feature_id: &str) {
-        match self.native_modeling.delete_feature_cascade(&cad::FeatureId::new(feature_id)) {
-            Ok(Some(solid)) => {
-                self.apply_native_solid(solid);
-                self.status = format!("已级联删除特征 {feature_id} 及其下游依赖；剩余实体已重算。");
-            }
-            Ok(None) => {
-                self.models.clear();
-                self.face_details_by_model.clear();
-                self.source_brep = None;
-                self.ir_document = None;
-                self.ir_model_refs.clear();
-                self.ir_model_solids.clear();
-                self.ir_solids_by_geometry.clear();
-                self.ir_exact_geometries.clear();
-                self.model_tree_cache = None;
-                self.selected_model = None;
-                self.selected_face = None;
-                self.selected_edge = None;
-                self.native_selected_edge_indices.clear();
-                self.native_selected_edge_references.clear();
-                self.rebuild_mesh();
-                self.status = format!("已级联删除特征 {feature_id}；原生 Body 已清空。");
+        match self.native_modeling.delete_feature_cascade_all_bodies(&cad::FeatureId::new(feature_id)) {
+            Ok(solids) => {
+                let count = solids.len();
+                self.apply_native_body_solids(solids);
+                self.status = format!("已级联删除特征 {feature_id} 及跨 Body 下游依赖；保留并重算 {count} 个 Body。");
             }
             Err(error) => {
                 self.status = format!("级联删除失败，原模型保持不变：{error}");

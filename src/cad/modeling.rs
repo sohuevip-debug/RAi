@@ -2195,6 +2195,86 @@ impl NativeModelingSession {
         }
     }
 
+    /// Delete a feature and every downstream dependent across the entire document.
+    /// Body tips are repaired independently; only Bodies with no remaining solid
+    /// history are removed. This is safe for cross-Body Boolean dependency chains.
+    pub fn delete_feature_cascade_all_bodies(
+        &mut self, target: &FeatureId,
+    ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
+        if !self.document.features.contains_key(target) {
+            return Err(format!("找不到待删除特征：{}", target.0));
+        }
+        let original_plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
+        let mut impacted = std::collections::HashSet::from([target.clone()]);
+        loop {
+            let previous = impacted.len();
+            for node in self.document.features.values() {
+                if node.definition.dependencies().iter().any(|dependency| impacted.contains(dependency)) {
+                    impacted.insert(node.id.clone());
+                }
+            }
+            if impacted.len() == previous { break; }
+        }
+        let dependent_profiles: Vec<_> = impacted.iter().filter_map(|id| {
+            self.document.features.get(id).and_then(|node| match &node.definition {
+                FeatureDefinition::Pocket { profile, .. }
+                | FeatureDefinition::LinearPocketPattern { profile, .. }
+                | FeatureDefinition::CircularPocketPattern { profile, .. } => Some(profile.clone()),
+                _ => None,
+            })
+        }).collect();
+        impacted.extend(dependent_profiles);
+        let mut removal_order = original_plan.ordered_features.clone();
+        removal_order.extend(original_plan.skipped_suppressed.iter().cloned());
+        removal_order.retain(|id| impacted.contains(id));
+        removal_order.reverse();
+        let before = self.document.clone();
+        let result = (|| {
+            for id in &removal_order { self.document.features.remove(id); }
+            let body_ids: Vec<_> = self.document.bodies.keys().cloned().collect();
+            for body_id in body_ids {
+                let old_tip = self.document.bodies.get(&body_id).and_then(|body| body.tip.clone());
+                if old_tip.as_ref().is_some_and(|tip| impacted.contains(tip)) {
+                    let replacement_tip = original_plan.ordered_features.iter().rev().find(|id| {
+                        !impacted.contains(*id) && self.document.features.get(*id).is_some_and(|node| {
+                            node.body == body_id && !matches!(&node.definition, FeatureDefinition::Sketch { .. })
+                        })
+                    }).cloned();
+                    if let Some(tip) = replacement_tip {
+                        self.document.bodies.get_mut(&body_id).expect("Body exists").tip = Some(tip);
+                    } else {
+                        self.document.features.retain(|_, node| node.body != body_id);
+                        self.document.bodies.remove(&body_id);
+                    }
+                }
+            }
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            let solids = if self.document.features.is_empty() {
+                std::collections::BTreeMap::new()
+            } else {
+                self.rebuild_current_body_solids()?
+            };
+            if !self.document.features.is_empty() { self.mark_recomputed_features()?; }
+            Ok(solids)
+        })();
+        match result {
+            Ok(solids) => {
+                self.undo.push(before);
+                self.redo.clear();
+                if self.active_body_id().is_none() {
+                    self.active_body_id = self.document.bodies.keys().next().cloned();
+                }
+                Ok(solids)
+            }
+            Err(error) => {
+                self.document = before;
+                self.output_cache.borrow_mut().clear();
+                Err(error)
+            }
+        }
+    }
+
     /// Return the current terminal Fillet/Chamfer feature and its editable scalar parameter.
     /// Only the Body tip is editable here: changing an earlier modifier could invalidate
     /// all downstream persistent edge references.
@@ -5663,6 +5743,29 @@ mod tests {
         assert_eq!(bodies.len(), 2);
         assert!((bodies[&target_id].volume() - result.volume()).abs() < 1.0e-6);
         assert!((bodies[&tool_id].volume() - tool.volume()).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn cascade_delete_removes_only_target_body_and_preserves_other_body_solids() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 10.0, depth: 5.0,
+        }).unwrap();
+        let first_id = BodyId::new(BODY_ID);
+        let second_id = BodyId::new("body-cascade-delete");
+        session.create_body_rectangle_extrusion(
+            second_id.0.clone(), "待删除零件",
+            RectExtrudeParameters { width: 8.0, height: 6.0, depth: 12.0 },
+        ).unwrap();
+        let second_extrude = FeatureId::new("body-cascade-delete-extrude");
+        let remaining = session.delete_feature_cascade_all_bodies(&second_extrude).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert!(session.document.bodies.contains_key(&first_id));
+        assert!(!session.document.bodies.contains_key(&second_id));
+        assert!((remaining[&first_id].volume() - 1_000.0).abs() < 1.0e-6);
+        assert!(session.undo_bodies().unwrap().is_some());
+        assert!(session.document.bodies.contains_key(&second_id));
+        assert_eq!(session.current_body_solids().unwrap().len(), 2);
     }
 
 }
