@@ -1294,6 +1294,25 @@ impl RaiApp {
         }
     }
 
+    fn commit_native_empty_body(&mut self) {
+        let ordinal = self.native_modeling.document.bodies.len().saturating_add(1);
+        let id = format!("body-empty-{ordinal}");
+        let name = format!("空白 Body {ordinal}");
+        match self.native_modeling.create_body(id, name) {
+            Ok(body_id) => {
+                match self.native_modeling.current_body_solids() {
+                    Ok(solids) => {
+                        self.apply_native_body_solids(solids);
+                        self.status = format!("已创建并激活空白 Body {}；可直接创建 Revolve、Sweep 或 Loft。", body_id.0);
+                    }
+                    Err(error) => self.status = format!("空白 Body 已创建，但视图同步失败：{error}"),
+                }
+                self.log(self.status.clone());
+            }
+            Err(error) => { self.status = format!("创建空白 Body 失败：{error}"); self.log(self.status.clone()); }
+        }
+    }
+
     fn commit_native_new_body(&mut self) {
         let ordinal = self.native_modeling.document.bodies.len().saturating_add(1);
         let id = format!("body-part-{ordinal}");
@@ -4553,6 +4572,7 @@ impl eframe::App for RaiApp {
                         if ui.button("打开 .rai").clicked() { action = 5; }
                         if ui.add_enabled(!self.native_modeling.document.features.is_empty(), egui::Button::new("导出 STEP（全部 Body）")).clicked() { action = 6; }
                         if ui.add_enabled(!self.native_modeling.document.features.is_empty(), egui::Button::new("新建独立 Body")).clicked() { action = 15; }
+                        if ui.button("新建空白 Body").clicked() { action = 19; }
                         let active_id = self.native_modeling.active_body_id().map(|id| id.0.clone());
                         let tool_options: Vec<_> = self.native_modeling.body_tree_entries().into_iter()
                             .filter(|body| Some(body.id.0.clone()) != active_id)
@@ -4630,6 +4650,7 @@ impl eframe::App for RaiApp {
                 16 => self.commit_native_body_boolean(),
                 17 => self.commit_native_sweep(),
                 18 => self.commit_native_loft(),
+                19 => self.commit_native_empty_body(),
                 _ => {}
             }
         }
