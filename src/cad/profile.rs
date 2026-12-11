@@ -230,13 +230,12 @@ pub fn build_profile_edges_on_plane(
     profile: &EvaluatedProfile,
     plane: &SketchPlane,
 ) -> Result<Vec<Edge>, String> {
-    let (u, v, normal) = match plane {
-        SketchPlane::GlobalXy => (DVec3::X, DVec3::Y, DVec3::Z),
-        SketchPlane::GlobalYz => (DVec3::Y, DVec3::Z, DVec3::X),
-        SketchPlane::GlobalZx => (DVec3::Z, DVec3::X, DVec3::Y),
-        SketchPlane::Datum(id) => return Err(format!("Datum Plane '{id}' 尚未解析。")),
-    };
-    let point = |p: [f64; 2]| u * p[0] + v * p[1];
+    let (origin, u, v, normal) = plane.frame()?;
+    let origin = DVec3::new(origin[0], origin[1], origin[2]);
+    let u = DVec3::new(u[0], u[1], u[2]);
+    let v = DVec3::new(v[0], v[1], v[2]);
+    let normal = DVec3::new(normal[0], normal[1], normal[2]);
+    let point = |p: [f64; 2]| origin + u * p[0] + v * p[1];
     let mut result = Vec::new();
     for loop_ in &profile.loops {
         let want_positive = loop_.nesting_depth == 0;
