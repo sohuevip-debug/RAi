@@ -1322,6 +1322,11 @@ impl NativeModelingSession {
         Ok((axis.clone(), degrees))
     }
 
+    pub fn pocket_profile_text(&self, pocket_id: &FeatureId) -> Result<String, String> {
+        let (sketch, _) = self.pocket_parameters(pocket_id)?;
+        profile_to_text(&sketch)
+    }
+
     pub fn current_pocket_profile_text(&self) -> Result<String, String> {
         let (sketch, _) = self.pocket_parameters(&FeatureId::new(POCKET_ID))?;
         profile_to_text(&sketch)
