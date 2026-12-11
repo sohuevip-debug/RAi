@@ -407,13 +407,13 @@ fn evaluate_linear_pocket_pattern(feature: &FeatureNode, inputs: &HashMap<Featur
     let seed = match inputs.get(profile) { Some(FeatureOutput::Sketch(s)) => s, Some(FeatureOutput::Solid(_)) => return Err("线性阵列轮廓必须是草图。".into()), None => return Err(format!("线性阵列草图 '{}' 尚未求值。", profile.0)) };
     for index in 0..*count {
         let offset = [direction[0] * spacing_mm * index as f64, direction[1] * spacing_mm * index as f64];
-        let sketch = translate_pattern_sketch(seed, offset, index);
+        let sketch = translate_pattern_sketch(seed, offset);
         solid = kernel.pocket_sketch(&solid, &sketch, depth_mm).map_err(|error| format!("线性阵列第 {} 个实例切除失败：{}", index + 1, error))?;
     }
     Ok(FeatureOutput::Solid(solid))
 }
 
-fn translate_pattern_sketch(source: &SketchDefinition, offset: [f64; 2], instance: u32) -> SketchDefinition {
+fn translate_pattern_sketch(source: &SketchDefinition, offset: [f64; 2]) -> SketchDefinition {
     let mut sketch = source.clone();
     for entity in &mut sketch.entities {
         match &mut entity.geometry {
@@ -421,9 +421,9 @@ fn translate_pattern_sketch(source: &SketchDefinition, offset: [f64; 2], instanc
             SketchEntityGeometry::Line { start, end } => { start[0] += offset[0]; start[1] += offset[1]; end[0] += offset[0]; end[1] += offset[1]; }
             SketchEntityGeometry::Circle { center, .. } | SketchEntityGeometry::Arc { center, .. } => { center[0] += offset[0]; center[1] += offset[1]; }
         }
-        entity.id = format!("{}-pattern-{}", entity.id, instance + 1);
     }
-    for constraint in &mut sketch.constraints { constraint.id = format!("{}-pattern-{}", constraint.id, instance + 1); }
+    // Preserve entity and constraint IDs: constraints refer to the seed sketch's
+    // stable local entity IDs, and a translated transient copy must keep them.
     sketch
 }
 
