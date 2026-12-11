@@ -2535,15 +2535,33 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
 }
 
 fn validate_revolve_parameters(sketch: &SketchDefinition, axis: &AxisReference, angle_degrees: f64) -> Result<(), String> {
-    if sketch.plane != SketchPlane::GlobalXy { return Err("当前旋转草图只支持全局 XY 平面".into()); }
     evaluate_profile(sketch)?;
-    if axis.origin.iter().chain(axis.direction.iter()).any(|v| !v.is_finite()) { return Err("旋转轴原点和方向必须是有限数值".into()); }
-    if axis.origin[2].abs() > 1.0e-9 || axis.direction[2].abs() > 1.0e-9 {
-        return Err("当前全局 XY 草图只支持位于 XY 平面内的旋转轴".into());
+    if axis.origin.iter().chain(axis.direction.iter()).any(|v| !v.is_finite()) {
+        return Err("旋转轴原点和方向必须是有限数值".into());
     }
+    let (plane_origin, _u_axis, _v_axis, normal) = sketch.plane.frame()
+        .map_err(|error| format!("Revolve 草图平面尚未解析：{error}"))?;
     let length = axis.direction.iter().map(|v| v * v).sum::<f64>().sqrt();
-    if !length.is_finite() || length <= 1.0e-10 { return Err("旋转轴方向不能为零向量".into()); }
-    if !angle_degrees.is_finite() || angle_degrees <= 0.0 || angle_degrees > 360.0 { return Err("旋转角度必须在 (0, 360°] 范围内".into()); }
+    if !length.is_finite() || length <= 1.0e-10 {
+        return Err("旋转轴方向不能为零向量".into());
+    }
+    let relative_origin = [
+        axis.origin[0] - plane_origin[0],
+        axis.origin[1] - plane_origin[1],
+        axis.origin[2] - plane_origin[2],
+    ];
+    let signed_distance = relative_origin[0] * normal[0]
+        + relative_origin[1] * normal[1]
+        + relative_origin[2] * normal[2];
+    let normal_component = axis.direction[0] * normal[0]
+        + axis.direction[1] * normal[1]
+        + axis.direction[2] * normal[2];
+    if signed_distance.abs() > 1.0e-7 || normal_component.abs() > length * 1.0e-7 {
+        return Err("旋转轴必须位于草图平面内，并沿该平面方向延伸。".into());
+    }
+    if !angle_degrees.is_finite() || angle_degrees <= 0.0 || angle_degrees > 360.0 {
+        return Err("旋转角度必须在 (0, 360°] 范围内".into());
+    }
     Ok(())
 }
 
