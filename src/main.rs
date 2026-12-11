@@ -4155,7 +4155,8 @@ impl eframe::App for RaiApp {
                 .show(ui.ctx(), |ui| {
                     ui.heading("自然语言需求 → 类型化 CAD 命令 → 隔离 B-Rep 预览");
                     ui.label(egui::RichText::new("本地确定性解析器；尚未连接大模型。预览在独立 NativeModelingSession 副本中执行，不修改当前文档。").weak());
-                    ui.label("当前支持：矩形拉伸 / 长方体；尺寸必须明确声明 mm、cm 或 m。");
+                    ui.label("当前支持：长方体 / 矩形拉伸；以及对视口已选原生边执行圆角、倒角。所有尺寸必须明确声明 mm、cm 或 m。");
+                    ui.label(format!("当前捕获的原生边选择：{} 条。圆角/倒角不会猜测边；请先在视口选择实体边。", self.native_selected_edge_references.len()));
                     let response = ui.add(egui::TextEdit::multiline(&mut self.ai_prompt)
                         .hint_text("例如：长方体 宽=80mm 高=55mm 深=35mm\n或：box width=8cm height=55mm depth=0.035m")
                         .desired_rows(4).desired_width(f32::INFINITY));
@@ -4179,6 +4180,11 @@ impl eframe::App for RaiApp {
                                 ui.label("拉伸深度"); ui.monospace(format!("{depth_mm:.3} mm")); ui.end_row();
                                 ui.label("理论体积"); ui.monospace(format!("{:.3} mm³", plan.volume_mm3)); ui.end_row();
                             });
+                        }
+                        match &plan.request.intent {
+                            ai::ModelingIntent::FilletSelectedEdges { radius_mm } => { ui.label(format!("圆角半径：{radius_mm:.3} mm")); ui.label(format!("持久边引用：{} 条", plan.selected_topology.len())); }
+                            ai::ModelingIntent::ChamferSelectedEdges { distance_mm } => { ui.label(format!("倒角距离：{distance_mm:.3} mm")); ui.label(format!("持久边引用：{} 条", plan.selected_topology.len())); }
+                            ai::ModelingIntent::RectangularExtrusion { .. } => {}
                         }
                         ui.strong("拟执行特征步骤");
                         for (index, step) in plan.feature_steps.iter().enumerate() { ui.label(format!("{}. {step}", index + 1)); }
@@ -4214,7 +4220,7 @@ impl eframe::App for RaiApp {
                     ui.label(egui::RichText::new("安全边界：AI 只编译为白名单 CadPlan；完整计划在克隆会话中逐步预览；确认后在隔离副本中整批执行，全部成功才提交。").weak().size(11.0));
                 });
             if parse_plan {
-                match ai::plan_from_text(&self.ai_prompt) {
+                match ai::plan_from_text_with_selection(&self.ai_prompt, &self.native_selected_edge_references) {
                     Ok(plan) => {
                         self.ai_plan = Some(plan); self.ai_plan_error = None; self.ai_preview = None;
                         self.log("AI 计划解析完成：生成待预览的原生 CadPlan。");
