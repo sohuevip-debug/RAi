@@ -41,6 +41,11 @@ pub enum ModelingIntent {
         width_mm: f64, height_mm: f64, depth_mm: f64,
         pockets: Vec<CircularPocketParameters>,
     },
+    RectangularExtrusionWithSlotPocket {
+        width_mm: f64, height_mm: f64, depth_mm: f64,
+        slot_length_mm: f64, slot_width_mm: f64, slot_depth_mm: f64,
+        center_x_mm: f64, center_y_mm: f64, angle_degrees: f64,
+    },
     FilletSelectedEdges { radius_mm: f64 },
     ChamferSelectedEdges { distance_mm: f64 },
 }
