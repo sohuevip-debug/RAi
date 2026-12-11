@@ -597,42 +597,90 @@ impl NativeModelingSession {
         Ok(Some((node.id.clone(), parameter.0, value)))
     }
 
-    /// Update the terminal modifier parameter without changing its captured edge references.
-    /// The complete dependent feature chain is recomputed before the transaction is committed.
-    pub fn edit_terminal_modifier_parameter(&mut self, value_mm: f64) -> Result<Solid, String> {
+    /// Return the parameter of any active Fillet/Chamfer node.
+    pub fn modifier_parameter(&self, feature_id: &FeatureId) -> Result<Option<(bool, f64)>, String> {
+        self.validate_supported_document()?;
+        let Some(node) = self.document.features.get(feature_id) else {
+            return Err(format!("修饰特征 '{}' 不存在", feature_id.0));
+        };
+        if node.suppressed {
+            return Err("被抑制的修饰特征不能直接编辑；请先恢复它".into());
+        }
+        let (is_fillet, parameter) = match &node.definition {
+            FeatureDefinition::Fillet { radius, .. } => (true, radius),
+            FeatureDefinition::Chamfer { distance, .. } => (false, distance),
+            _ => return Ok(None),
+        };
+        let value = match parameter {
+            ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
+                if value.is_finite() && *value > 0.0 => *value,
+            _ => return Err("修饰参数必须是有效的正毫米数值".into()),
+        };
+        Ok(Some((is_fillet, value)))
+    }
+
+    /// Edit a Fillet/Chamfer anywhere in the serial modifier chain.
+    /// All downstream modifiers are invalidated and recomputed. Their persistent
+    /// references must resolve uniquely against the newly evaluated upstream shape;
+    /// otherwise the whole edit is rolled back without guessing a replacement edge.
+    pub fn edit_modifier_parameter(
+        &mut self,
+        feature_id: &FeatureId,
+        value_mm: f64,
+    ) -> Result<Solid, String> {
         validate_depth(value_mm)?;
-        let Some((feature_id, _, _)) = self.current_terminal_modifier()? else {
-            return Err("当前 Body 末端没有可编辑的 Fillet/Chamfer 特征".into());
+        self.validate_supported_document()?;
+        let Some((is_fillet, _)) = self.modifier_parameter(feature_id)? else {
+            return Err("指定特征不是可编辑的 Fillet/Chamfer".into());
         };
         let before = self.document.clone();
         let result = (|| {
-            let node = self.document.features.get_mut(&feature_id).ok_or("末端修饰特征不存在")?;
-            match &mut node.definition {
-                FeatureDefinition::Fillet { radius, .. } => {
-                    *radius = ParameterValue::Scalar { value: value_mm, unit: ParameterUnit::Millimeter };
-                    node.name = format!("圆角（R {value_mm:.3} mm）");
+            {
+                let node = self.document.features.get_mut(feature_id).ok_or("修饰特征不存在")?;
+                match &mut node.definition {
+                    FeatureDefinition::Fillet { radius, .. } => {
+                        *radius = ParameterValue::Scalar { value: value_mm, unit: ParameterUnit::Millimeter };
+                        node.name = format!("圆角（R {value_mm:.3} mm）");
+                    }
+                    FeatureDefinition::Chamfer { distance, .. } => {
+                        *distance = ParameterValue::Scalar { value: value_mm, unit: ParameterUnit::Millimeter };
+                        node.name = format!("倒角（{value_mm:.3} mm）");
+                    }
+                    _ => return Err("指定特征不是 Fillet/Chamfer".into()),
                 }
-                FeatureDefinition::Chamfer { distance, .. } => {
-                    *distance = ParameterValue::Scalar { value: value_mm, unit: ParameterUnit::Millimeter };
-                    node.name = format!("倒角（{value_mm:.3} mm）");
-                }
-                _ => return Err("当前末端特征不是 Fillet/Chamfer".into()),
+                node.state = FeatureState::Dirty;
+                node.last_error = None;
             }
-            node.state = FeatureState::Dirty;
-            node.last_error = None;
+            let affected = self.document.mark_dirty_from(feature_id)
+                .map_err(|error| error.to_string())?;
             self.document.revision = self.document.revision.saturating_add(1);
             self.document.validate().map_err(|error| error.to_string())?;
             self.validate_supported_document()?;
-            let solid = self.rebuild_current_solid()?;
-            let node = self.document.features.get_mut(&feature_id).ok_or("末端修饰特征不存在")?;
-            node.state = FeatureState::UpToDate;
-            node.last_error = None;
+            let solid = self.rebuild_current_solid().map_err(|error| {
+                format!("{} 修改后，下游特征重算失败；未自动替换边引用：{error}",
+                    if is_fillet { "Fillet" } else { "Chamfer" })
+            })?;
+            for id in affected {
+                if let Some(node) = self.document.features.get_mut(&id) {
+                    node.state = FeatureState::UpToDate;
+                    node.last_error = None;
+                }
+            }
             Ok(solid)
         })();
         match result {
             Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
             Err(error) => { self.document = before; Err(error) }
         }
+    }
+
+    /// Update the terminal modifier parameter without changing its captured edge references.
+    /// The complete dependent feature chain is recomputed before the transaction is committed.
+    pub fn edit_terminal_modifier_parameter(&mut self, value_mm: f64) -> Result<Solid, String> {
+        let Some((feature_id, _, _)) = self.current_terminal_modifier()? else {
+            return Err("当前 Body 末端没有可编辑的 Fillet/Chamfer 特征".into());
+        };
+        self.edit_modifier_parameter(&feature_id, value_mm)
     }
 
     /// Remove only the terminal modifier. This preserves the validity of all earlier
