@@ -8,6 +8,7 @@ RAi is the foundation for an AI-assisted CAD platform, derived from the native d
 - OCCT-backed geometry integration through `cadrum`.
 - Independent `cad-IR` contract with one RAi-side `cad-ir-consumer`.
 - Native CAD workspace with model tree, 3D viewport, selection, visibility, camera controls, display modes, STEP import/export, and project save/open.
+- Interchange import through the single `cad-ir-consumer`: RVT, RVM, NWD/NWC, VUE, GLB/GLTF, and SolidWorks SLDPRT/SLDASM (display-mesh representation; editable native feature history is not inferred).
 - Five compact ribbon tabs: 文件、视图、导出、AI建模、帮助. The AI workspace is an explicitly labeled planning preview; no generation provider is connected. The former right-side task sidebar and coordination-oriented ribbon tabs have been removed from the RAi UI.
 
 ## Native parametric foundation
