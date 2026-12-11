@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::BTreeSet};
 
 use super::{
     document::{Body, CadDocument, CadLengthUnit, FeatureState},
@@ -116,6 +116,89 @@ impl Default for NativeModelingSession {
     fn default() -> Self { Self::new() }
 }
 
+fn expression_identifiers(source: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let mut token = String::new();
+    let flush = |token: &mut String, names: &mut BTreeSet<String>| {
+        if !token.is_empty() {
+            if !matches!(token.as_str(), "mm" | "cm" | "m" | "in" | "ft" | "deg" | "rad") {
+                names.insert(std::mem::take(token));
+            } else { token.clear(); }
+        }
+    };
+    for ch in source.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            token.push(ch);
+        } else {
+            flush(&mut token, &mut names);
+        }
+    }
+    flush(&mut token, &mut names);
+    names
+}
+
+fn feature_parameter_expressions(definition: &FeatureDefinition) -> Vec<&str> {
+    use FeatureDefinition::*;
+    let values: Vec<&ParameterValue> = match definition {
+        Extrude { distance, .. } => vec![distance],
+        Revolve { angle, .. } => vec![angle],
+        Pocket { depth, .. } | CircularPocketPattern { depth, .. } => vec![depth],
+        LinearPocketPattern { depth, spacing, .. } => vec![depth, spacing],
+        Fillet { radius, .. } => vec![radius],
+        Chamfer { distance, .. } => vec![distance],
+        Shell { thickness, .. } => vec![thickness],
+        _ => Vec::new(),
+    };
+    values.into_iter().filter_map(|value| match value {
+        ParameterValue::Expression(source) => Some(source.as_str()),
+        _ => None,
+    }).collect()
+}
+
+/// Dirty only features whose named inputs changed, plus their downstream consumers.
+fn mark_parameter_affected_features(document: &mut CadDocument, before: &CadDocument) -> Result<(), String> {
+    let old_values = before.resolved_parameters()?;
+    let new_values = document.resolved_parameters()?;
+    let mut changed: BTreeSet<String> = old_values.keys().chain(new_values.keys())
+        .filter(|name| old_values.get(*name) != new_values.get(*name))
+        .cloned().collect();
+    if changed.is_empty() { return Ok(()); }
+
+    loop {
+        let mut added = Vec::new();
+        for (name, source) in &document.parameters {
+            if !changed.contains(name) && !expression_identifiers(source).is_disjoint(&changed) {
+                added.push(name.clone());
+            }
+        }
+        if added.is_empty() { break; }
+        changed.extend(added);
+    }
+
+    let mut affected = BTreeSet::new();
+    for (id, feature) in &document.features {
+        if feature_parameter_expressions(&feature.definition).iter()
+            .any(|source| !expression_identifiers(source).is_disjoint(&changed)) {
+            affected.insert(id.clone());
+        }
+    }
+    loop {
+        let before_count = affected.len();
+        for (id, feature) in &document.features {
+            if !affected.contains(id) && feature.definition.dependencies().iter().any(|dep| affected.contains(dep)) {
+                affected.insert(id.clone());
+            }
+        }
+        if affected.len() == before_count { break; }
+    }
+    for id in affected {
+        if let Some(feature) = document.features.get_mut(&id) {
+            if !feature.suppressed { feature.state = FeatureState::Dirty; }
+        }
+    }
+    Ok(())
+}
+
 impl NativeModelingSession {
     pub fn new() -> Self {
         Self {
@@ -142,9 +225,7 @@ impl NativeModelingSession {
             return Err(error.to_string());
         }
         self.document.revision = self.document.revision.saturating_add(1);
-        for feature in self.document.features.values_mut() {
-            if !feature.suppressed { feature.state = FeatureState::Dirty; }
-        }
+        mark_parameter_affected_features(&mut self.document, &before)?;
         self.undo.push(before);
         self.redo.clear();
         Ok(())
