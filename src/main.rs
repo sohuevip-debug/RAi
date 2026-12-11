@@ -2044,7 +2044,7 @@ impl RaiApp {
                     for (index, solid) in solids.iter().enumerate() {
                         let mesh = Solid::mesh(std::iter::once(solid), cadrum::Tessellation { deflection_linear: 0.0008, deflection_angular: 0.15, relative_linear: true })
                             .map_err(|e| format!("实体 {} 网格生成失败：{e:?}", index + 1))?;
-                        let vertices = Self::build_model_vertices(&mesh, index, Some(0), None, None, &[], None);
+                        let vertices = Self::build_model_vertices(&mesh, index, Some(0), &[], None, None, &[], None);
                         batch_meshes.push(mesh);
                         batch_vertices.push(vertices);
                         if batch_meshes.len() >= BATCH_SIZE {
@@ -2787,7 +2787,7 @@ impl RaiApp {
         mesh: &Mesh,
         model_index: usize,
         selected_model: Option<usize>,
-        selected_face: Option<u64>,
+        selected_faces: &[u64],
         selected_edge: Option<usize>,
     ) -> (Vec<GpuVertex>, Vec<GpuVertex>) {
         let mut triangles = Vec::<GpuVertex>::with_capacity(mesh.indices.len());
@@ -2817,7 +2817,7 @@ impl RaiApp {
                 .normalize_or_zero();
             let mut color = mesh.colormap.get(&face_id)
                 .map(|c| c.to_linear()).unwrap_or([0.78, 0.81, 0.86]);
-            if selected_model == Some(model_index) && selected_face == Some(face_id) {
+            if selected_model == Some(model_index) && selected_faces.contains(&face_id) {
                 color = [1.0, 0.58, 0.12];
             }
             let normal_at = |index: usize| {
@@ -2917,8 +2917,13 @@ impl RaiApp {
                 break;
             }
             let mesh = &self.meshes[model_index];
+            let selected_face_ids = if self.is_native_model_active() {
+                self.selected_model.and_then(|selected| self.models.get(selected)).and_then(|model| model.solid.as_ref())
+                    .map(|solid| self.native_selected_face_indices.iter().filter_map(|index| solid.iter_face().nth(*index).map(|face| face.id())).collect::<Vec<_>>())
+                    .unwrap_or_default()
+            } else { self.selected_face.into_iter().collect() };
             self.model_vertex_cache[model_index] = if self.models.get(model_index).is_some_and(|model| model.visible) {
-                Self::build_model_vertices(mesh, model_index, self.selected_model, self.selected_face, self.selected_edge)
+                Self::build_model_vertices(mesh, model_index, self.selected_model, &selected_face_ids, self.selected_edge)
             } else {
                 (Vec::new(), Vec::new())
             };
