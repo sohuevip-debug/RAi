@@ -305,6 +305,51 @@ mod tests {
         assert!((session.undo().unwrap().unwrap().volume() - 3_000.0).abs() < 1.0e-6);
     }
 
+    fn rectangle_sketch(width: f64, height: f64) -> SketchDefinition {
+        use super::super::sketch::{SketchEntity, SketchEntityGeometry, SketchPlane};
+        SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![
+                SketchEntity { id: "bottom".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 0.0], end: [width, 0.0] } },
+                SketchEntity { id: "right".into(), geometry: SketchEntityGeometry::Line { start: [width, 0.0], end: [width, height] } },
+                SketchEntity { id: "top".into(), geometry: SketchEntityGeometry::Line { start: [width, height], end: [0.0, height] } },
+                SketchEntity { id: "left".into(), geometry: SketchEntityGeometry::Line { start: [0.0, height], end: [0.0, 0.0] } },
+            ],
+            constraints: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn compound_feature_edit_command_is_one_previewed_native_transaction() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 15.0, depth: 10.0,
+        }).unwrap();
+        let mut extrusion = session.document.features[&FeatureId::new("extrude-main")]
+            .definition.clone();
+        let FeatureDefinition::Extrude { distance, .. } = &mut extrusion else {
+            panic!("base feature must be an extrusion");
+        };
+        *distance = super::super::feature::ParameterValue::Scalar {
+            value: 25.0,
+            unit: super::super::feature::ParameterUnit::Millimeter,
+        };
+        let plan = CadPlan::new(vec![CadCommand::EditFeatureDefinitions {
+            changes: vec![
+                (
+                    FeatureId::new("sketch-profile"),
+                    FeatureDefinition::Sketch { sketch: rectangle_sketch(30.0, 15.0) },
+                ),
+                (FeatureId::new("extrude-main"), extrusion),
+            ],
+        }]).unwrap();
+        let preview = plan.preview(&session).unwrap();
+        assert!((preview.steps[0].volume_mm3 - 11_250.0).abs() < 1.0e-6);
+        let result = plan.apply_preview(&mut session, &preview).unwrap();
+        assert!((result.volume() - 11_250.0).abs() < 1.0e-6);
+        assert!((session.undo().unwrap().unwrap().volume() - 3_000.0).abs() < 1.0e-6);
+    }
+
     #[test]
     fn failed_later_step_rolls_back_the_entire_plan() {
         let mut session = NativeModelingSession::new();
