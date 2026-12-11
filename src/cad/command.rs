@@ -16,6 +16,7 @@ pub enum CadCommand {
     CreateRevolve { sketch: SketchDefinition, axis: AxisReference, angle_degrees: f64 },
     CreatePocket { sketch: SketchDefinition, depth_mm: f64 },
     CreateLinearPocketPattern { sketch: SketchDefinition, depth_mm: f64, count: u32, spacing_mm: f64, direction: [f64; 2] },
+    CreateCircularPocketPattern { sketch: SketchDefinition, depth_mm: f64, count: u32, center: [f64; 2] },
     CreateFillet { edges: Vec<TopologyReference>, radius_mm: f64 },
     CreateChamfer { edges: Vec<TopologyReference>, distance_mm: f64 },
 }
@@ -27,6 +28,7 @@ impl CadCommand {
             Self::CreateRevolve { .. } => "旋转",
             Self::CreatePocket { .. } => "Pocket 切除",
             Self::CreateLinearPocketPattern { .. } => "线性 Pocket 阵列",
+            Self::CreateCircularPocketPattern { .. } => "圆周 Pocket 阵列",
             Self::CreateFillet { .. } => "圆角",
             Self::CreateChamfer { .. } => "倒角",
         }
@@ -43,6 +45,8 @@ impl CadCommand {
                 session.create_pocket(sketch.clone(), *depth_mm),
             Self::CreateLinearPocketPattern { sketch, depth_mm, count, spacing_mm, direction } =>
                 session.create_linear_pocket_pattern(sketch.clone(), *depth_mm, *count, *spacing_mm, *direction),
+            Self::CreateCircularPocketPattern { sketch, depth_mm, count, center } =>
+                session.create_circular_pocket_pattern(sketch.clone(), *depth_mm, *count, *center),
             Self::CreateFillet { edges, radius_mm } =>
                 session.create_fillet_from_references(edges, *radius_mm),
             Self::CreateChamfer { edges, distance_mm } =>
