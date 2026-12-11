@@ -95,4 +95,4 @@ A linear hole pattern is stored as one `LinearPocketPattern` feature instead of 
 
 ### Native circular Pocket Pattern
 
-A circular hole array is stored as one `CircularPocketPattern` node. It persists the seed sketch, count, center and depth; recompute rotates all sketch geometry around the center in equal angular increments. The API exposes parameter read/edit operations, with downstream recompute and rollback on failure. Save/load, feature-tree display, undo/redo and terminal deletion are included. Current scope is a single Body and Global XY plane.
+A circular hole array is stored as one `CircularPocketPattern` node. It persists the seed sketch, count, center and depth; recompute rotates all sketch geometry around the center in equal angular increments. The API exposes parameter read/edit operations, with downstream recompute and rollback on failure. Save/load, feature-tree display, undo/redo and terminal deletion are included. Linear and circular pattern nodes can be chained in either order. Current scope is a single Body and Global XY plane.
