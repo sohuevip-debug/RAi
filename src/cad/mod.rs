@@ -12,7 +12,10 @@ pub mod ezpz_solver;
 pub mod solver;
 pub mod modeling;
 pub mod command;
-pub use modeling::{FeatureDependencyEntry, FeatureDeletionPlan, NativeModelingSession, RectExtrudeParameters};
+pub use modeling::{
+    FeatureDependencyEntry, FeatureDeletionPlan, FeatureTreeEntry, FeatureTreeSnapshot,
+    NativeModelingSession, RectExtrudeParameters,
+};
 pub mod topology;
 
 pub use document::{
