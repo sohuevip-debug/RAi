@@ -220,6 +220,7 @@ impl NativeModelingSession {
         }
         self.edit_datum_plane_transaction(id, |document| {
             document.datum_planes.remove(id);
+            document.datum_plane_attachments.remove(id);
             Ok(())
         })
     }
