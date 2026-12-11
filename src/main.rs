@@ -931,6 +931,7 @@ struct RaiApp {
     native_profile_text: String,
     native_pocket_profile_text: String,
     native_pocket_depth: f64,
+    native_pocket_edit_feature_id: Option<String>,
     native_revolve_profile_text: String,
     native_revolve_axis_x: f64,
     native_revolve_axis_y: f64,
@@ -1020,6 +1021,7 @@ impl RaiApp {
             native_profile_text: "0,0\n80,0\n80,55\n0,55".into(),
             native_pocket_profile_text: "L,-10,-10,10,-10\nL,10,-10,10,10\nL,10,10,-10,10\nL,-10,10,-10,-10".into(),
             native_pocket_depth: 10.0,
+            native_pocket_edit_feature_id: None,
             native_revolve_profile_text: "L,10,0,30,0\nL,30,0,30,20\nL,30,20,10,20\nL,10,20,10,0".into(),
             native_revolve_axis_x: 0.0,
             native_revolve_axis_y: 0.0,
@@ -1402,14 +1404,17 @@ impl RaiApp {
                 return;
             }
         };
-        let result = if self.native_modeling.document.features.len() == 4 {
-            self.native_modeling.edit_pocket(sketch, self.native_pocket_depth)
+        let result = if let Some(feature_id) = self.native_pocket_edit_feature_id.clone() {
+            self.native_modeling.edit_pocket_feature(
+                &cad::FeatureId::new(feature_id), sketch, self.native_pocket_depth,
+            )
         } else {
             self.native_modeling.create_pocket(sketch, self.native_pocket_depth)
         };
         match result {
             Ok(solid) => {
                 self.apply_native_solid(solid);
+                self.native_pocket_edit_feature_id = None;
                 self.current_file = None;
                 self.status = format!(
                     "Pocket 已提交：切除深度 {:.3} mm；当前实体体积 {:.3} mm³",
@@ -1433,6 +1438,7 @@ impl RaiApp {
             return;
         };
         self.native_modifier_edit_feature_id = None;
+        self.native_pocket_edit_feature_id = None;
         let result: Result<&'static str, String> = match feature_id.as_str() {
             "revolve-main" | "sketch-profile" if self.native_modeling.document.features.contains_key(&cad::feature::FeatureId::new("revolve-main")) => (|| {
                 let profile = self.native_modeling.current_profile_text()?;
@@ -1445,23 +1451,28 @@ impl RaiApp {
                 self.native_revolve_angle = angle;
                 Ok("Revolve 参数已载入旋转编辑器")
             })(),
-            "pocket-main" | "z-pocket-sketch" => (|| {
-                self.native_pocket_profile_text = self.native_modeling.current_pocket_profile_text()?;
-                self.native_pocket_depth = self.native_modeling.current_pocket_depth()?;
-                Ok("Pocket 草图与深度已载入 Pocket 编辑器")
-            })(),
             "extrude-main" | "sketch-profile" => (|| {
                 self.native_profile_text = self.native_modeling.current_profile_text()?;
                 self.native_parameters.depth = self.native_modeling.current_extrusion_depth()?;
                 Ok("基础草图与拉伸深度已载入轮廓编辑器")
             })(),
-            _ => match self.native_modeling.modifier_parameter(&cad::FeatureId::new(feature_id.clone())) {
-                Ok(Some((is_fillet, value))) => {
-                    self.native_modifier_edit_feature_id = Some(feature_id.clone());
-                    self.native_modifier_edit_value = value;
-                    Ok(if is_fillet { "圆角参数已载入；提交时将重算全部下游特征" } else { "倒角参数已载入；提交时将重算全部下游特征" })
-                }
-                Ok(None) => Err("该特征当前没有可编辑的参数入口".to_string()),
+            _ => match self.native_modeling.pocket_feature_for_editor(&cad::FeatureId::new(feature_id.clone())) {
+                Ok(Some(pocket_id)) => (|| {
+                    self.native_pocket_profile_text = self.native_modeling.pocket_profile_text(&pocket_id)?;
+                    let (_, depth) = self.native_modeling.pocket_parameters(&pocket_id)?;
+                    self.native_pocket_depth = depth;
+                    self.native_pocket_edit_feature_id = Some(pocket_id.0);
+                    Ok("选中 Pocket 的草图与深度已载入编辑器")
+                })(),
+                Ok(None) => match self.native_modeling.modifier_parameter(&cad::FeatureId::new(feature_id.clone())) {
+                    Ok(Some((is_fillet, value))) => {
+                        self.native_modifier_edit_feature_id = Some(feature_id.clone());
+                        self.native_modifier_edit_value = value;
+                        Ok(if is_fillet { "圆角参数已载入；提交时将重算全部下游特征" } else { "倒角参数已载入；提交时将重算全部下游特征" })
+                    }
+                    Ok(None) => Err("该特征当前没有可编辑的参数入口".to_string()),
+                    Err(error) => Err(error),
+                },
                 Err(error) => Err(error),
             },
         };
@@ -1591,6 +1602,7 @@ impl RaiApp {
                 self.native_revolve_profile_text.clear();
             }
         }
+        self.native_pocket_edit_feature_id = None;
         match self.native_modeling.current_pocket_profile_text() {
             Ok(text) => self.native_pocket_profile_text = text,
             Err(_) => self.native_pocket_profile_text.clear(),
@@ -4040,7 +4052,7 @@ impl eframe::App for RaiApp {
                         ui.label("支持连续添加圆角/倒角；每次提交后需按新实体重新选择边。");
                     });
                     ui.collapsing("Pocket（拉伸切除）", |ui| {
-                        ui.label("独立切除草图：位于全局 XY 平面；系统将切除体放置到实体顶面并沿 -Z 切除。");
+                        ui.label("独立切除草图：位于全局 XY 平面；可在 Extrude/Pocket 末端连续添加；选择特征树中的任意 Pocket 或其草图可编辑对应参数。");
                         ui.add(egui::TextEdit::multiline(&mut self.native_pocket_profile_text)
                             .desired_rows(4)
                             .desired_width(ui.available_width())
@@ -4050,15 +4062,8 @@ impl eframe::App for RaiApp {
                             ui.add(egui::DragValue::new(&mut self.native_pocket_depth)
                                 .speed(0.5).range(0.001..=1_000_000.0).suffix(" mm"));
                             let can_create_or_edit_pocket =
-                                (self.native_modeling.document.features.len() == 2
-                                    && self.native_modeling.document.features.contains_key(
-                                        &cad::FeatureId::new("extrude-main")
-                                    ))
-                                || (self.native_modeling.document.features.len() >= 4
-                                    && self.native_modeling.document.features.len() <= 6
-                                    && self.native_modeling.document.features.contains_key(
-                                        &cad::FeatureId::new("pocket-main")
-                                    ));
+                                self.native_pocket_edit_feature_id.is_some()
+                                || self.native_modeling.can_append_pocket();
                             if ui.add_enabled(
                                 can_create_or_edit_pocket,
                                 egui::Button::new("创建 / 更新 Pocket")
