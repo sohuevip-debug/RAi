@@ -27,7 +27,7 @@ The native modeling session remains the authority for operation-specific validat
 ## Current limitations
 
 - The local prompt grammar supports a rectangular base with a centered circular blind Pocket as a two-command dependency plan, as well as standalone rectangular extrusion and selection-aware Fillet/Chamfer commands.
-- The circular Pocket is intentionally centered on the global origin and uses the current native Pocket capability (one Pocket on the base Sketch → Extrude body). It is not yet a general arbitrary-position hole, threaded hole, countersink, or multi-hole pattern.
+- The prompt planner supports one circular blind Pocket on a rectangular base. Its center can be specified with `孔中心X` / `孔中心Y` (or `center_x` / `center_y`) using explicit units; omitted coordinates default to the global origin. The planner rejects a circle that crosses the rectangular base boundary. The native session still allows only one Pocket on the base Sketch → Extrude body. Threaded holes, countersinks, and multi-hole patterns are not supported.
 - Fillet/Chamfer remain standalone operations on the currently active native B-Rep and require explicit persistent edge references captured from the viewport.
 - There is no connected LLM provider, remote execution, or autonomous apply.
 - A topology-dependent command requires explicit persistent edge references captured from the viewport selection. The planner filters for Edge references and never guesses from transient indices.
