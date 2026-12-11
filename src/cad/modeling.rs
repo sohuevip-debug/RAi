@@ -3206,6 +3206,38 @@ mod tests {
 
 
     #[test]
+    fn sketch_boolean_feature_is_transactional_and_undoable_for_all_operations() {
+        use super::super::feature::BooleanOperation;
+
+        for (operation, expected_volume) in [
+            (BooleanOperation::Union, 156_000.0),
+            (BooleanOperation::Cut, 152_000.0),
+            (BooleanOperation::Common, 2_000.0),
+        ] {
+            let mut session = NativeModelingSession::new();
+            session.create_rectangle_extrusion(RectExtrudeParameters {
+                width: 80.0, height: 55.0, depth: 35.0,
+            }).unwrap();
+            let tool = polygon_sketch(&vec![
+                [70.0, 10.0], [90.0, 10.0], [90.0, 20.0], [70.0, 20.0],
+            ]).unwrap();
+            let result = session.create_boolean_from_sketch(tool, 20.0, operation).unwrap();
+            assert!(result.is_valid());
+            assert!((result.volume() - expected_volume).abs() < 1.0e-5,
+                "{operation:?} volume mismatch: {}", result.volume());
+            assert_eq!(session.document.bodies.len(), 2);
+            assert_eq!(session.document.features[&FeatureId::new("boolean-main")].state, FeatureState::UpToDate);
+            assert!(session.can_undo());
+
+            let undone = session.undo().unwrap().unwrap();
+            assert!((undone.volume() - 154_000.0).abs() < 1.0e-5);
+            assert_eq!(session.document.bodies.len(), 1);
+            let redone = session.redo().unwrap().unwrap();
+            assert!((redone.volume() - expected_volume).abs() < 1.0e-5);
+        }
+    }
+
+    #[test]
     fn deleting_terminal_pocket_removes_owned_sketch_and_restores_extrude_transactionally() {
         let mut session = NativeModelingSession::new();
         let base = session.create_rectangle_extrusion(RectExtrudeParameters {
