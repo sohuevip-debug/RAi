@@ -2306,7 +2306,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
     pub fn open_profile_document(path: &std::path::Path) -> Result<(Self, Solid), String> {
         let json = std::fs::read_to_string(path).map_err(|error| format!("读取 .rai 文件失败：{error}"))?;
         let document = CadDocument::from_json(&json).map_err(|error| error.to_string())?;
-        let session = Self { document, undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
+        let session = Self { document: document.clone(), active_body_id: document.bodies.keys().next().cloned(), undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
         session.validate_supported_document()?;
         let solid = session.rebuild_current_solid()?;
         Ok((session, solid))
@@ -2437,7 +2437,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
     pub fn open(path: &std::path::Path) -> Result<(Self, Solid, RectExtrudeParameters), String> {
         let json = std::fs::read_to_string(path).map_err(|error| format!("读取 .rai 文件失败：{error}"))?;
         let document = CadDocument::from_json(&json).map_err(|error| error.to_string())?;
-        let session = Self { document, undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
+        let session = Self { document: document.clone(), active_body_id: document.bodies.keys().next().cloned(), undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
         session.validate_supported_document()?;
         let parameters = session.current_parameters()?;
         let solid = session.rebuild_current_solid()?;
