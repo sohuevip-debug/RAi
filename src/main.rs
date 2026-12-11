@@ -1407,8 +1407,8 @@ impl RaiApp {
             self.status = "请先在原生特征历史中选择一个特征".into();
             return;
         };
-        let result = match feature_id.as_str() {
-            "revolve-main" => (|| {
+        let result: Result<&'static str, String> = match feature_id.as_str() {
+            "revolve-main" | "sketch-profile" if self.native_modeling.document.features.contains_key(&cad::feature::FeatureId::new("revolve-main")) => (|| {
                 let profile = self.native_modeling.current_profile_text()?;
                 let (axis, angle) = self.native_modeling.current_revolve_parameters()?;
                 self.native_revolve_profile_text = profile;
