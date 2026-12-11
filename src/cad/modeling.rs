@@ -866,7 +866,9 @@ impl NativeModelingSession {
                 }
             }
         }
-        let mut removal_order: Vec<_> = recompute.ordered_features.iter()
+        let mut all_order = recompute.ordered_features.clone();
+        all_order.extend(recompute.skipped_suppressed.iter().cloned());
+        let mut removal_order: Vec<_> = all_order.iter()
             .filter(|id| impacted.contains(*id)).cloned().collect();
         removal_order.reverse();
         Ok(FeatureDeletionPlan {
