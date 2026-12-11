@@ -744,6 +744,15 @@ mod tests {
         assert_eq!(cache.stats(), FeatureOutputCacheStats { hits: 1, misses: 1, retained_outputs: 2 });
         assert!(edited.volume() > second.volume());
 
+        let accepted_stats = cache.stats();
+        let FeatureDefinition::Extrude { distance, .. } =
+            &mut document.features.get_mut(&extrude_id).unwrap().definition else {
+                panic!("expected Extrude definition");
+            };
+        *distance = ParameterValue::Scalar { value: 0.0, unit: ParameterUnit::Millimeter };
+        assert!(recompute_document_with_cache(&document, &mut cache).is_err());
+        assert_eq!(cache.stats(), accepted_stats);
+
         cache.clear();
         assert_eq!(cache.stats(), FeatureOutputCacheStats::default());
     }
