@@ -1,4 +1,4 @@
-use super::request::{LengthUnit, ModelingIntent, ModelingRequest};
+use super::request::{CircularPocketParameters, LengthUnit, ModelingIntent, ModelingRequest};
 use crate::cad::{
     command::{CadCommand, CadPlan},
     feature::{ParameterUnit, ParameterValue, TopologyReference, TopologyReferenceKind},
@@ -98,6 +98,34 @@ pub fn plan_from_text_with_selection(
     let width = dimension_mm(source, &["width", "length", "宽度", "宽"], global_unit, "宽度")?;
     let height = dimension_mm(source, &["height", "高度", "高"], global_unit, "高度")?;
     let depth = dimension_mm(source, &["depth", "thickness", "深度", "厚度", "深", "厚"], global_unit, "深度")?;
+    if let Some(pockets) = parse_numbered_pockets(source, global_unit, width, height, depth)? {
+        let removed_volume: f64 = pockets.iter().map(|hole| std::f64::consts::PI * hole.radius_mm * hole.radius_mm * hole.depth_mm).sum();
+        let volume = width * height * depth - removed_volume;
+        if !volume.is_finite() || volume <= 0.0 { return Err(PlanError::OutOfRange("多孔切除后体积")); }
+        let mut feature_steps = vec![
+            format!("创建 {:.3} × {:.3} mm 矩形底座", width, height),
+            format!("沿 +Z 拉伸 {:.3} mm", depth),
+        ];
+        for (index, hole) in pockets.iter().enumerate() {
+            feature_steps.push(format!("孔 {}：在 ({:.3}, {:.3}) mm 创建半径 {:.3} mm 圆形草图", index + 1, hole.center_x_mm, hole.center_y_mm, hole.radius_mm));
+            feature_steps.push(format!("孔 {}：执行 {:.3} mm 深度 Pocket", index + 1, hole.depth_mm));
+        }
+        return Ok(FeaturePlan {
+            request: ModelingRequest {
+                source_text: source.to_string(),
+                intent: ModelingIntent::RectangularExtrusionWithMultiplePockets {
+                    width_mm: width, height_mm: height, depth_mm: depth, pockets: pockets.clone(),
+                },
+                assumptions: vec![
+                    "按编号顺序创建独立圆形草图，并将每个 Pocket 串联到前一个实体特征。".into(),
+                    "每个圆孔必须完整位于底座边界内；孔之间不得相交或重叠。".into(),
+                    "所有孔均为盲孔；未推断螺纹、沉孔、锪平或配合。".into(),
+                    "体积为解析估算，最终以逐步 OCCT B-Rep 预览为准。".into(),
+                ],
+            },
+            feature_steps, volume_mm3: volume, selected_topology: Vec::new(),
+        });
+    }
     let has_hole = ["开孔半径", "孔半径", "hole radius", "hole_radius"].iter().any(|key| lower.contains(key));
     if has_hole {
         let hole_radius = dimension_mm(source, &["开孔半径", "孔半径", "hole radius", "hole_radius"], global_unit, "开孔半径")?;
@@ -169,6 +197,48 @@ pub fn plan_from_text_with_selection(
         selected_topology: Vec::new(),
     })
 }
+fn parse_numbered_pockets(source: &str, global_unit: Option<LengthUnit>, width: f64, height: f64, base_depth: f64) -> Result<Option<Vec<CircularPocketParameters>>, PlanError> {
+    let lower = source.to_ascii_lowercase();
+    let radius_labels = |index: usize| [format!("孔{index}半径"), format!("hole{index}_radius"), format!("hole_{index}_radius")];
+    let any_numbered = (1..=16).any(|index| radius_labels(index).iter().any(|key| lower.contains(key)));
+    if !any_numbered { return Ok(None); }
+    let mut pockets: Vec<CircularPocketParameters> = Vec::new();
+    for index in 1..=16 {
+        let radius_owned = radius_labels(index);
+        if !radius_owned.iter().any(|key| lower.contains(key)) {
+            if (index + 1..=16).any(|next| radius_labels(next).iter().any(|key| lower.contains(key))) {
+                return Err(PlanError::InvalidNumber("孔编号必须从 1 开始连续排列"));
+            }
+            break;
+        }
+        let radius_refs: Vec<&str> = radius_owned.iter().map(String::as_str).collect();
+        let radius_mm = dimension_mm(source, &radius_refs, global_unit, "孔半径")?;
+        let depth_owned = [format!("孔{index}深度"), format!("孔{index}孔深"), format!("hole{index}_depth"), format!("hole_{index}_depth")];
+        let depth_refs: Vec<&str> = depth_owned.iter().map(String::as_str).collect();
+        let depth_mm = dimension_mm(source, &depth_refs, global_unit, "孔深")?;
+        let x_owned = [format!("孔{index}中心X"), format!("孔{index}X"), format!("hole{index}_center_x"), format!("hole_{index}_x")];
+        let x_refs: Vec<&str> = x_owned.iter().map(String::as_str).collect();
+        let center_x_mm = coordinate_mm(source, &x_refs, global_unit, "孔中心 X")?.ok_or(PlanError::MissingDimension("孔中心 X"))?;
+        let y_owned = [format!("孔{index}中心Y"), format!("孔{index}Y"), format!("hole{index}_center_y"), format!("hole_{index}_y")];
+        let y_refs: Vec<&str> = y_owned.iter().map(String::as_str).collect();
+        let center_y_mm = coordinate_mm(source, &y_refs, global_unit, "孔中心 Y")?.ok_or(PlanError::MissingDimension("孔中心 Y"))?;
+        if radius_mm >= width.min(height) * 0.5 || depth_mm > base_depth { return Err(PlanError::OutOfRange("孔半径或孔深")); }
+        if center_x_mm - radius_mm < -width * 0.5 || center_x_mm + radius_mm > width * 0.5
+            || center_y_mm - radius_mm < -height * 0.5 || center_y_mm + radius_mm > height * 0.5 {
+            return Err(PlanError::OutOfRange("孔必须完整位于底座边界内"));
+        }
+        for previous in &pockets {
+            let dx = center_x_mm - previous.center_x_mm;
+            let dy = center_y_mm - previous.center_y_mm;
+            let minimum = radius_mm + previous.radius_mm;
+            if dx * dx + dy * dy < minimum * minimum { return Err(PlanError::OutOfRange("孔之间不能相交或重叠")); }
+        }
+        pockets.push(CircularPocketParameters { center_x_mm, center_y_mm, radius_mm, depth_mm });
+    }
+    if pockets.len() < 2 { return Err(PlanError::InvalidNumber("编号孔模式至少需要两个孔")); }
+    Ok(Some(pockets))
+}
+
 fn operation_length_mm(source: &str, labels: &[&str], name: &'static str) -> Result<f64, PlanError> {
     let lower = source.to_ascii_lowercase();
     let (index, label) = labels.iter()
@@ -272,6 +342,25 @@ mod tests {
         assert_eq!(preview.steps[0].label, "矩形拉伸");
         assert_eq!(preview.steps[1].label, "Pocket 切除");
         assert_eq!(session.document.features.len(), 0, "isolated preview must not mutate the active document");
+    }
+
+    #[test]
+    fn parses_numbered_non_overlapping_holes_as_serial_pocket_commands() {
+        let plan = plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 孔1X=-20mm 孔1Y=0mm 孔1半径=5mm 孔1深度=10mm 孔2X=20mm 孔2Y=0mm 孔2半径=5mm 孔2深度=15mm").unwrap();
+        let ModelingIntent::RectangularExtrusionWithMultiplePockets { pockets, .. } = &plan.request.intent else { panic!("expected multi-pocket intent"); };
+        assert_eq!(pockets.len(), 2);
+        let commands = plan.to_plan().commands;
+        assert_eq!(commands.len(), 3);
+        assert!(matches!(&commands[1], CadCommand::CreatePocket { depth_mm, .. } if *depth_mm == 10.0));
+        assert!(matches!(&commands[2], CadCommand::CreatePocket { depth_mm, .. } if *depth_mm == 15.0));
+        let preview = plan.to_plan().preview(&NativeModelingSession::new()).unwrap();
+        assert_eq!(preview.steps.len(), 3);
+    }
+
+    #[test]
+    fn rejects_overlapping_or_non_contiguous_numbered_holes() {
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 孔1X=0mm 孔1Y=0mm 孔1半径=8mm 孔1深度=10mm 孔2X=10mm 孔2Y=0mm 孔2半径=8mm 孔2深度=10mm").is_err());
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 孔1X=0mm 孔1Y=0mm 孔1半径=5mm 孔1深度=10mm 孔3X=30mm 孔3Y=0mm 孔3半径=5mm 孔3深度=10mm").is_err());
     }
 
     #[test]
@@ -386,6 +475,30 @@ impl FeaturePlan {
                     depth_mm: *pocket_depth_mm,
                 },
             ],
+            ModelingIntent::RectangularExtrusionWithMultiplePockets { width_mm, height_mm, depth_mm, pockets } => {
+                let mut commands = vec![CadCommand::CreateRectangularExtrusion {
+                    parameters: crate::cad::modeling::RectExtrudeParameters {
+                        width: *width_mm, height: *height_mm, depth: *depth_mm,
+                    },
+                }];
+                for (index, hole) in pockets.iter().enumerate() {
+                    commands.push(CadCommand::CreatePocket {
+                        sketch: SketchDefinition {
+                            plane: SketchPlane::GlobalXy,
+                            entities: vec![SketchEntity {
+                                id: format!("ai-hole-{}", index + 1),
+                                geometry: SketchEntityGeometry::Circle {
+                                    center: [hole.center_x_mm, hole.center_y_mm],
+                                    radius: ParameterValue::Scalar { value: hole.radius_mm, unit: ParameterUnit::Millimeter },
+                                },
+                            }],
+                            constraints: Vec::new(),
+                        },
+                        depth_mm: hole.depth_mm,
+                    });
+                }
+                commands
+            },
             ModelingIntent::FilletSelectedEdges { radius_mm } =>
                 vec![CadCommand::CreateFillet { edges: self.selected_topology.clone(), radius_mm: *radius_mm }],
             ModelingIntent::ChamferSelectedEdges { distance_mm } =>
