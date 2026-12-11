@@ -265,6 +265,37 @@ mod tests {
     }
 
     #[test]
+    fn loft_command_previews_applies_and_undoes_positioned_sections() {
+        use crate::cad::sketch::{SketchEntity, SketchEntityGeometry, SketchPlane};
+        let square = |half: f64| SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![
+                SketchEntity { id: "p0".into(), geometry: SketchEntityGeometry::Line { start: [-half, -half], end: [half, -half] } },
+                SketchEntity { id: "p1".into(), geometry: SketchEntityGeometry::Line { start: [half, -half], end: [half, half] } },
+                SketchEntity { id: "p2".into(), geometry: SketchEntityGeometry::Line { start: [half, half], end: [-half, half] } },
+                SketchEntity { id: "p3".into(), geometry: SketchEntityGeometry::Line { start: [-half, half], end: [-half, -half] } },
+            ],
+            constraints: Vec::new(),
+        };
+        let command = CadCommand::CreateLoft {
+            sections: vec![square(5.0), square(3.0), square(1.5)],
+            offsets: vec![[0.0, 0.0, 0.0], [0.0, 0.0, 5.0], [0.0, 0.0, 10.0]],
+            ruled: false,
+        };
+        let mut session = NativeModelingSession::new();
+        let before = session.document.clone();
+        let preview = command.preview(&session).unwrap();
+        assert_eq!(session.document, before);
+        assert!(preview.volume_mm3 > 0.0);
+        let solid = command.execute(&mut session).unwrap();
+        assert!(solid.is_valid());
+        assert_eq!(session.document.features.len(), 4);
+        assert_eq!(session.document.bodies[&crate::cad::BodyId::new("body-main")].tip, Some(FeatureId::new("loft-main")));
+        assert!(session.undo().unwrap().is_none());
+        assert!(session.document.features.is_empty());
+    }
+
+    #[test]
     fn preview_builds_valid_brep_without_mutating_live_document() {
         let session = NativeModelingSession::new();
         let before = session.document.clone();
