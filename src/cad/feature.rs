@@ -65,9 +65,28 @@ impl ParameterValue {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SketchLocalAxis {
+    pub origin: [f64; 2],
+    pub direction: [f64; 2],
+}
+impl SketchLocalAxis {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.origin.iter().chain(self.direction.iter()).any(|v| !v.is_finite()) {
+            return Err("Sketch-local Revolve axis must contain finite coordinates.".into());
+        }
+        if self.direction[0].hypot(self.direction[1]) <= 1.0e-10 {
+            return Err("Sketch-local Revolve axis direction must not be zero.".into());
+        }
+        Ok(())
+    }
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AxisReference {
     pub origin: [f64; 3],
     pub direction: [f64; 3],
+    /// None preserves legacy world-space axis semantics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sketch_local: Option<SketchLocalAxis>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,6 +199,7 @@ impl FeatureDefinition {
                 if length <= f64::EPSILON {
                     return Err("Revolve axis direction must not be zero.".into());
                 }
+                if let Some(local) = &axis.sketch_local { local.validate()?; }
                 angle.validate_positive("revolve angle")
             }
             Self::Pocket { depth, .. } => depth.validate_positive("pocket depth"),
