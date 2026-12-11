@@ -8,7 +8,7 @@ use std::{
     hash::{Hash, Hasher},
 };
 
-use cadrum::{DVec3, Edge, Face, Frame, Solid};
+use cadrum::{DVec3, Edge, Face, Frame, Solid, SurfaceKind};
 
 use super::{
     document::CadDocument,
@@ -65,7 +65,7 @@ pub trait CadKernel {
         // A through-all cutter extends beyond the complete target bounds so
         // the OCCT Boolean operation cannot leave a residual skin.
         let effective_depth = match extent {
-            PocketExtent::Blind => depth_mm,
+            PocketExtent::Blind | PocketExtent::UpToFace => depth_mm,
             PocketExtent::ThroughAll => diagonal + diagonal.max(1.0) * 1.0e-6,
         };
 
@@ -645,7 +645,7 @@ fn evaluate_pocket(
     inputs: &HashMap<FeatureId, FeatureOutput>,
     kernel: &dyn CadKernel,
 ) -> Result<FeatureOutput, String> {
-    let FeatureDefinition::Pocket { target, profile, depth, extent } = &feature.definition else {
+    let FeatureDefinition::Pocket { target, profile, depth, extent, termination_face } = &feature.definition else {
         return Err(format!("Feature '{}' is not a Pocket.", feature.id.0));
     };
     let depth_mm = match depth {
@@ -665,7 +665,44 @@ fn evaluate_pocket(
         Some(FeatureOutput::Solid(_)) => return Err("Pocket 轮廓输入必须是草图。".into()),
         None => return Err(format!("Pocket 草图 '{}' 尚未求值。", profile.0)),
     };
-    Ok(FeatureOutput::Solid(kernel.pocket_sketch(target_solid, sketch, depth_mm, *extent)?))
+    let (effective_extent, effective_depth) = match extent {
+        PocketExtent::UpToFace => {
+            let reference = termination_face.as_ref().ok_or("Up To Face Pocket 缺少终止面引用。")?;
+            let face = resolve_face_reference(target, target_solid, reference)
+                .map_err(|error| format!("Up To Face 终止面无法解析：{error}"))?;
+            (PocketExtent::Blind, pocket_distance_to_planar_face(target_solid, sketch, &face)?)
+        }
+        other => (*other, depth_mm),
+    };
+    Ok(FeatureOutput::Solid(kernel.pocket_sketch(target_solid, sketch, effective_depth, effective_extent)?))
+}
+
+fn pocket_distance_to_planar_face(target: &Solid, sketch: &SketchDefinition, face: &Face) -> Result<f64, String> {
+    let surface = face.surface().ok_or("Up To Face 终止面无法读取 OCCT 曲面。")?;
+    if surface.kind != SurfaceKind::Plane {
+        return Err("Up To Face 当前仅支持平面终止面；不将曲面近似为平面。".into());
+    }
+    let (origin, _, _, normal) = sketch.plane.frame()?;
+    let mut start = DVec3::from_array(origin);
+    let [minimum, maximum] = target.bounding_box();
+    let mut direction = -DVec3::from_array(normal).normalize();
+    if matches!(&sketch.plane, SketchPlane::GlobalYz | SketchPlane::GlobalZx) {
+        direction = -direction;
+    }
+    if matches!(&sketch.plane, SketchPlane::GlobalXy) {
+        start.z = maximum.z;
+    }
+    let face_normal = surface.axis_z.normalize();
+    if !face_normal.is_finite() || face_normal.length_squared() <= 1.0e-20
+        || direction.dot(face_normal).abs() < 1.0 - 1.0e-7 {
+        return Err("Up To Face 终止面必须与 Pocket 切除方向平行。".into());
+    }
+    let distance = (surface.origin - start).dot(direction);
+    let tolerance = (maximum - minimum).length().max(1.0) * 1.0e-8;
+    if !distance.is_finite() || distance <= tolerance || distance > 1.0e6 {
+        return Err(format!("Up To Face 终止面不在切除方向前方或距离无效：{distance:.6} mm。"));
+    }
+    Ok(distance)
 }
 
 

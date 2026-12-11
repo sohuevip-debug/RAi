@@ -4895,6 +4895,7 @@ impl eframe::App for RaiApp {
                                     match extent {
                                         cad::PocketExtent::Blind => format!("盲孔切除 · 深度：{depth:?}"),
                                         cad::PocketExtent::ThroughAll => "贯穿切除 · 自动贯穿目标实体".to_string(),
+                                        cad::PocketExtent::UpToFace => "面终止切除 · 关联持久面引用".to_string(),
                                     },
                                 cad::FeatureDefinition::LinearPocketPattern { depth, count, spacing, direction, .. } =>
                                     format!("线性阵列：{count} 个 · 间距 {spacing:?} · 深度 {depth:?} · 方向 {direction:?}"),

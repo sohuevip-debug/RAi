@@ -18,6 +18,7 @@ pub enum CadCommand {
     CreateRevolveOnSketchAxis { sketch: SketchDefinition, axis_origin_local: [f64; 2], axis_direction_local: [f64; 2], angle_degrees: f64 },
     CreatePocket { sketch: SketchDefinition, depth_mm: f64 },
     CreateThroughAllPocket { sketch: SketchDefinition },
+    CreatePocketUpToFace { sketch: SketchDefinition, face: TopologyReference },
     CreateLinearPocketPattern { sketch: SketchDefinition, depth_mm: f64, count: u32, spacing_mm: f64, direction: [f64; 2] },
     CreateCircularPocketPattern { sketch: SketchDefinition, depth_mm: f64, count: u32, center: [f64; 2] },
     CreateFillet { edges: Vec<TopologyReference>, radius_mm: f64 },
@@ -41,6 +42,7 @@ impl CadCommand {
             Self::CreateRevolve { .. } | Self::CreateRevolveOnSketchAxis { .. } => "旋转",
             Self::CreatePocket { .. } => "Pocket 切除",
             Self::CreateThroughAllPocket { .. } => "贯穿 Pocket",
+            Self::CreatePocketUpToFace { .. } => "面终止 Pocket",
             Self::CreateLinearPocketPattern { .. } => "线性 Pocket 阵列",
             Self::CreateCircularPocketPattern { .. } => "圆周 Pocket 阵列",
             Self::CreateFillet { .. } => "圆角",
@@ -71,6 +73,8 @@ impl CadCommand {
                 session.create_pocket(sketch.clone(), *depth_mm),
             Self::CreateThroughAllPocket { sketch } =>
                 session.create_through_all_pocket(sketch.clone()),
+            Self::CreatePocketUpToFace { sketch, face } =>
+                session.create_pocket_with_termination_face(sketch.clone(), face.clone()),
             Self::CreateLinearPocketPattern { sketch, depth_mm, count, spacing_mm, direction } =>
                 session.create_linear_pocket_pattern(sketch.clone(), *depth_mm, *count, *spacing_mm, *direction),
             Self::CreateCircularPocketPattern { sketch, depth_mm, count, center } =>

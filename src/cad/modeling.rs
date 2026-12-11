@@ -858,13 +858,38 @@ impl NativeModelingSession {
         self.create_pocket_with_extent(sketch, 1.0, PocketExtent::ThroughAll)
     }
 
+    /// Create a true Up To Face Pocket from a persistent reference on the current Body tip.
+    pub fn create_pocket_up_to_face(&mut self, sketch: SketchDefinition, face_index: usize) -> Result<Solid, String> {
+        let references = self.capture_current_face_references(&[face_index])?;
+        let face = references.into_iter().next().ok_or("未能捕获 Pocket 终止面。")?;
+        self.create_pocket_with_termination_face(sketch, face)
+    }
+
+    pub fn create_pocket_with_termination_face(
+        &mut self, sketch: SketchDefinition, termination_face: TopologyReference,
+    ) -> Result<Solid, String> {
+        let target = self.document.bodies.get(&BodyId::new(BODY_ID))
+            .and_then(|body| body.tip.clone()).ok_or("原生主体没有有效末端实体特征")?;
+        if termination_face.source_feature != target || termination_face.kind != TopologyReferenceKind::Face {
+            return Err("Pocket 终止面必须引用当前 Body 末端的实体面。".into());
+        }
+        self.create_pocket_with_definition(sketch, 1.0, PocketExtent::UpToFace, Some(termination_face))
+    }
+
     fn create_pocket_with_extent(
         &mut self,
         sketch: SketchDefinition,
         depth: f64,
         extent: PocketExtent,
     ) -> Result<Solid, String> {
-        validate_depth(depth)?;
+        self.create_pocket_with_definition(sketch, depth, extent, None)
+    }
+
+    fn create_pocket_with_definition(
+        &mut self, sketch: SketchDefinition, depth: f64, extent: PocketExtent,
+        termination_face: Option<TopologyReference>,
+    ) -> Result<Solid, String> {
+        if extent != PocketExtent::UpToFace { validate_depth(depth)?; }
         let resolved_sketch = self.resolve_sketch_plane(&sketch)?;
         evaluate_profile(&resolved_sketch)?;
         self.validate_supported_document()?;
@@ -900,6 +925,7 @@ impl NativeModelingSession {
                     target: target_id, profile: pocket_sketch_id,
                     depth: ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter },
                     extent,
+                    termination_face,
                 },
                 suppressed: false, state: FeatureState::UpToDate, last_error: None,
             });
@@ -1158,14 +1184,37 @@ impl NativeModelingSession {
             return Err("指定特征不是 Pocket".into());
         };
         let sketch_id = profile.clone();
+        let termination_face = match &pocket_node.definition {
+            FeatureDefinition::Pocket { termination_face, .. } => termination_face.clone(),
+            _ => None,
+        };
         let definition = FeatureDefinition::Pocket {
             target: target.clone(),
             profile: sketch_id.clone(),
             depth: ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter },
             extent,
+            termination_face: if extent == PocketExtent::UpToFace { termination_face } else { None },
         };
         self.edit_feature_definitions(vec![
             (sketch_id, FeatureDefinition::Sketch { sketch }),
+            (pocket_id.clone(), definition),
+        ])
+    }
+
+    /// Atomically retarget an existing Pocket to a persistent termination face.
+    pub fn edit_pocket_termination_face(
+        &mut self, pocket_id: &FeatureId, sketch: SketchDefinition, face: TopologyReference,
+    ) -> Result<Solid, String> {
+        let node = self.document.features.get(pocket_id).ok_or("找不到指定 Pocket 特征")?;
+        let FeatureDefinition::Pocket { target, profile, depth, .. } = &node.definition else {
+            return Err("指定特征不是 Pocket".into());
+        };
+        let definition = FeatureDefinition::Pocket {
+            target: target.clone(), profile: profile.clone(), depth: depth.clone(),
+            extent: PocketExtent::UpToFace, termination_face: Some(face),
+        };
+        self.edit_feature_definitions(vec![
+            (profile.clone(), FeatureDefinition::Sketch { sketch }),
             (pocket_id.clone(), definition),
         ])
     }
@@ -3488,6 +3537,7 @@ mod tests {
                 target: FeatureId::new(EXTRUDE_ID), profile: branch_profile,
                 depth: ParameterValue::Scalar { value: 5.0, unit: ParameterUnit::Millimeter },
                 extent: super::feature::PocketExtent::Blind,
+                termination_face: None,
             },
             suppressed: false, state: FeatureState::UpToDate, last_error: None,
         });

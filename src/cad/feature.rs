@@ -119,6 +119,7 @@ pub enum PocketExtent {
     #[default]
     Blind,
     ThroughAll,
+    UpToFace,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -144,6 +145,9 @@ pub enum FeatureDefinition {
         depth: ParameterValue,
         #[serde(default)]
         extent: PocketExtent,
+        /// Required only for UpToFace; the reference must belong to target.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        termination_face: Option<TopologyReference>,
     },
     LinearPocketPattern { target: FeatureId, profile: FeatureId, depth: ParameterValue, count: u32, spacing: ParameterValue, direction: [f64; 2] },
     CircularPocketPattern { target: FeatureId, profile: FeatureId, depth: ParameterValue, count: u32, center: [f64; 2] },
@@ -203,7 +207,18 @@ impl FeatureDefinition {
                 if let Some(local) = &axis.sketch_local { local.validate()?; }
                 angle.validate_positive("revolve angle")
             }
-            Self::Pocket { depth, .. } => depth.validate_positive("pocket depth"),
+            Self::Pocket { target, depth, extent, termination_face, .. } => {
+                depth.validate_positive("pocket depth")?;
+                match (extent, termination_face) {
+                    (PocketExtent::UpToFace, Some(face))
+                        if face.kind == TopologyReferenceKind::Face
+                            && &face.source_feature == target
+                            && !face.persistent_name.trim().is_empty() => Ok(()),
+                    (PocketExtent::UpToFace, _) => Err("Up To Face Pocket requires a persistent face reference on its target feature.".into()),
+                    (_, Some(_)) => Err("Only Up To Face Pocket may store a termination face.".into()),
+                    (_, None) => Ok(()),
+                }
+            },
             Self::CircularPocketPattern { depth, count, center, .. } => {
                 depth.validate_positive("circular pattern pocket depth")?;
                 if !(2..=128).contains(count) { return Err("Circular Pocket Pattern count must be between 2 and 128.".into()); }
@@ -306,6 +321,7 @@ mod tests {
             profile: FeatureId::new("sketch"),
             depth: ParameterValue::Scalar { value: 1.0, unit: ParameterUnit::Millimeter },
             extent: PocketExtent::ThroughAll,
+            termination_face: None,
         };
         let json = serde_json::to_string(&definition).unwrap();
         let restored: FeatureDefinition = serde_json::from_str(&json).unwrap();
