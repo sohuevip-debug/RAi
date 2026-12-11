@@ -937,6 +937,7 @@ struct RaiApp {
     native_modifier_edit_value: f64,
     native_modifier_edit_feature_id: Option<String>,
     native_selected_feature_id: Option<String>,
+    native_cascade_delete_preview: Option<String>,
 }
 
 impl RaiApp {
@@ -1021,6 +1022,7 @@ impl RaiApp {
             native_modifier_edit_value: 1.0,
             native_modifier_edit_feature_id: None,
             native_selected_feature_id: None,
+            native_cascade_delete_preview: None,
         };
         startup_log("GPU pipelines initialized; empty CAD workspace is ready.");
         app.status = "就绪：请打开模型文件".into();
@@ -1477,6 +1479,30 @@ impl RaiApp {
                 self.log(self.status.clone());
             }
         }
+    }
+
+    fn delete_selected_native_feature_cascade(&mut self, feature_id: &str) {
+        match self.native_modeling.delete_feature_cascade(&cad::FeatureId::new(feature_id)) {
+            Ok(Some(solid)) => {
+                self.apply_native_solid(solid);
+                self.status = format!("已级联删除特征 {feature_id} 及其下游依赖；剩余实体已重算。");
+            }
+            Ok(None) => {
+                self.models.clear();
+                self.face_details_by_model.clear();
+                self.selected_model = None;
+                self.native_selected_edge_indices.clear();
+                self.native_selected_edge_references.clear();
+                self.rebuild_mesh();
+                self.status = format!("已级联删除特征 {feature_id}；原生 Body 已清空。");
+            }
+            Err(error) => {
+                self.status = format!("级联删除失败，原模型保持不变：{error}");
+            }
+        }
+        self.native_selected_feature_id = None;
+        self.current_file = None;
+        self.log(self.status.clone());
     }
 
     fn undo_native_modeling(&mut self) {
@@ -4033,6 +4059,8 @@ impl eframe::App for RaiApp {
 
         let mut load_selected_native_feature = false;
         let mut delete_selected_native_terminal_feature = false;
+        let mut preview_cascade_delete_target: Option<String> = None;
+        let mut confirm_cascade_delete_target: Option<String> = None;
         egui::Panel::left("model_tree")
             .default_size(185.0)
             .min_size(120.0)
@@ -4216,6 +4244,15 @@ impl eframe::App for RaiApp {
                                     format!("布尔操作：{operation:?}"),
                             };
                             ui.label(parameter_text);
+                            if let Ok(graph) = self.native_modeling.feature_dependency_graph() {
+                                if let Some(entry) = graph.iter().find(|entry| entry.id.0 == selected_id) {
+                                    let downstream = entry.downstream.iter().map(|id| {
+                                        self.native_modeling.document.features.get(id)
+                                            .map(|node| node.name.clone()).unwrap_or_else(|| id.0.clone())
+                                    }).collect::<Vec<_>>();
+                                    ui.label(format!("直接下游：{}", if downstream.is_empty() { "无".to_string() } else { downstream.join(" → ") }));
+                                }
+                            }
                             if ui.button("载入到建模编辑器").clicked() {
                                 load_selected_native_feature = true;
                             }
@@ -4234,6 +4271,32 @@ impl eframe::App for RaiApp {
                                 egui::Button::new("删除末端特征")
                             ).on_hover_text("只删除当前 Body 末端；Pocket 会同时删除其专属草图").clicked() {
                                 delete_selected_native_terminal_feature = true;
+                            }
+                            if ui.button("预览级联删除影响").clicked() {
+                                preview_cascade_delete_target = Some(selected_id.clone());
+                            }
+                            if self.native_cascade_delete_preview.as_deref() == Some(selected_id.as_str()) {
+                                if let Ok(preview) = self.native_modeling.plan_feature_cascade_delete(
+                                    &cad::FeatureId::new(selected_id.clone())
+                                ) {
+                                    let names = preview.removal_order.iter().map(|id| {
+                                        self.native_modeling.document.features.get(id)
+                                            .map(|node| node.name.clone()).unwrap_or_else(|| id.0.clone())
+                                    }).collect::<Vec<_>>();
+                                    ui.colored_label(egui::Color32::YELLOW, format!(
+                                        "将删除 {} 个特征：{}{}",
+                                        preview.removal_order.len(), names.join(" → "),
+                                        if preview.removes_entire_body { "；整个原生 Body 将被清空" } else { "" }
+                                    ));
+                                    ui.horizontal(|ui| {
+                                        if ui.button("确认级联删除").clicked() {
+                                            confirm_cascade_delete_target = Some(selected_id.clone());
+                                        }
+                                        if ui.button("取消").clicked() {
+                                            preview_cascade_delete_target = Some(String::new());
+                                        }
+                                    });
+                                }
                             }
                         } else {
                             self.native_selected_feature_id = None;
@@ -4260,6 +4323,13 @@ impl eframe::App for RaiApp {
         }
         if delete_selected_native_terminal_feature {
             self.delete_selected_native_terminal_feature();
+        }
+        if let Some(target) = preview_cascade_delete_target {
+            self.native_cascade_delete_preview = if target.is_empty() { None } else { Some(target) };
+        }
+        if let Some(target) = confirm_cascade_delete_target {
+            self.delete_selected_native_feature_cascade(&target);
+            self.native_cascade_delete_preview = None;
         }
 
         egui::CentralPanel::default().show(ui, |ui| self.draw_viewport(ui));
