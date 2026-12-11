@@ -1490,7 +1490,16 @@ impl RaiApp {
             Ok(None) => {
                 self.models.clear();
                 self.face_details_by_model.clear();
+                self.source_brep = None;
+                self.ir_document = None;
+                self.ir_model_refs.clear();
+                self.ir_model_solids.clear();
+                self.ir_solids_by_geometry.clear();
+                self.ir_exact_geometries.clear();
+                self.model_tree_cache = None;
                 self.selected_model = None;
+                self.selected_face = None;
+                self.selected_edge = None;
                 self.native_selected_edge_indices.clear();
                 self.native_selected_edge_references.clear();
                 self.rebuild_mesh();
