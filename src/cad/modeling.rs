@@ -391,7 +391,8 @@ impl NativeModelingSession {
     pub fn create_revolve(
         &mut self, sketch: SketchDefinition, axis: AxisReference, angle_degrees: f64,
     ) -> Result<Solid, String> {
-        validate_revolve_parameters(&sketch, &axis, angle_degrees)?;
+        let resolved_sketch = self.resolve_sketch_plane(&sketch)?;
+        validate_revolve_parameters(&resolved_sketch, &axis, angle_degrees)?;
         if !self.document.features.is_empty() || !self.document.bodies.is_empty() {
             return Err("当前原生文档已有特征；请新建文档后创建旋转实体".into());
         }
@@ -435,8 +436,9 @@ impl NativeModelingSession {
         axis: AxisReference,
         angle_degrees: f64,
     ) -> Result<Solid, String> {
-        validate_revolve_parameters(&sketch, &axis, angle_degrees)?;
         self.validate_supported_document()?;
+        let resolved_sketch = self.resolve_sketch_plane(&sketch)?;
+        validate_revolve_parameters(&resolved_sketch, &axis, angle_degrees)?;
         let revolve_id = FeatureId::new(REVOLVE_ID);
         let revolve_node = self.document.features.get(&revolve_id)
             .ok_or("当前文档没有可编辑的 Revolve 特征")?;
@@ -2892,6 +2894,32 @@ mod tests {
         };
         let rebuilt = restored.rebuild_current_solid().unwrap();
         assert!((rebuilt.volume() - solid.volume()).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn revolve_accepts_document_datum_plane_sketch_reference() {
+        let mut session = NativeModelingSession::new();
+        session.create_datum_plane(DatumPlane {
+            id: "revolve-datum".into(),
+            name: "旋转基准面".into(),
+            origin: [5.0, 0.0, 7.0],
+            u_axis: [1.0, 0.0, 0.0],
+            v_axis: [0.0, 0.0, 1.0],
+        }).unwrap();
+        let mut sketch = crate::cad::parse_profile_text(
+            "L,10,0,30,0\\nL,30,0,30,20\\nL,30,20,10,20\\nL,10,20,10,0"
+        ).unwrap();
+        sketch.plane = SketchPlane::Datum("revolve-datum".into());
+        let axis = AxisReference {
+            origin: [5.0, 0.0, 7.0],
+            direction: [0.0, 0.0, 1.0],
+        };
+        let solid = session.create_revolve(sketch, axis, 360.0).unwrap();
+        assert!(solid.is_valid());
+        let expected = std::f64::consts::PI * (30.0_f64.powi(2) - 10.0_f64.powi(2)) * 20.0;
+        assert!((solid.volume() - expected).abs() < expected * 1.0e-6);
+        let stored = &session.document.features[&FeatureId::new(SKETCH_ID)].definition;
+        assert!(matches!(stored, FeatureDefinition::Sketch { sketch } if matches!(&sketch.plane, SketchPlane::Datum(id) if id == "revolve-datum")));
     }
 
     #[test]
