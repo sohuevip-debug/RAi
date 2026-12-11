@@ -96,3 +96,8 @@ A linear hole pattern is stored as one `LinearPocketPattern` feature instead of 
 ### Native circular Pocket Pattern
 
 A circular hole array is stored as one `CircularPocketPattern` node. It persists the seed sketch, count, center and depth; recompute rotates all sketch geometry around the center in equal angular increments. The API exposes parameter read/edit operations, with downstream recompute and rollback on failure. Save/load, feature-tree display, undo/redo and terminal deletion are included. Linear and circular pattern nodes can be chained in either order. Current scope is a single Body and Global XY plane.
+
+
+### Native Pattern Feature Inspector
+
+The model-tree inspector exposes editable parameters for selected native Linear Pocket Pattern and Circular Pocket Pattern nodes. Loading a pattern copies its persisted seed sketch and dimensions into an edit draft without mutating the document. The editor supports seed-profile text, pocket depth, and instance count; linear patterns additionally expose spacing and XY direction, while circular patterns expose the XY center. Applying the draft calls the corresponding transactional modeling API, recomputes downstream features, and records undo history. A failed parse, validation, or downstream recompute leaves the original model unchanged. Cancel discards the draft. The editor remains scoped to the existing single-Body XY sketch-pattern implementation; it does not imply arbitrary 3D pattern support.
