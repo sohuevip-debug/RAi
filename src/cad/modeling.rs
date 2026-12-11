@@ -402,6 +402,91 @@ impl NativeModelingSession {
         }
     }
 
+    /// Return the current terminal Fillet/Chamfer feature and its editable scalar parameter.
+    /// Only the Body tip is editable here: changing an earlier modifier could invalidate
+    /// all downstream persistent edge references.
+    pub fn current_terminal_modifier(&self) -> Result<Option<(FeatureId, bool, f64)>, String> {
+        self.validate_supported_document()?;
+        let body = self.document.bodies.get(&BodyId::new(BODY_ID)).ok_or("原生文档缺少主体 Body")?;
+        let Some(tip) = body.tip.as_ref() else { return Ok(None); };
+        let Some(node) = self.document.features.get(tip) else { return Err("主体末端特征不存在".into()); };
+        let parameter = match &node.definition {
+            FeatureDefinition::Fillet { radius, .. } => (true, radius),
+            FeatureDefinition::Chamfer { distance, .. } => (false, distance),
+            _ => return Ok(None),
+        };
+        let value = match parameter.1 {
+            ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => *value,
+            _ => return Err("末端圆角/倒角参数不是有效的毫米数值".into()),
+        };
+        Ok(Some((node.id.clone(), parameter.0, value)))
+    }
+
+    /// Update the terminal modifier parameter without changing its captured edge references.
+    /// The complete dependent feature chain is recomputed before the transaction is committed.
+    pub fn edit_terminal_modifier_parameter(&mut self, value_mm: f64) -> Result<Solid, String> {
+        validate_depth(value_mm)?;
+        let Some((feature_id, is_fillet, _)) = self.current_terminal_modifier()? else {
+            return Err("当前 Body 末端没有可编辑的 Fillet/Chamfer 特征".into());
+        };
+        let before = self.document.clone();
+        let result = (|| {
+            let node = self.document.features.get_mut(&feature_id).ok_or("末端修饰特征不存在")?;
+            match &mut node.definition {
+                FeatureDefinition::Fillet { radius, .. } => {
+                    *radius = ParameterValue::Scalar { value: value_mm, unit: ParameterUnit::Millimeter };
+                    node.name = format!("圆角（R {value_mm:.3} mm）");
+                }
+                FeatureDefinition::Chamfer { distance, .. } => {
+                    *distance = ParameterValue::Scalar { value: value_mm, unit: ParameterUnit::Millimeter };
+                    node.name = format!("倒角（{value_mm:.3} mm）");
+                }
+                _ => return Err("当前末端特征不是 Fillet/Chamfer".into()),
+            }
+            node.state = FeatureState::Dirty;
+            node.last_error = None;
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.validate_supported_document()?;
+            let solid = self.rebuild_current_solid()?;
+            Ok(solid)
+        })();
+        match result {
+            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
+            Err(error) => { self.document = before; Err(error) }
+        }
+    }
+
+    /// Remove only the terminal modifier. This preserves the validity of all earlier
+    /// feature dependencies and restores the Body tip to the removed feature's source.
+    pub fn delete_terminal_modifier(&mut self) -> Result<Solid, String> {
+        let Some((feature_id, _, _)) = self.current_terminal_modifier()? else {
+            return Err("当前 Body 末端没有可删除的 Fillet/Chamfer 特征".into());
+        };
+        let before = self.document.clone();
+        let result = (|| {
+            let node = self.document.features.get(&feature_id).ok_or("末端修饰特征不存在")?;
+            let source = match &node.definition {
+                FeatureDefinition::Fillet { source, .. } | FeatureDefinition::Chamfer { source, .. } => source.clone(),
+                _ => return Err("当前末端特征不是 Fillet/Chamfer".into()),
+            };
+            let body = self.document.bodies.get_mut(&BodyId::new(BODY_ID)).ok_or("原生文档缺少主体 Body")?;
+            if body.tip.as_ref() != Some(&feature_id) {
+                return Err("只能删除当前 Body 末端的圆角/倒角，不能删除中间特征".into());
+            }
+            body.tip = Some(source);
+            self.document.features.remove(&feature_id);
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.validate_supported_document()?;
+            self.rebuild_current_solid()
+        })();
+        match result {
+            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
+            Err(error) => { self.document = before; Err(error) }
+        }
+    }
+
     fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Result<(), String> {
         use std::collections::HashSet;
         if edges.is_empty() {
