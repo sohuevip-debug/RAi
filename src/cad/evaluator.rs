@@ -11,8 +11,8 @@ use std::{
 use cadrum::{DVec3, Edge, Face, Frame, Solid, SurfaceKind};
 
 use super::{
-    document::{BodyId, CadDocument},
-    feature::{BooleanOperation, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, PocketExtent},
+    document::CadDocument,
+    feature::{BodyId, BooleanOperation, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, PocketExtent},
     profile::{build_profile_edges, build_profile_edges_on_plane, evaluate_profile},
     sketch::{SketchDefinition, SketchEntityGeometry, SketchPlane},
     topology::{resolve_edge_references, resolve_face_reference},
