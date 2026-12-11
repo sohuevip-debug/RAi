@@ -323,3 +323,12 @@ the plane; edits participate in Undo/Redo and rebuild the affected model.
 Datum planes are currently document construction objects rather than
 solid-producing FeatureNodes. Plane-to-plane expressions, attachment to
 faces/edges, and fully associative reference geometry remain future work.
+
+
+### Datum Plane construction tree projection
+
+- Document-owned Datum Planes now have a deterministic construction-tree projection with stable IDs, display names, ordering, and the Sketch feature IDs that reference each plane.
+- The canonical FeatureTreeSnapshot carries these construction rows separately from solid-producing FeatureNodes. This keeps construction geometry visible without polluting the OCCT solid recompute graph or pretending a datum plane is a B-Rep feature.
+- The desktop model-history panel displays a dedicated “构造几何” group and the number of Sketch consumers for each plane, including documents that contain construction planes before a solid Body exists.
+- Datum Plane create/update invalidation now targets only Sketches that reference the edited plane instead of marking every datum-based Sketch dirty. IDs and labels are bounded and reject control characters.
+- Datum Plane rows are currently read-only in the tree; selection, inline rename, attachment expressions, and topology-attached references remain follow-up work. No build or tests were run.
