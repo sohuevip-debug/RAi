@@ -26,8 +26,10 @@ The native modeling session remains the authority for operation-specific validat
 
 ## Current limitations
 
-- The local prompt grammar supports rectangular extrusion and selection-aware Fillet/Chamfer commands. It does not yet compose a new base solid and topology-dependent modifiers in one prompt; modifiers operate on the currently active native B-Rep.
+- The local prompt grammar supports a rectangular base with a centered circular blind Pocket as a two-command dependency plan, as well as standalone rectangular extrusion and selection-aware Fillet/Chamfer commands.
+- The circular Pocket is intentionally centered on the global origin and uses the current native Pocket capability (one Pocket on the base Sketch → Extrude body). It is not yet a general arbitrary-position hole, threaded hole, countersink, or multi-hole pattern.
+- Fillet/Chamfer remain standalone operations on the currently active native B-Rep and require explicit persistent edge references captured from the viewport.
 - There is no connected LLM provider, remote execution, or autonomous apply.
 - A topology-dependent command requires explicit persistent edge references captured from the viewport selection. The planner filters for Edge references and never guesses from transient indices.
 - Multi-step batch application is failure-atomic, while undo remains per native feature operation rather than one grouped undo record.
-- Parser tests were added for missing-selection rejection, explicit Fillet/Chamfer selection, and unit conversion. No build or test has been run for this milestone.
+- Parser tests cover unit conversion, invalid Pocket dimensions, the two-command extrusion→Pocket plan, and selection-aware Fillet/Chamfer. The Pocket test also authors an isolated two-step B-Rep preview assertion. No build or test has been run for this milestone.
