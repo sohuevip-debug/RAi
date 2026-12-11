@@ -241,6 +241,34 @@ mod tests {
     }
 
     #[test]
+    fn generic_sketch_extrusion_command_previews_and_applies_exact_circle_profile() {
+        use crate::cad::sketch::{SketchEntity, SketchEntityGeometry, SketchPlane};
+        let sketch = SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![SketchEntity {
+                id: "circle-profile".into(),
+                geometry: super::super::sketch::SketchEntityGeometry::Circle {
+                    center: [0.0, 0.0],
+                    radius: super::super::feature::ParameterValue::Scalar {
+                        value: 12.0,
+                        unit: super::super::feature::ParameterUnit::Millimeter,
+                    },
+                },
+            }],
+            constraints: Vec::new(),
+        };
+        let command = CadCommand::CreateSketchExtrusion { sketch, depth_mm: 30.0 };
+        let mut session = NativeModelingSession::new();
+        let preview = command.preview(&session).unwrap();
+        let expected = std::f64::consts::PI * 12.0_f64.powi(2) * 30.0;
+        assert!((preview.volume_mm3 - expected).abs() < expected * 1.0e-7);
+        let solid = command.execute(&mut session).unwrap();
+        assert!(solid.is_valid());
+        assert_eq!(session.document.features.len(), 2);
+        assert!(session.undo().unwrap().is_none());
+    }
+
+    #[test]
     fn failed_later_step_rolls_back_the_entire_plan() {
         let mut session = NativeModelingSession::new();
         let before = session.clone();
