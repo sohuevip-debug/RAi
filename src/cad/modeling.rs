@@ -1865,6 +1865,21 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         }
         let mut visited = std::collections::HashSet::new();
         let mut used_tools = std::collections::HashSet::new();
+        let validate_edges = |edges: &[TopologyReference], source: &FeatureId| -> Result<(), String> {
+            if edges.is_empty() {
+                return Err("Fillet/Chamfer 至少需要一条边引用。".into());
+            }
+            let mut unique = std::collections::HashSet::new();
+            for edge in edges {
+                if edge.kind != TopologyReferenceKind::Edge || &edge.source_feature != source {
+                    return Err("Fillet/Chamfer 边引用必须来自其直接上游实体特征。".into());
+                }
+                if !unique.insert(edge.persistent_name.as_str()) {
+                    return Err("Fillet/Chamfer 边引用不能重复。".into());
+                }
+            }
+            Ok(())
+        };
         loop {
             let next: Vec<_> = operation_nodes.iter().copied().filter(|node| {
                 source_of(&node.definition).is_some_and(|source| source == &chain_tip)
@@ -1916,10 +1931,10 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
                     }
                 }
                 FeatureDefinition::Fillet { source, radius, edges } => {
-                    if self.document.features.get(source).is_none_or(|node| node.body != primary_body.id) {
+                    if self.document.features.get(source).map_or(true, |node| node.body != primary_body.id) {
                         return Err("Fillet 必须引用主 Body 的前一步实体。".into());
                     }
-                    validate_modifier_references_for_source(edges, source)?;
+                    validate_edges(edges, source)?;
                     match radius {
                         ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
                             if value.is_finite() && *value > 0.0 => {}
