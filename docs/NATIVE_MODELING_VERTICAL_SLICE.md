@@ -300,3 +300,26 @@ normal. This is an explicit placed frame, not yet a document-owned Datum Plane
 feature: named datum references still require a persistent datum object,
 dependency edges, edit propagation, and lifecycle support. Pocket, Revolve,
 Sweep, and Loft retain their existing supported-placement guards.
+
+
+## Document-owned Datum Planes
+
+Native documents now persist construction planes in a dedicated
+`datum_planes` collection. Each plane has a stable string ID, display name,
+world-space origin, and orthonormal local X/Y axes; its positive normal is
+derived as X × Y. The collection is omitted from JSON when empty, and older
+documents without the field continue to deserialize.
+
+A sketch may reference a plane with `SketchPlane::Datum(id)`. Document
+validation rejects missing references and invalid frames. During recompute,
+the sketch's local geometry is resolved through the referenced plane before
+it reaches the OCCT kernel. The resolved frame participates in the sketch
+cache fingerprint, so changing a datum plane invalidates the sketch and its
+downstream feature outputs rather than reusing stale OCCT geometry.
+
+`NativeModelingSession` now exposes transactional create, update, and delete
+operations for datum planes. Deletion is refused while any sketch references
+the plane; edits participate in Undo/Redo and rebuild the affected model.
+Datum planes are currently document construction objects rather than
+solid-producing FeatureNodes. Plane-to-plane expressions, attachment to
+faces/edges, and fully associative reference geometry remain future work.
