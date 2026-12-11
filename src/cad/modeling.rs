@@ -2413,6 +2413,81 @@ impl NativeModelingSession {
         }
     }
 
+    /// Suppress or restore a terminal solid modifier without deleting its history.
+    /// The current implementation deliberately refuses intermediate features: downstream
+    /// dependency rewrites require a true graph-bypass operation, not a boolean flag.
+    pub fn set_feature_suppressed(
+        &mut self,
+        feature_id: &FeatureId,
+        suppressed: bool,
+    ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
+        let node = self.document.features.get(feature_id)
+            .ok_or_else(|| format!("找不到特征：{}", feature_id.0))?;
+        if node.suppressed == suppressed {
+            return self.current_body_solids();
+        }
+        let body_id = node.body.clone();
+        let predecessor = match &node.definition {
+            FeatureDefinition::Pocket { target, .. }
+            | FeatureDefinition::LinearPocketPattern { target, .. }
+            | FeatureDefinition::CircularPocketPattern { target, .. }
+            | FeatureDefinition::Boolean { target, .. } => target.clone(),
+            FeatureDefinition::Fillet { source, .. }
+            | FeatureDefinition::Chamfer { source, .. }
+            | FeatureDefinition::Shell { source, .. } => source.clone(),
+            _ => return Err("目前仅支持末端 Pocket/阵列/Boolean/Fillet/Chamfer/Shell 的抑制与恢复。".into()),
+        };
+        if self.document.features.values().any(|candidate| {
+            candidate.id != *feature_id
+                && candidate.definition.dependencies().iter().any(|dependency| dependency == feature_id)
+        }) {
+            return Err("该特征仍有下游依赖；为避免破坏 Feature Tree，当前版本只允许抑制末端特征。".into());
+        }
+        let body = self.document.bodies.get(&body_id)
+            .ok_or_else(|| format!("特征所属 Body 不存在：{}", body_id.0))?;
+        if suppressed {
+            if body.tip.as_ref() != Some(feature_id) {
+                return Err("只能抑制所属 Body 当前 Tip 特征。".into());
+            }
+            let predecessor_node = self.document.features.get(&predecessor)
+                .ok_or_else(|| format!("找不到前序实体特征：{}", predecessor.0))?;
+            if predecessor_node.suppressed
+                || matches!(predecessor_node.definition, FeatureDefinition::Sketch { .. })
+            {
+                return Err("前序依赖不是可用的实体特征，拒绝抑制。".into());
+            }
+        } else if body.tip.as_ref() != Some(&predecessor) {
+            return Err("恢复前要求 Body Tip 仍指向该特征的前序实体；文档已发生后续建模变更。".into());
+        }
+
+        let before = self.document.clone();
+        let result = (|| {
+            self.document.features.get_mut(feature_id)
+                .ok_or_else(|| format!("找不到特征：{}", feature_id.0))?
+                .suppressed = suppressed;
+            self.document.bodies.get_mut(&body_id)
+                .ok_or_else(|| format!("Body 不存在：{}", body_id.0))?
+                .tip = Some(if suppressed { predecessor } else { feature_id.clone() });
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            let solids = self.rebuild_current_body_solids()?;
+            self.mark_recomputed_features()?;
+            Ok(solids)
+        })();
+        match result {
+            Ok(solids) => {
+                self.undo.push(before);
+                self.redo.clear();
+                Ok(solids)
+            }
+            Err(error) => {
+                self.document = before;
+                self.output_cache.borrow_mut().clear();
+                Err(error)
+            }
+        }
+    }
+
     /// Rename a native history node without changing its stable identity or geometry.
     /// The operation is revisioned and undoable, and the new label is persisted in the
     /// document rather than being a UI-only alias.
