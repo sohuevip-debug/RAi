@@ -102,8 +102,8 @@ pub fn plan_from_text_with_selection(
     if has_hole {
         let hole_radius = dimension_mm(source, &["开孔半径", "孔半径", "hole radius", "hole_radius"], global_unit, "开孔半径")?;
         let pocket_depth = dimension_mm(source, &["孔深", "切除深度", "pocket depth", "pocket_depth"], global_unit, "孔深")?;
-        let hole_center_x = coordinate_mm(source, &["孔中心x", "孔心x", "center x", "center_x", "hole center x", "hole_center_x"], "孔中心 X")?.unwrap_or(0.0);
-        let hole_center_y = coordinate_mm(source, &["孔中心y", "孔心y", "center y", "center_y", "hole center y", "hole_center_y"], "孔中心 Y")?.unwrap_or(0.0);
+        let hole_center_x = coordinate_mm(source, &["孔中心x", "孔心x", "center x", "center_x", "hole center x", "hole_center_x"], global_unit, "孔中心 X")?.unwrap_or(0.0);
+        let hole_center_y = coordinate_mm(source, &["孔中心y", "孔心y", "center y", "center_y", "hole center y", "hole_center_y"], global_unit, "孔中心 Y")?.unwrap_or(0.0);
         if hole_radius >= width.min(height) * 0.5 {
             return Err(PlanError::OutOfRange("开孔半径（必须小于底座短边的一半）"));
         }
@@ -184,7 +184,7 @@ fn operation_length_mm(source: &str, labels: &[&str], name: &'static str) -> Res
     if number_len == 0 { return Err(PlanError::InvalidNumber(name)); }
     let value = tail[..number_len].trim().parse::<f64>().map_err(|_| PlanError::InvalidNumber(name))?;
     if !value.is_finite() || value <= 0.0 { return Err(PlanError::OutOfRange(name)); }
-    let unit = LengthUnit::parse_suffix(tail[number_len..].trim_start())
+    let unit = LengthUnit::parse_suffix(tail[number_len..].trim_start()).or(global_unit)
         .ok_or(PlanError::MissingUnit(name))?;
     let mm = unit.to_mm(value);
     if !mm.is_finite() || mm <= 0.0 || mm > 1_000_000.0 { return Err(PlanError::OutOfRange(name)); }
@@ -199,7 +199,7 @@ fn parse_global_unit(text: &str) -> Option<LengthUnit> {
     }
     None
 }
-fn coordinate_mm(source: &str, labels: &[&str], name: &'static str) -> Result<Option<f64>, PlanError> {
+fn coordinate_mm(source: &str, labels: &[&str], global_unit: Option<LengthUnit>, name: &'static str) -> Result<Option<f64>, PlanError> {
     let lower = source.to_ascii_lowercase();
     let Some((index, label)) = labels.iter()
         .filter_map(|label| lower.find(&label.to_ascii_lowercase()).map(|index| (index, *label)))
@@ -296,6 +296,14 @@ mod tests {
         assert!(matches!(&sketch.entities[0].geometry,
             SketchEntityGeometry::Circle { center, .. } if *center == [15.0, -10.0]));
         assert!(plan.feature_steps.iter().any(|step| step.contains("(15.000, -10.000)")));
+    }
+
+    #[test]
+    fn pocket_center_uses_declared_global_unit_and_accepts_negative_coordinates() {
+        let plan = plan_from_text("单位=cm 长方体 宽=8 高=6 深=2 开孔半径=0.8 孔深=1.2 孔中心X=1.5 孔中心Y=-1").unwrap();
+        assert!(matches!(&plan.request.intent,
+            ModelingIntent::RectangularExtrusionWithCircularPocket { hole_center_x_mm, hole_center_y_mm, .. }
+                if *hole_center_x_mm == 15.0 && *hole_center_y_mm == -10.0));
     }
 
     #[test]
