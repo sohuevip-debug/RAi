@@ -2921,6 +2921,52 @@ mod tests {
     }
 
     #[test]
+    fn up_to_face_pocket_terminates_at_selected_planar_occt_face_and_roundtrips() {
+        let mut session = NativeModelingSession::new();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 80.0, height: 50.0, depth: 30.0,
+        }).unwrap();
+        let solid = session.rebuild_current_solid().unwrap();
+        let [minimum, _maximum] = solid.bounding_box();
+        let bottom_face_index = solid.iter_face().enumerate().find_map(|(index, face)| {
+            let surface = face.surface()?;
+            (surface.kind == cadrum::SurfaceKind::Plane
+                && (surface.origin.z - minimum.z).abs() < 1.0e-6
+                && surface.axis_z.z.abs() > 0.999_999)
+                .then_some(index)
+        }).expect("box bottom planar face");
+        let sketch = SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![SketchEntity {
+                id: "cut".into(),
+                geometry: SketchEntityGeometry::Circle {
+                    center: [0.0, 0.0],
+                    radius: ParameterValue::Scalar { value: 4.0, unit: ParameterUnit::Millimeter },
+                },
+            }],
+            constraints: Vec::new(),
+        };
+        let cut = session.create_pocket_up_to_face(sketch, bottom_face_index).unwrap();
+        assert!(cut.is_valid());
+        assert!(cut.volume() < base.volume());
+        let pocket_id = session.document.bodies[&BodyId::new(BODY_ID)].tip.clone().unwrap();
+        assert_eq!(session.pocket_extent(&pocket_id).unwrap(), PocketExtent::UpToFace);
+        assert!(session.pocket_termination_face(&pocket_id).unwrap().is_some());
+
+        let json = session.document.to_json().unwrap();
+        let restored = NativeModelingSession {
+            document: CadDocument::from_json(&json).unwrap(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            output_cache: RefCell::new(super::super::evaluator::FeatureOutputCache::default()),
+        };
+        let rebuilt = restored.rebuild_current_solid().unwrap();
+        assert!((rebuilt.volume() - cut.volume()).abs() < 1.0e-5);
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - base.volume()).abs() < 1.0e-5);
+    }
+
+    #[test]
     fn shell_is_a_native_occt_feature_with_persistent_opening_face_and_history() {
         let mut session = NativeModelingSession::new();
         let base = session.create_rectangle_extrusion(RectExtrudeParameters {
