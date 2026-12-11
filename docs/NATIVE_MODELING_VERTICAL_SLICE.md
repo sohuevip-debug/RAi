@@ -199,3 +199,11 @@ The cache is process-local and uses a versioned in-process fingerprint; it is no
 - Initial supported input is deliberately explicit: a closed GlobalXY profile plus an ordered, connected GlobalXY polyline path. Unsupported datum planes, arc/curve path segments, disconnected paths, and non-Sketch inputs fail with actionable errors rather than being approximated.
 - The produced result is checked for valid B-Rep topology and finite positive volume. Evaluator contract fingerprint was bumped to invalidate stale cached outputs.
 - A regression test covers a two-segment polyline sweep. This is evaluator/kernel support only: a dedicated transactional creation command, arbitrary datum-plane transforms, curved paths, and Loft remain follow-up work. Tests have not been executed; no build or test was run.
+
+### Sweep command and transaction lifecycle
+
+- Added `CadCommand::CreateSweep`, so Sweep now uses the same isolated preview/apply plan boundary as other native modeling commands.
+- `NativeModelingSession::create_sweep` records two independent Sketch features and one terminal Sweep feature in a native Body, recomputes through the OCCT-backed evaluator, and commits only after a valid solid is returned.
+- Undo restores the pre-command document; failed validation or recompute restores the original document without adding an undo entry.
+- This first creation command intentionally targets an empty document and one Body. It does not silently append to or replace an existing solid chain. The current path contract remains connected straight segments on GlobalXY; curved spines, datum transforms, and adding Sweep into arbitrary existing Body histories remain future work.
+- Added a command-level regression test for preview isolation, apply, Body Tip, and undo. Tests have not been executed; no build or test was run.
