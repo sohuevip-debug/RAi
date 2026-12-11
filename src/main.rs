@@ -4618,7 +4618,9 @@ impl eframe::App for RaiApp {
                         ModelTreeAction::Select(_) | ModelTreeAction::Focus(_) => {}
                     }
                 }
-                if !self.native_modeling.document.features.is_empty() {
+                if !self.native_modeling.document.features.is_empty()
+                    || !self.native_modeling.document.datum_planes.is_empty()
+                {
                     ui.separator();
                     section_header(ui, "原生特征历史", |ui| {
                         ui.label(egui::RichText::new(format!("Rev {}", self.native_modeling.document.revision)).weak().size(10.0));
@@ -4654,6 +4656,21 @@ impl eframe::App for RaiApp {
                                     self.native_selected_feature_id = Some(entry.id.0.clone());
                                 }
                             }
+                        }
+                    }
+                    let construction_planes = self.native_modeling.datum_plane_tree_entries();
+                    if !construction_planes.is_empty() {
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new("构造几何").weak().size(10.0));
+                        for plane in construction_planes {
+                            let consumers = plane.referenced_sketches.len();
+                            ui.horizontal(|ui| {
+                                ui.label("▱");
+                                ui.label(&plane.name);
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.label(egui::RichText::new(format!("{consumers} 草图引用")).weak().size(10.0));
+                                });
+                            });
                         }
                     }
                     if let Some(selected_id) = self.native_selected_feature_id.clone() {
