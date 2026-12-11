@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use crate::cad::feature::BooleanOperation;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -39,6 +40,7 @@ pub struct LoftSectionParameters {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ModelingIntent {
     LoftedRectangularSections { sections: Vec<LoftSectionParameters>, ruled: bool },
+    RectangularExtrusionWithBooleanTool { width_mm: f64, height_mm: f64, depth_mm: f64, tool_width_mm: f64, tool_height_mm: f64, tool_depth_mm: f64, tool_center_x_mm: f64, tool_center_y_mm: f64, operation: BooleanOperation },
     RectangularExtrusion { width_mm: f64, height_mm: f64, depth_mm: f64 },
     CircularExtrusion { radius_mm: f64, depth_mm: f64 },
     RectangularExtrusionWithCircularPocket {
