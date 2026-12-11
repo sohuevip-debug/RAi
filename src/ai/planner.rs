@@ -24,7 +24,7 @@ impl std::fmt::Display for PlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::EmptyRequest => write!(f, "请输入建模需求。"),
-            Self::UnsupportedIntent => write!(f, "当前解析器支持长方体拉伸、中心圆形盲孔 Pocket，以及基于显式边选择的圆角/倒角。"),
+            Self::UnsupportedIntent => write!(f, "当前解析器支持长方体拉伸、指定位置的单孔或编号多孔盲孔 Pocket，以及基于显式边选择的圆角/倒角。"),
             Self::MissingTopologySelection => write!(f, "请先在视口选择一个或多个原生实体边，再生成圆角/倒角计划；不允许自动猜测边。"),
             Self::MissingDimension(n) => write!(f, "缺少尺寸：{n}。请使用“宽=80mm 高=55mm 深=35mm”格式。"),
             Self::MissingUnit(n) => write!(f, "{n}未声明单位。请为每个尺寸写明 mm、cm 或 m；RAi 不会猜测单位。"),
@@ -97,7 +97,7 @@ pub fn plan_from_text_with_selection(
     let global_unit = parse_global_unit(&lower);
     let width = dimension_mm(source, &["width", "length", "宽度", "宽"], global_unit, "宽度")?;
     let height = dimension_mm(source, &["height", "高度", "高"], global_unit, "高度")?;
-    let depth = dimension_mm(source, &["depth", "thickness", "深度", "厚度", "深", "厚"], global_unit, "深度")?;
+    let depth = dimension_mm(source, &["base depth", "extrusion depth", "底座深度", "拉伸深度", "depth", "thickness", "深=", "深:", "厚度", "厚"], global_unit, "深度")?;
     if let Some(pockets) = parse_numbered_pockets(source, global_unit, width, height, depth)? {
         let removed_volume: f64 = pockets.iter().map(|hole| std::f64::consts::PI * hole.radius_mm * hole.radius_mm * hole.depth_mm).sum();
         let volume = width * height * depth - removed_volume;
@@ -200,17 +200,29 @@ pub fn plan_from_text_with_selection(
 fn parse_numbered_pockets(source: &str, global_unit: Option<LengthUnit>, width: f64, height: f64, base_depth: f64) -> Result<Option<Vec<CircularPocketParameters>>, PlanError> {
     let lower = source.to_ascii_lowercase();
     let radius_labels = |index: usize| [format!("孔{index}半径"), format!("hole{index}_radius"), format!("hole_{index}_radius")];
-    let any_numbered = (1..=16).any(|index| radius_labels(index).iter().any(|key| lower.contains(key)));
+    let any_field = |index: usize| {
+        let keys = [
+            format!("孔{index}x"), format!("孔{index}中心x"), format!("孔{index}y"), format!("孔{index}中心y"),
+            format!("孔{index}半径"), format!("孔{index}深度"), format!("孔{index}孔深"),
+            format!("hole{index}_x"), format!("hole_{index}_x"), format!("hole{index}_center_x"),
+            format!("hole{index}_y"), format!("hole_{index}_y"), format!("hole{index}_center_y"),
+            format!("hole{index}_radius"), format!("hole_{index}_radius"),
+            format!("hole{index}_depth"), format!("hole_{index}_depth"),
+        ];
+        keys.iter().any(|key| lower.contains(key))
+    };
+    let any_numbered = (1..=99).any(any_field);
     if !any_numbered { return Ok(None); }
+    if (17..=99).any(any_field) { return Err(PlanError::OutOfRange("多孔数量（最多 16 个）")); }
     let mut pockets: Vec<CircularPocketParameters> = Vec::new();
     for index in 1..=16 {
-        let radius_owned = radius_labels(index);
-        if !radius_owned.iter().any(|key| lower.contains(key)) {
-            if (index + 1..=16).any(|next| radius_labels(next).iter().any(|key| lower.contains(key))) {
+        if !any_field(index) {
+            if (index + 1..=16).any(any_field) {
                 return Err(PlanError::InvalidNumber("孔编号必须从 1 开始连续排列"));
             }
             break;
         }
+        let radius_owned = radius_labels(index);
         let radius_refs: Vec<&str> = radius_owned.iter().map(String::as_str).collect();
         let radius_mm = dimension_mm(source, &radius_refs, global_unit, "孔半径")?;
         let depth_owned = [format!("孔{index}深度"), format!("孔{index}孔深"), format!("hole{index}_depth"), format!("hole_{index}_depth")];
