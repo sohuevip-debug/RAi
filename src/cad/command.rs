@@ -22,6 +22,7 @@ pub enum CadCommand {
     CreateCircularPocketPattern { sketch: SketchDefinition, depth_mm: f64, count: u32, center: [f64; 2] },
     CreateFillet { edges: Vec<TopologyReference>, radius_mm: f64 },
     CreateChamfer { edges: Vec<TopologyReference>, distance_mm: f64 },
+    CreateShell { faces: Vec<TopologyReference>, thickness_mm: f64 },
     CreateBooleanFromSketch { tool_sketch: SketchDefinition, tool_depth_mm: f64, operation: BooleanOperation },
     CreateSweep { profile: SketchDefinition, path: SketchDefinition },
     CreateLoft { sections: Vec<SketchDefinition>, offsets: Vec<[f64; 3]>, ruled: bool },
@@ -42,6 +43,7 @@ impl CadCommand {
             Self::CreateCircularPocketPattern { .. } => "圆周 Pocket 阵列",
             Self::CreateFillet { .. } => "圆角",
             Self::CreateChamfer { .. } => "倒角",
+            Self::CreateShell { .. } => "抽壳",
             Self::CreateBooleanFromSketch { .. } => "布尔运算",
             Self::CreateSweep { .. } => "扫掠",
             Self::CreateLoft { .. } => "放样",
@@ -73,6 +75,7 @@ impl CadCommand {
                 session.create_fillet_from_references(edges, *radius_mm),
             Self::CreateChamfer { edges, distance_mm } =>
                 session.create_chamfer_from_references(edges, *distance_mm),
+            Self::CreateShell { faces, thickness_mm } => session.create_shell_from_references(faces, *thickness_mm),
             Self::CreateBooleanFromSketch { tool_sketch, tool_depth_mm, operation } =>
                 session.create_boolean_from_sketch(tool_sketch.clone(), *tool_depth_mm, *operation),
             Self::CreateSweep { profile, path } =>
