@@ -1785,6 +1785,18 @@ impl RaiApp {
             self.status = "正在加载模型，请稍候".into();
             return;
         }
+        // Release the previous import's exact IR/OCCT ownership before starting
+        // another loader. Keep the old display meshes visible while the new file
+        // is parsed, but do not retain two full source documents or stale solids.
+        self.ir_document = None;
+        self.ir_model_refs.clear();
+        self.ir_model_solids.clear();
+        self.ir_solids_by_geometry.clear();
+        self.ir_exact_geometries.clear();
+        self.source_brep = None;
+        for model in &mut self.models {
+            model.solid = None;
+        }
         self.current_file = Some(path.clone());
         let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
         if extension == "rvt" || extension == "rvm" || extension == "nwd" || extension == "nwc" || extension == "vue" || extension == "glb" || extension == "ipt" || extension == "iam" {
@@ -2015,9 +2027,9 @@ impl RaiApp {
         for (index, imported) in consumed_models.into_iter().enumerate() {
             total_triangles += imported.mesh.indices.len() / 3;
             ir_model_refs.push(imported.identity);
-            vertex_cache.push(Self::build_model_vertices(
-                &imported.mesh, index, None, None, None, &[], None
-            ));
+            // Defer CPU vertex conversion to rebuild_gpu_scene's per-frame budget.
+            // Large interchange files must not monopolize the UI thread at import completion.
+            vertex_cache.push((Vec::new(), Vec::new()));
             imported_models.push(ModelItem {
                 hierarchy: imported.hierarchy,
                 hierarchy_keys: imported.hierarchy_keys,
@@ -2116,7 +2128,8 @@ impl RaiApp {
         let hybrid_mapped_triangles = self.ir_exact_geometries.iter()
             .filter_map(|item| item.hybrid_mapping)
             .map(|mapping| mapping.mapped_triangles).sum::<usize>();
-        self.dirty_models = vec![false; self.meshes.len()];
+        // Empty CPU caches are populated progressively by rebuild_gpu_scene.
+        self.dirty_models = vec![true; self.meshes.len()];
         self.gpu_dirty_models = vec![true; self.meshes.len()];
         self.total_triangles = total_triangles;
         self.visible_triangles = self.models.iter().zip(self.meshes.iter())
@@ -2294,8 +2307,19 @@ impl RaiApp {
             }
             Err(mpsc::TryRecvError::Empty) => {
                 if let Some(started) = self.loading_started {
-                    let elapsed = started.elapsed().as_secs_f32();
-                    self.status = format!("后台渐进加载中… {:.1}s", elapsed);
+                    let elapsed = started.elapsed();
+                    // A parser/OCCT call that produces no message for three minutes
+                    // must not leave pending_load latched forever. Dropping the
+                    // receiver lets a late worker exit harmlessly on its next send.
+                    if elapsed > Duration::from_secs(180) {
+                        self.pending_load = None;
+                        self.loading_path = None;
+                        self.loading_started = None;
+                        self.status = "后台加载超过 180 秒无任何消息，已释放加载状态；可以重新打开模型".into();
+                        self.log(self.status.clone());
+                    } else {
+                        self.status = format!("后台渐进加载中… {:.1}s", elapsed.as_secs_f32());
+                    }
                 }
                 ctx.request_repaint_after(Duration::from_millis(50));
             }
@@ -2698,9 +2722,22 @@ impl RaiApp {
             self.gpu_dirty_models = vec![true; self.meshes.len()];
         }
 
+        // Bound CPU vertex conversion per frame. Importing thousands of placed
+        // meshes must not freeze the viewport while every cache is rebuilt at once.
+        const VERTEX_BUILD_MODELS_PER_FRAME: usize = 256;
+        const VERTEX_BUILD_TRIANGLE_BUDGET: usize = 1_000_000;
+        let mut built_models = 0usize;
+        let mut built_triangles = 0usize;
+        let mut build_budget_exhausted = false;
         for model_index in 0..self.meshes.len() {
             if !self.dirty_models[model_index] {
                 continue;
+            }
+            if built_models >= VERTEX_BUILD_MODELS_PER_FRAME
+                || built_triangles >= VERTEX_BUILD_TRIANGLE_BUDGET
+            {
+                build_budget_exhausted = true;
+                break;
             }
             let mesh = &self.meshes[model_index];
             self.model_vertex_cache[model_index] = if self.models.get(model_index).is_some_and(|model| model.visible) {
@@ -2708,6 +2745,9 @@ impl RaiApp {
             } else {
                 (Vec::new(), Vec::new())
             };
+            built_models += 1;
+            built_triangles = built_triangles.saturating_add(mesh.indices.len() / 3);
+            self.dirty_models[model_index] = false;
         }
 
         let mut grid_lines = Vec::<GpuVertex>::new();
@@ -2783,10 +2823,11 @@ impl RaiApp {
             &mut self.gpu_dirty_models,
             grid_update,
         );
-        self.dirty_models.fill(false);
+        // CPU dirty flags are cleared individually as each model is built.
+        // Models skipped by the budget remain dirty and continue next frame.
         self.grid_dirty = false;
-        self.geometry_dirty = uploads_remaining;
-        self.render_dirty = uploads_remaining;
+        self.geometry_dirty = uploads_remaining || build_budget_exhausted;
+        self.render_dirty = uploads_remaining || build_budget_exhausted;
         self.last_aspect = aspect;
     }
 
