@@ -24,7 +24,7 @@ impl std::fmt::Display for PlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::EmptyRequest => write!(f, "请输入建模需求。"),
-            Self::UnsupportedIntent => write!(f, "当前解析器支持长方体拉伸、单孔/编号多孔、线性/圆周孔阵列盲孔 Pocket，以及基于显式边选择的圆角/倒角。"),
+            Self::UnsupportedIntent => write!(f, "当前解析器支持长方体拉伸、圆孔/孔阵列、精确圆弧长圆孔盲孔 Pocket，以及基于显式边选择的圆角/倒角。"),
             Self::MissingTopologySelection => write!(f, "请先在视口选择一个或多个原生实体边，再生成圆角/倒角计划；不允许自动猜测边。"),
             Self::MissingDimension(n) => write!(f, "缺少尺寸：{n}。请使用“宽=80mm 高=55mm 深=35mm”格式。"),
             Self::MissingUnit(n) => write!(f, "{n}未声明单位。请为每个尺寸写明 mm、cm 或 m；RAi 不会猜测单位。"),
@@ -276,7 +276,7 @@ fn parse_slot_pocket(
     let slot_length_mm = dimension_mm(source, &["长圆孔长度", "槽总长", "总长", "slot_length"], global_unit, "长圆孔总长度")?;
     let slot_width_mm = dimension_mm(source, &["长圆孔宽度", "槽宽", "slot_width"], global_unit, "长圆孔宽度")?;
     let slot_depth_mm = dimension_mm(source, &["槽深", "长圆孔深度", "slot_depth", "pocket depth"], global_unit, "长圆孔 Pocket 深度")?;
-    if slot_width_mm > slot_length_mm || slot_depth_mm > base_depth {
+    if slot_width_mm >= slot_length_mm || slot_depth_mm > base_depth {
         return Err(PlanError::OutOfRange("长圆孔长度、宽度或深度"));
     }
     let center_x_mm = coordinate_mm(source, &["槽中心x", "长圆孔中心x", "slot_center_x"], global_unit, "长圆孔中心 X")?.unwrap_or(0.0);
@@ -680,7 +680,7 @@ mod tests {
         assert_eq!(commands.len(), 2);
         let CadCommand::CreatePocket { sketch, .. } = &commands[1] else { panic!("expected slot Pocket"); };
         assert_eq!(sketch.entities.len(), 4);
-        assert!(sketch.entities.iter().any(|entity| matches!(entity.geometry, SketchEntityGeometry::Arc { .. })));
+        assert!(sketch.entities.iter().any(|entity| matches!(&entity.geometry, SketchEntityGeometry::Arc { .. })));
         let preview = plan.to_plan().preview(&NativeModelingSession::new()).unwrap();
         assert_eq!(preview.steps.len(), 2);
     }
@@ -696,6 +696,7 @@ mod tests {
     #[test]
     fn rejects_invalid_or_out_of_bounds_slot_pockets() {
         assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 长圆孔长度=8mm 长圆孔宽度=10mm 槽深=5mm").is_err());
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 长圆孔长度=10mm 长圆孔宽度=10mm 槽深=5mm").is_err());
         assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 长圆孔长度=40mm 长圆孔宽度=10mm 槽深=35mm").is_err());
         assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 长圆孔长度=40mm 长圆孔宽度=10mm 槽深=5mm 槽中心X=40mm 槽中心Y=0mm").is_err());
         assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 长圆孔长度=40mm 长圆孔宽度=10mm 槽深=5mm 槽方向角=30").is_err());
