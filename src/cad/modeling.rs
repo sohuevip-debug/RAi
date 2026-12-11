@@ -693,6 +693,39 @@ impl NativeModelingSession {
         }
     }
 
+    /// Rename a native history node without changing its stable identity or geometry.
+    /// The operation is revisioned and undoable, and the new label is persisted in the
+    /// document rather than being a UI-only alias.
+    pub fn rename_feature(&mut self, feature_id: &FeatureId, name: &str) -> Result<(), String> {
+        let normalized = name.trim();
+        if normalized.is_empty() {
+            return Err("特征名称不能为空。".into());
+        }
+        if normalized.chars().count() > 128 {
+            return Err("特征名称不能超过 128 个字符。".into());
+        }
+        if normalized.chars().any(char::is_control) {
+            return Err("特征名称不能包含控制字符。".into());
+        }
+        let node = self.document.features.get(feature_id)
+            .ok_or_else(|| format!("找不到待重命名特征：{}", feature_id.0))?;
+        if node.name == normalized {
+            return Ok(());
+        }
+        let before = self.document.clone();
+        self.document.features.get_mut(feature_id)
+            .ok_or_else(|| format!("找不到待重命名特征：{}", feature_id.0))?
+            .name = normalized.to_owned();
+        self.document.revision = self.document.revision.saturating_add(1);
+        if let Err(error) = self.document.validate() {
+            self.document = before;
+            return Err(error.to_string());
+        }
+        self.undo.push(before);
+        self.redo.clear();
+        Ok(())
+    }
+
     /// Build a deterministic Feature Tree read model from the validated native
     /// graph. Shared sketch dependencies remain explicit edges instead of being
     /// duplicated into fake tree nodes.
@@ -2400,6 +2433,26 @@ mod tests {
         assert!(result.is_err());
         assert_eq!(session.document, before);
         assert!(!session.can_undo());
+    }
+
+    #[test]
+    fn feature_rename_is_persisted_revisioned_and_undoable() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 15.0, depth: 10.0,
+        }).unwrap();
+        let id = FeatureId::new(SKETCH_ID);
+        let revision = session.document.revision;
+        session.rename_feature(&id, "主轮廓草图").unwrap();
+        assert_eq!(session.document.features[&id].name, "主轮廓草图");
+        assert_eq!(session.document.revision, revision + 1);
+        assert_eq!(session.feature_tree_snapshot().unwrap().entries[0].name, "主轮廓草图");
+        assert!(session.rename_feature(&id, "  ").is_err());
+        assert_eq!(session.document.features[&id].name, "主轮廓草图");
+        session.undo().unwrap();
+        assert_ne!(session.document.features[&id].name, "主轮廓草图");
+        session.redo().unwrap();
+        assert_eq!(session.document.features[&id].name, "主轮廓草图");
     }
 
     #[test]
