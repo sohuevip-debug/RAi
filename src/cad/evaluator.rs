@@ -8,7 +8,7 @@ use std::{
     hash::{Hash, Hasher},
 };
 
-use cadrum::{DVec3, Edge, Solid};
+use cadrum::{DVec3, Edge, Frame, Solid};
 
 use super::{
     document::CadDocument,
@@ -52,6 +52,8 @@ pub trait CadKernel {
     fn chamfer_edges(&self, source: &Solid, edges: &[Edge], distance_mm: f64) -> Result<Solid, String>;
 
     fn boolean_solids(&self, target: &Solid, tool: &Solid, operation: BooleanOperation) -> Result<Solid, String>;
+
+    fn sweep_sketches(&self, profile: &SketchDefinition, path: &SketchDefinition) -> Result<Solid, String>;
 }
 
 /// Current local OCCT adapter, implemented through RAi's cadrum dependency.
@@ -204,6 +206,50 @@ impl CadKernel for CadrumKernel {
         }
         Ok(result)
     }
+    fn sweep_sketches(&self, profile: &SketchDefinition, path: &SketchDefinition) -> Result<Solid, String> {
+        if !matches!(profile.plane, super::sketch::SketchPlane::GlobalXy)
+            || !matches!(path.plane, super::sketch::SketchPlane::GlobalXy) {
+            return Err("当前 Sweep 首版仅支持 GlobalXY 草图；请先建立明确的基准面变换。".into());
+        }
+        let profile_data = evaluate_profile(profile)?;
+        let profile_edges = build_profile_edges(&profile_data)?;
+        let mut path_edges = Vec::new();
+        for entity in &path.entities {
+            let SketchEntityGeometry::Line { start, end } = &entity.geometry else {
+                return Err(format!("Sweep 路径暂只接受有序直线段；实体 '{}' 不是直线。", entity.id));
+            };
+            if start == end { return Err("Sweep 路径不能包含零长度线段。".into()); }
+            path_edges.push(Edge::line(
+                DVec3::new(start[0], start[1], 0.0),
+                DVec3::new(end[0], end[1], 0.0),
+            ).map_err(|error| format!("OCCT Sweep 路径边生成失败：{error:?}"))?);
+        }
+        if path_edges.is_empty() { return Err("Sweep 路径至少需要一条直线段。".into()); }
+        for pair in path.entities.windows(2) {
+            let (SketchEntityGeometry::Line { end: previous, .. }, SketchEntityGeometry::Line { start: next, .. }) =
+                (&pair[0].geometry, &pair[1].geometry) else { unreachable!() };
+            let tolerance = previous[0].hypot(previous[1]).max(next[0].hypot(next[1])).max(1.0) * 1.0e-8;
+            if (previous[0] - next[0]).hypot(previous[1] - next[1]) > tolerance {
+                return Err("Sweep 路径直线段必须按顺序首尾相接。".into());
+            }
+        }
+        let (start, end) = match &path.entities[0].geometry {
+            SketchEntityGeometry::Line { start, end } => (*start, *end),
+            _ => unreachable!(),
+        };
+        let tangent = DVec3::new(end[0] - start[0], end[1] - start[1], 0.0).normalize();
+        let start_point = DVec3::new(start[0], start[1], 0.0);
+        let aligned_profile: Vec<Edge> = profile_edges.into_iter()
+            .map(|edge| edge.align_z(tangent, start_point).translate(start_point))
+            .collect();
+        let result = Solid::sweep(&aligned_profile, &path_edges, Frame::Torsion)
+            .map_err(|error| format!("OCCT Sweep 失败：{error:?}"))?
+            .color("#8aa9c9");
+        if !result.is_valid() || !result.volume().is_finite() || result.volume() <= 0.0 {
+            return Err("OCCT Sweep 未产生有效的正体积 B-Rep。".into());
+        }
+        Ok(result)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -217,6 +263,7 @@ enum FeatureEvaluatorKind {
     Fillet,
     Chamfer,
     Boolean,
+    Sweep,
 }
 
 type Evaluator = fn(
@@ -249,6 +296,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
         registry.register(FeatureEvaluatorKind::Fillet, evaluate_fillet);
         registry.register(FeatureEvaluatorKind::Chamfer, evaluate_chamfer);
         registry.register(FeatureEvaluatorKind::Boolean, evaluate_boolean);
+        registry.register(FeatureEvaluatorKind::Sweep, evaluate_sweep);
         registry
     }
 
@@ -282,6 +330,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                 FeatureDefinition::Fillet { .. } => FeatureEvaluatorKind::Fillet,
                 FeatureDefinition::Chamfer { .. } => FeatureEvaluatorKind::Chamfer,
                 FeatureDefinition::Boolean { .. } => FeatureEvaluatorKind::Boolean,
+                FeatureDefinition::Sweep { .. } => FeatureEvaluatorKind::Sweep,
                 _ => return Err(format!(
                     "Feature '{}' has no registered native evaluator yet.", feature.id.0
                 )),
@@ -440,7 +489,7 @@ fn feature_fingerprint(
     )).map_err(|error| format!("无法生成特征缓存指纹：{error}"))?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     // Bump this whenever evaluator semantics or the OCCT adapter contract changes.
-    3u32.hash(&mut hasher);
+    4u32.hash(&mut hasher);
     definition.hash(&mut hasher);
     for dependency in feature.definition.dependencies() {
         dependency.hash(&mut hasher);
@@ -598,6 +647,27 @@ fn rotate_pattern_sketch(source: &SketchDefinition, center: [f64; 2], angle: f64
         }
     }
     sketch
+}
+
+fn evaluate_sweep(
+    feature: &FeatureNode,
+    inputs: &HashMap<FeatureId, FeatureOutput>,
+    kernel: &dyn CadKernel,
+) -> Result<FeatureOutput, String> {
+    let FeatureDefinition::Sweep { profile, path } = &feature.definition else {
+        return Err(format!("Feature '{}' is not a Sweep.", feature.id.0));
+    };
+    let profile_sketch = match inputs.get(profile) {
+        Some(FeatureOutput::Sketch(sketch)) => sketch,
+        Some(FeatureOutput::Solid(_)) => return Err("Sweep 截面输入必须是草图。".into()),
+        None => return Err(format!("Sweep 截面草图 '{}' 尚未求值。", profile.0)),
+    };
+    let path_sketch = match inputs.get(path) {
+        Some(FeatureOutput::Sketch(sketch)) => sketch,
+        Some(FeatureOutput::Solid(_)) => return Err("Sweep 路径输入必须是草图。".into()),
+        None => return Err(format!("Sweep 路径草图 '{}' 尚未求值。", path.0)),
+    };
+    Ok(FeatureOutput::Solid(kernel.sweep_sketches(profile_sketch, path_sketch)?))
 }
 
 fn evaluate_boolean(
