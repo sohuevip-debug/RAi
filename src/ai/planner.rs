@@ -118,9 +118,9 @@ pub fn plan_from_text_with_selection(
                     width_mm: width, height_mm: height, depth_mm: depth, pockets: pockets.clone(),
                 },
                 assumptions: vec![
-                    format!("{pattern_label}按确定性几何公式展开为 {} 个独立圆形 Sketch 和串联 Pocket 特征。", pockets.len()),
+                    if pattern_label == "线性孔阵列" { format!("{pattern_label}保存为一个原生 Pattern 特征，参数驱动 {} 个实例。", pockets.len()) } else { format!("{pattern_label}当前展开为 {} 个独立圆形 Sketch 和串联 Pocket 特征。", pockets.len()) },
                     "阵列生成的每个孔都必须完整位于底座边界内，且孔之间不得相交或重叠。".into(),
-                    "阵列目前是展开式特征历史，不是尚未实现的原生 Pattern 参数特征；每个孔可独立编辑。".into(),
+                    if pattern_label == "线性孔阵列" { "线性阵列保存种子草图、数量、间距和方向；重算时按参数重新生成全部实例。".into() } else { "圆周阵列当前仍为展开式特征历史，每个孔可独立编辑；尚未实现原生圆周 Pattern。".into() },
                     "所有孔均为盲孔；未推断螺纹、沉孔、锪平或配合。最终几何以隔离 OCCT B-Rep 预览为准。".into(),
                 ],
             },
@@ -769,15 +769,18 @@ mod tests {
     use super::*;
     use crate::cad::modeling::NativeModelingSession;
     #[test]
-    fn parses_linear_hole_pattern_into_independent_serial_pockets() {
+    fn parses_linear_hole_pattern_into_one_native_pattern_feature() {
         let plan = plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 线性孔阵列 数量=4 间距=20mm 方向=X 起点X=-30mm 起点Y=0mm 孔半径=4mm 孔深=12mm").unwrap();
-        let ModelingIntent::RectangularExtrusionWithMultiplePockets { pockets, .. } = &plan.request.intent else { panic!("expected expanded pattern pockets"); };
+        let ModelingIntent::RectangularExtrusionWithMultiplePockets { pockets, .. } = &plan.request.intent else { panic!("expected typed linear pattern parameters"); };
         assert_eq!(pockets.len(), 4);
         assert_eq!(pockets.iter().map(|hole| hole.center_x_mm).collect::<Vec<_>>(), vec![-30.0, -10.0, 10.0, 30.0]);
-        assert_eq!(plan.to_plan().commands.len(), 5);
+        let commands = plan.to_plan().commands;
+        assert_eq!(commands.len(), 2);
+        assert!(matches!(&commands[1], CadCommand::CreateLinearPocketPattern { count: 4, spacing_mm, direction, .. } if *spacing_mm == 20.0 && *direction == [1.0, 0.0]));
         let preview = plan.to_plan().preview(&NativeModelingSession::new()).unwrap();
-        assert_eq!(preview.steps.len(), 5);
-        assert!(plan.request.assumptions.iter().any(|line| line.contains("展开式特征历史")));
+        assert_eq!(preview.steps.len(), 2);
+        assert_eq!(preview.steps[1].label, "线性 Pocket 阵列");
+        assert!(plan.request.assumptions.iter().any(|line| line.contains("原生 Pattern")));
     }
 
     #[test]
@@ -1143,21 +1146,45 @@ impl FeaturePlan {
                         width: *width_mm, height: *height_mm, depth: *depth_mm,
                     },
                 }];
-                for (index, hole) in pockets.iter().enumerate() {
-                    commands.push(CadCommand::CreatePocket {
+                if self.request.source_text.to_ascii_lowercase().contains("线性孔阵列")
+                    || self.request.source_text.to_ascii_lowercase().contains("linear hole pattern") {
+                    let first = pockets.first().expect("validated linear pattern is non-empty");
+                    let second = pockets.get(1).expect("validated linear pattern has at least two instances");
+                    let dx = second.center_x_mm - first.center_x_mm;
+                    let dy = second.center_y_mm - first.center_y_mm;
+                    let spacing_mm = dx.hypot(dy);
+                    commands.push(CadCommand::CreateLinearPocketPattern {
                         sketch: SketchDefinition {
                             plane: SketchPlane::GlobalXy,
                             entities: vec![SketchEntity {
-                                id: format!("ai-hole-{}", index + 1),
+                                id: "ai-linear-pattern-seed".into(),
                                 geometry: SketchEntityGeometry::Circle {
-                                    center: [hole.center_x_mm, hole.center_y_mm],
-                                    radius: ParameterValue::Scalar { value: hole.radius_mm, unit: ParameterUnit::Millimeter },
+                                    center: [first.center_x_mm, first.center_y_mm],
+                                    radius: ParameterValue::Scalar { value: first.radius_mm, unit: ParameterUnit::Millimeter },
                                 },
                             }],
                             constraints: Vec::new(),
                         },
-                        depth_mm: hole.depth_mm,
+                        depth_mm: first.depth_mm, count: pockets.len() as u32, spacing_mm,
+                        direction: [dx / spacing_mm, dy / spacing_mm],
                     });
+                } else {
+                    for (index, hole) in pockets.iter().enumerate() {
+                        commands.push(CadCommand::CreatePocket {
+                            sketch: SketchDefinition {
+                                plane: SketchPlane::GlobalXy,
+                                entities: vec![SketchEntity {
+                                    id: format!("ai-hole-{}", index + 1),
+                                    geometry: SketchEntityGeometry::Circle {
+                                        center: [hole.center_x_mm, hole.center_y_mm],
+                                        radius: ParameterValue::Scalar { value: hole.radius_mm, unit: ParameterUnit::Millimeter },
+                                    },
+                                }],
+                                constraints: Vec::new(),
+                            },
+                            depth_mm: hole.depth_mm,
+                        });
+                    }
                 }
                 commands
             },
