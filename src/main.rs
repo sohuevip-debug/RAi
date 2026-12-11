@@ -1715,6 +1715,50 @@ impl RaiApp {
         }
     }
 
+    fn commit_native_pattern_create(&mut self, circular: bool) {
+        let Some(body_id) = self.native_modeling.active_body_id().cloned() else {
+            self.status = "请先激活一个已有实体的 Body；阵列必须依附于实体 Tip。".into();
+            self.log(self.status.clone());
+            return;
+        };
+        let sketch = match cad::parse_profile_text(&self.native_pattern_profile_text) {
+            Ok(sketch) => sketch,
+            Err(error) => {
+                self.status = format!("阵列种子草图解析失败：{error}");
+                self.log(self.status.clone());
+                return;
+            }
+        };
+        let result = if circular {
+            self.native_modeling.create_circular_pocket_pattern_on_body(
+                &body_id, sketch, self.native_pattern_depth, self.native_pattern_count,
+                [self.native_pattern_center_x, self.native_pattern_center_y],
+            )
+        } else {
+            self.native_modeling.create_linear_pocket_pattern_on_body(
+                &body_id, sketch, self.native_pattern_depth, self.native_pattern_count,
+                self.native_pattern_spacing,
+                [self.native_pattern_direction_x, self.native_pattern_direction_y],
+            )
+        };
+        match result {
+            Ok(_) => match self.native_modeling.current_body_solids() {
+                Ok(solids) => {
+                    self.apply_native_body_solids(solids);
+                    self.current_file = None;
+                    self.status = if circular {
+                        "圆周 Pocket 阵列已创建：种子草图与阵列特征已写入当前 Body Feature Tree。".into()
+                    } else {
+                        "线性 Pocket 阵列已创建：种子草图与阵列特征已写入当前 Body Feature Tree。".into()
+                    };
+                }
+                Err(error) => self.status = format!("阵列已提交，但刷新 Body 实体失败：{error}"),
+            },
+            Err(error) => self.status = format!("阵列创建失败，原模型保持不变：{error}"),
+        }
+        self.log(self.status.clone());
+    }
+
     fn commit_native_pattern_edit(&mut self) {
         let Some(feature_id) = self.native_pattern_edit_feature_id.clone() else {
             self.status = "请先载入一个线性或圆周阵列特征".into();
@@ -4528,6 +4572,40 @@ impl eframe::App for RaiApp {
                             egui::Button::new("创建 / 更新 Pocket")
                         ).clicked() { action = 9; }
                     });
+                    ui.collapsing("Pocket 阵列（当前 Body）", |ui| {
+                        ui.label("先激活一个已有实体的 Body；种子草图为 XY 平面闭合轮廓，阵列直接写入当前 Body 的原生特征历史。");
+                        ui.add(egui::TextEdit::multiline(&mut self.native_pattern_profile_text)
+                            .desired_rows(3).desired_width(ui.available_width())
+                            .hint_text("L,-5,-5,5,-5\nL,5,-5,5,5\nL,5,5,-5,5\nL,-5,5,-5,-5"));
+                        ui.horizontal(|ui| {
+                            ui.label("切除深度");
+                            ui.add(egui::DragValue::new(&mut self.native_pattern_depth).speed(0.5).range(0.001..=1.0e6).suffix(" mm"));
+                            ui.label("数量");
+                            ui.add(egui::DragValue::new(&mut self.native_pattern_count).range(2..=128));
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("线性间距");
+                            ui.add(egui::DragValue::new(&mut self.native_pattern_spacing).speed(0.5).range(0.001..=1.0e6).suffix(" mm"));
+                            ui.label("方向 X/Y");
+                            ui.add(egui::DragValue::new(&mut self.native_pattern_direction_x).speed(0.05));
+                            ui.add(egui::DragValue::new(&mut self.native_pattern_direction_y).speed(0.05));
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("圆周中心 X/Y");
+                            ui.add(egui::DragValue::new(&mut self.native_pattern_center_x).speed(0.5).suffix(" mm"));
+                            ui.add(egui::DragValue::new(&mut self.native_pattern_center_y).speed(0.5).suffix(" mm"));
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.add_enabled(self.native_modeling.active_body_id()
+                                .and_then(|id| self.native_modeling.document.bodies.get(id))
+                                .and_then(|body| body.tip.as_ref()).is_some(),
+                                egui::Button::new("创建线性阵列")).clicked() { action = 20; }
+                            if ui.add_enabled(self.native_modeling.active_body_id()
+                                .and_then(|id| self.native_modeling.document.bodies.get(id))
+                                .and_then(|body| body.tip.as_ref()).is_some(),
+                                egui::Button::new("创建圆周阵列")).clicked() { action = 21; }
+                        });
+                    });
                     ui.separator();
                     egui::Grid::new("rai_native_extrude_parameters")
                         .num_columns(2)
@@ -4635,6 +4713,8 @@ impl eframe::App for RaiApp {
                 17 => self.commit_native_sweep(),
                 18 => self.commit_native_loft(),
                 19 => self.commit_native_empty_body(),
+                20 => self.commit_native_pattern_create(false),
+                21 => self.commit_native_pattern_create(true),
                 _ => {}
             }
         }
