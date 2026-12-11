@@ -54,6 +54,8 @@ pub trait CadKernel {
     fn boolean_solids(&self, target: &Solid, tool: &Solid, operation: BooleanOperation) -> Result<Solid, String>;
 
     fn sweep_sketches(&self, profile: &SketchDefinition, path: &SketchDefinition) -> Result<Solid, String>;
+
+    fn loft_sketches(&self, profiles: &[SketchDefinition], offsets: &[[f64; 3]], ruled: bool) -> Result<Solid, String>;
 }
 
 /// Current local OCCT adapter, implemented through RAi's cadrum dependency.
@@ -250,6 +252,40 @@ impl CadKernel for CadrumKernel {
         }
         Ok(result)
     }
+    fn loft_sketches(&self, profiles: &[SketchDefinition], offsets: &[[f64; 3]], ruled: bool) -> Result<Solid, String> {
+        if profiles.len() < 2 || profiles.len() != offsets.len() {
+            return Err("Loft 至少需要两个截面，并且每个截面必须有一个定位偏移。".into());
+        }
+        let mut sections: Vec<Vec<Edge>> = Vec::with_capacity(profiles.len());
+        for (index, (sketch, offset)) in profiles.iter().zip(offsets).enumerate() {
+            if !matches!(&sketch.plane, super::sketch::SketchPlane::GlobalXy) {
+                return Err(format!("Loft 截面 {} 当前必须位于 GlobalXY 基准面。", index + 1));
+            }
+            let evaluated = evaluate_profile(sketch)
+                .map_err(|error| format!("Loft 截面 {} 无效：{error}", index + 1))?;
+            let translation = DVec3::from_array(*offset);
+            if !translation.is_finite() {
+                return Err(format!("Loft 截面 {} 的定位偏移不是有限数值。", index + 1));
+            }
+            let edges = build_profile_edges(&evaluated)?
+                .into_iter()
+                .map(|edge| edge.translate(translation))
+                .collect();
+            sections.push(edges);
+        }
+        if offsets.windows(2).any(|pair| {
+            (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]).hypot(pair[1][2] - pair[0][2]) <= 1.0e-9
+        }) {
+            return Err("相邻 Loft 截面不能位于相同位置。".into());
+        }
+        let solid = Solid::loft(&sections, ruled)
+            .map_err(|error| format!("OCCT Loft 失败：{error:?}"))?
+            .color("#8aa9c9");
+        if !solid.is_valid() || !solid.volume().is_finite() || solid.volume() <= 0.0 {
+            return Err("OCCT Loft 未产生有效的正体积 B-Rep。".into());
+        }
+        Ok(solid)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -264,6 +300,7 @@ enum FeatureEvaluatorKind {
     Chamfer,
     Boolean,
     Sweep,
+    Loft,
 }
 
 type Evaluator = fn(
@@ -297,6 +334,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
         registry.register(FeatureEvaluatorKind::Chamfer, evaluate_chamfer);
         registry.register(FeatureEvaluatorKind::Boolean, evaluate_boolean);
         registry.register(FeatureEvaluatorKind::Sweep, evaluate_sweep);
+        registry.register(FeatureEvaluatorKind::Loft, evaluate_loft);
         registry
     }
 
@@ -331,6 +369,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                 FeatureDefinition::Chamfer { .. } => FeatureEvaluatorKind::Chamfer,
                 FeatureDefinition::Boolean { .. } => FeatureEvaluatorKind::Boolean,
                 FeatureDefinition::Sweep { .. } => FeatureEvaluatorKind::Sweep,
+                FeatureDefinition::Loft { .. } => FeatureEvaluatorKind::Loft,
                 _ => return Err(format!(
                     "Feature '{}' has no registered native evaluator yet.", feature.id.0
                 )),
@@ -489,7 +528,7 @@ fn feature_fingerprint(
     )).map_err(|error| format!("无法生成特征缓存指纹：{error}"))?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     // Bump this whenever evaluator semantics or the OCCT adapter contract changes.
-    4u32.hash(&mut hasher);
+    5u32.hash(&mut hasher);
     definition.hash(&mut hasher);
     for dependency in feature.definition.dependencies() {
         dependency.hash(&mut hasher);
@@ -647,6 +686,25 @@ fn rotate_pattern_sketch(source: &SketchDefinition, center: [f64; 2], angle: f64
         }
     }
     sketch
+}
+
+fn evaluate_loft(
+    feature: &FeatureNode,
+    inputs: &HashMap<FeatureId, FeatureOutput>,
+    kernel: &dyn CadKernel,
+) -> Result<FeatureOutput, String> {
+    let FeatureDefinition::Loft { profiles, offsets, ruled } = &feature.definition else {
+        return Err(format!("Feature '{}' is not a Loft.", feature.id.0));
+    };
+    let mut sketches = Vec::with_capacity(profiles.len());
+    for profile in profiles {
+        match inputs.get(profile) {
+            Some(FeatureOutput::Sketch(sketch)) => sketches.push(sketch.clone()),
+            Some(FeatureOutput::Solid(_)) => return Err(format!("Loft profile '{}' must be a Sketch.", profile.0)),
+            None => return Err(format!("Loft profile '{}' has not been evaluated.", profile.0)),
+        }
+    }
+    Ok(FeatureOutput::Solid(kernel.loft_sketches(&sketches, offsets, *ruled)?))
 }
 
 fn evaluate_sweep(
