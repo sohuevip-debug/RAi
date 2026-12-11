@@ -139,3 +139,12 @@ Terminal Fillet/Chamfer features can be suppressed and restored without deleting
 ## Intermediate modifier editing
 
 Any active Fillet/Chamfer in the serial modifier chain can be edited by feature ID. Editing invalidates that node and all transitive dependents, then recomputes the complete graph. Downstream persistent edge references must resolve uniquely against the changed upstream solid; stale or ambiguous references cause full transaction rollback. RAi does not guess or silently rebind an edge.
+
+
+## Native circular extrusion intent
+
+- The AI request grammar now accepts explicit cylinder/circular-extrusion prompts using either radius or diameter plus extrusion depth, with explicit mm/cm/m units (or one declared global unit).
+- The plan creates one exact circular Sketch entity and routes it through the generic native sketch-extrusion command; it does not approximate a cylinder with a polygon or substitute a box primitive.
+- The plan reports analytic volume and requires the ordinary isolated OCCT B-Rep preview and explicit Apply before modifying the active native document.
+- Scope remains an XY-plane circle centered at the global origin and +Z extrusion. Arbitrary placement, taper, hollow cylinders, and axis transforms are not inferred.
+- Parser and command regression tests were added but have not been run.
