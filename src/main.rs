@@ -4716,8 +4716,11 @@ impl eframe::App for RaiApp {
                                     format!("拉伸距离：{distance:?}"),
                                 cad::FeatureDefinition::Revolve { angle, axis, .. } =>
                                     format!("旋转角度：{angle:?} · 轴原点 {:?} · 方向 {:?}", axis.origin, axis.direction),
-                                cad::FeatureDefinition::Pocket { depth, .. } =>
-                                    format!("切除深度：{depth:?}"),
+                                cad::FeatureDefinition::Pocket { depth, extent, .. } =>
+                                    format!("切除模式：{} · 深度：{depth:?}", match extent {
+                                        cad::PocketExtent::Blind => "盲孔",
+                                        cad::PocketExtent::ThroughAll => "贯穿",
+                                    }),
                                 cad::FeatureDefinition::LinearPocketPattern { depth, count, spacing, direction, .. } =>
                                     format!("线性阵列：{count} 个 · 间距 {spacing:?} · 深度 {depth:?} · 方向 {direction:?}"),
                                 cad::FeatureDefinition::CircularPocketPattern { depth, count, center, .. } =>
