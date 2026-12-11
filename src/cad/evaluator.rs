@@ -581,8 +581,38 @@ pub fn recompute_document_bodies_with_cache(
     cache: &mut FeatureOutputCache,
 ) -> Result<BTreeMap<BodyId, Solid>, String> {
     document.validate().map_err(|error| error.to_string())?;
+    let mut resolved = document.clone();
+    let parameters = document.resolved_parameters()?;
+    for feature in resolved.features.values_mut() {
+        resolve_feature_parameters(&mut feature.definition, &parameters)?;
+    }
     let kernel = CadrumKernel;
-    FeatureEvaluatorRegistry::new(&kernel).evaluate_document_bodies(document, cache)
+    FeatureEvaluatorRegistry::new(&kernel).evaluate_document_bodies(&resolved, cache)
+}
+
+fn resolve_parameter(value: &mut ParameterValue, unit: ParameterUnit, values: &BTreeMap<String, f64>, label: &str) -> Result<(), String> {
+    if let ParameterValue::Expression(source) = value {
+        let resolved = super::expression::evaluate(source, values)
+            .map_err(|error| format!("{label}表达式求值失败：{error}"))?;
+        *value = ParameterValue::Scalar { value: resolved, unit };
+    }
+    Ok(())
+}
+
+fn resolve_feature_parameters(definition: &mut FeatureDefinition, values: &BTreeMap<String, f64>) -> Result<(), String> {
+    use FeatureDefinition::*;
+    match definition {
+        Extrude { distance, .. } => resolve_parameter(distance, ParameterUnit::Millimeter, values, "拉伸距离")?,
+        Revolve { angle, .. } => resolve_parameter(angle, ParameterUnit::Radian, values, "旋转角度")?,
+        Pocket { depth, .. } | LinearPocketPattern { depth, .. } | CircularPocketPattern { depth, .. } =>
+            resolve_parameter(depth, ParameterUnit::Millimeter, values, "切除深度")?,
+        LinearPocketPattern { spacing, .. } => resolve_parameter(spacing, ParameterUnit::Millimeter, values, "阵列间距")?,
+        Fillet { radius, .. } => resolve_parameter(radius, ParameterUnit::Millimeter, values, "圆角半径")?,
+        Chamfer { distance, .. } => resolve_parameter(distance, ParameterUnit::Millimeter, values, "倒角距离")?,
+        Shell { thickness, .. } => resolve_parameter(thickness, ParameterUnit::Millimeter, values, "抽壳壁厚")?,
+        _ => {}
+    }
+    Ok(())
 }
 
 /// Compatibility projection for legacy single-solid consumers.
