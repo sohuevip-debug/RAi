@@ -242,16 +242,16 @@ mod tests {
 
     #[test]
     fn generic_sketch_extrusion_command_previews_and_applies_exact_circle_profile() {
-        use crate::cad::sketch::{SketchEntity, SketchEntityGeometry, SketchPlane};
+        use crate::cad::{feature::{ParameterUnit, ParameterValue}, sketch::{SketchEntity, SketchPlane}};
         let sketch = SketchDefinition {
             plane: SketchPlane::GlobalXy,
             entities: vec![SketchEntity {
                 id: "circle-profile".into(),
-                geometry: super::super::sketch::SketchEntityGeometry::Circle {
+                geometry: crate::cad::sketch::SketchEntityGeometry::Circle {
                     center: [0.0, 0.0],
-                    radius: super::super::feature::ParameterValue::Scalar {
+                    radius: ParameterValue::Scalar {
                         value: 12.0,
-                        unit: super::super::feature::ParameterUnit::Millimeter,
+                        unit: ParameterUnit::Millimeter,
                     },
                 },
             }],
