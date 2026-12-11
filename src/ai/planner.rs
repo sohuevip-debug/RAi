@@ -370,6 +370,22 @@ mod tests {
     }
 
     #[test]
+    fn numbered_pockets_inherit_global_units() {
+        let plan = plan_from_text("单位=cm 长方体 宽=10 高=8 深=3 孔1X=-2 孔1Y=0 孔1半径=0.5 孔1深度=1 孔2X=2 孔2Y=0 孔2半径=0.5 孔2深度=1.5").unwrap();
+        let ModelingIntent::RectangularExtrusionWithMultiplePockets { width_mm, height_mm, depth_mm, pockets } = &plan.request.intent else { panic!("expected multi-pocket intent"); };
+        assert_eq!((*width_mm, *height_mm, *depth_mm), (100.0, 80.0, 30.0));
+        assert_eq!(pockets.len(), 2);
+        assert_eq!((pockets[0].center_x_mm, pockets[0].radius_mm, pockets[0].depth_mm), (-20.0, 5.0, 10.0));
+        assert_eq!((pockets[1].center_x_mm, pockets[1].radius_mm, pockets[1].depth_mm), (20.0, 5.0, 15.0));
+    }
+
+    #[test]
+    fn rejects_numbered_pocket_fields_without_radius_and_more_than_sixteen() {
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 孔1X=0mm 孔1Y=0mm 孔1深度=10mm 孔2X=20mm 孔2Y=0mm 孔2半径=5mm 孔2深度=10mm").is_err());
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 孔17半径=5mm").is_err());
+    }
+
+    #[test]
     fn rejects_overlapping_or_non_contiguous_numbered_holes() {
         assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 孔1X=0mm 孔1Y=0mm 孔1半径=8mm 孔1深度=10mm 孔2X=10mm 孔2Y=0mm 孔2半径=8mm 孔2深度=10mm").is_err());
         assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 孔1X=0mm 孔1Y=0mm 孔1半径=5mm 孔1深度=10mm 孔3X=30mm 孔3Y=0mm 孔3半径=5mm 孔3深度=10mm").is_err());
