@@ -182,57 +182,6 @@ impl CadKernel for CadrumKernel {
         Ok(solid)
     }
 
-    fn pocket_sketch(
-        &self,
-        target: &Solid,
-        sketch: &SketchDefinition,
-        depth_mm: f64,
-        extent: PocketExtent,
-    ) -> Result<Solid, String> {
-        if !target.is_valid() {
-            return Err("Pocket 目标不是有效的 OCCT B-Rep 实体。".into());
-        }
-        if !depth_mm.is_finite() || depth_mm <= 0.0 || depth_mm > 1.0e6 {
-            return Err("Pocket 深度必须是有效的正毫米数值（0 < depth ≤ 1,000,000）。".into());
-        }
-        let [minimum, maximum] = target.bounding_box();
-        let body_depth = maximum.z - minimum.z;
-        let tolerance = body_depth.abs().max(1.0) * 1.0e-8;
-        if !body_depth.is_finite() || body_depth <= tolerance || depth_mm > body_depth + tolerance {
-            return Err(format!(
-                "Pocket 深度 {:.6} mm 超出目标实体 Z 向厚度 {:.6} mm。",
-                depth_mm, body_depth
-            ));
-        }
-
-        if !matches!(&sketch.plane, super::sketch::SketchPlane::GlobalXy) {
-            return Err("当前 Pocket 仅支持 GlobalXY 草图；请使用对应方向的切除特征。".into());
-        }
-        let profile = evaluate_profile(sketch)?;
-        let edges = build_profile_edges(&profile)?;
-        // Current native base extrusion starts on global XY and grows +Z.
-        // Place the cutter at the target's upper Z bound and extrude it down.
-        let tool = Solid::extrude(&edges, -DVec3::Z * depth_mm)
-            .map_err(|error| format!("OCCT Pocket 切除体生成失败：{error:?}"))?
-            .translate(DVec3::Z * maximum.z);
-        let original_volume = target.volume();
-        let result = (target - &tool)
-            .build()
-            .map_err(|error| format!("OCCT Pocket 布尔差集失败：{error:?}"))?
-            .color("#8aa9c9");
-        if !result.is_valid() {
-            return Err("OCCT Pocket 结果未通过 B-Rep 拓扑有效性检查。".into());
-        }
-        let result_volume = result.volume();
-        if !result_volume.is_finite()
-            || result_volume <= 0.0
-            || result_volume >= original_volume - original_volume.max(1.0) * 1.0e-10
-        {
-            return Err("Pocket 轮廓未从目标实体中移除有效材料；请检查轮廓位置和尺寸。".into());
-        }
-        Ok(result)
-    }
-
     fn fillet_edges(&self, source: &Solid, edges: &[Edge], radius_mm: f64) -> Result<Solid, String> {
         if !source.is_valid() || !radius_mm.is_finite() || radius_mm <= 0.0 || radius_mm > 1.0e6 {
             return Err("Fillet 输入实体或圆角半径无效。".into());
