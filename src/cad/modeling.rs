@@ -2821,6 +2821,22 @@ mod tests {
     }
 
     #[test]
+    fn shell_supports_inward_wall_and_rejects_zero_thickness_transactionally() {
+        let mut session = NativeModelingSession::new();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 80.0, height: 50.0, depth: 30.0,
+        }).unwrap();
+        let revision = session.document.revision;
+        assert!(session.create_shell(&[0], 0.0).is_err());
+        assert_eq!(session.document.revision, revision);
+        assert!(!session.document.features.values().any(|node| matches!(&node.definition, FeatureDefinition::Shell { .. })));
+        let inward = session.create_shell(&[0], -2.0).unwrap();
+        assert!(inward.is_valid());
+        assert!(inward.volume() > 0.0);
+        assert!(inward.volume() < base.volume(), "inward shell must reduce the original solid volume");
+    }
+
+    #[test]
     fn linear_pocket_pattern_is_one_native_feature_and_roundtrips() {
         let mut session = NativeModelingSession::new();
         let base = session.create_rectangle_extrusion(RectExtrudeParameters { width: 100.0, height: 40.0, depth: 20.0 }).unwrap();
