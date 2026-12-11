@@ -6448,4 +6448,58 @@ mod tests {
     }
 
 
+    #[test]
+    fn parameter_edits_undo_and_redo_as_document_transactions() {
+        let mut session = NativeModelingSession::new();
+        session.set_parameter_expression("wall", "20 mm").unwrap();
+        assert_eq!(session.document.resolved_parameters().unwrap()["wall"].value, 20.0);
+        assert!(session.undo_bodies().unwrap().is_none());
+        assert!(!session.document.parameters.contains_key("wall"));
+        assert!(session.redo_bodies().unwrap().is_none());
+        assert_eq!(session.document.parameters["wall"], "20 mm");
+    }
+
+    #[test]
+    fn parameter_changes_dirty_only_dependent_features_and_downstream_nodes() {
+        let mut before = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
+        before.parameters.insert("wall".into(), "10 mm".into());
+        let body_id = BodyId::new("body-a");
+        let sketch_id = FeatureId::new("sketch-a");
+        let extrude_id = FeatureId::new("extrude-a");
+        let pocket_id = FeatureId::new("pocket-a");
+        before.bodies.insert(body_id.clone(), Body {
+            id: body_id.clone(), name: "Body".into(), tip: Some(pocket_id.clone()),
+        });
+        before.features.insert(sketch_id.clone(), FeatureNode {
+            id: sketch_id.clone(), body: body_id.clone(), name: "Sketch".into(),
+            definition: FeatureDefinition::Sketch { sketch: SketchDefinition {
+                plane: SketchPlane::GlobalXy, entities: Vec::new(), constraints: Vec::new(),
+            }},
+            suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+        before.features.insert(extrude_id.clone(), FeatureNode {
+            id: extrude_id.clone(), body: body_id.clone(), name: "Extrude".into(),
+            definition: FeatureDefinition::Extrude {
+                profile: sketch_id.clone(), distance: ParameterValue::Expression("wall".into()), symmetric: false,
+            },
+            suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+        before.features.insert(pocket_id.clone(), FeatureNode {
+            id: pocket_id.clone(), body: body_id.clone(), name: "Pocket".into(),
+            definition: FeatureDefinition::Pocket {
+                target: extrude_id.clone(), profile: sketch_id.clone(),
+                depth: ParameterValue::Scalar { value: 2.0, unit: ParameterUnit::Millimeter },
+                extent: PocketExtent::Blind, termination_face: None,
+            },
+            suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+        let mut after = before.clone();
+        after.parameters.insert("wall".into(), "12 mm".into());
+        mark_parameter_affected_features(&mut after, &before).unwrap();
+        assert_eq!(after.features[&sketch_id].state, FeatureState::UpToDate);
+        assert_eq!(after.features[&extrude_id].state, FeatureState::Dirty);
+        assert_eq!(after.features[&pocket_id].state, FeatureState::Dirty);
+    }
+
+
 }
