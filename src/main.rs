@@ -2616,6 +2616,9 @@ impl RaiApp {
             ui.strong("三维视口");
             ui.separator();
             ui.label(format!("三角面 {} / {}", self.visible_triangles, self.total_triangles));
+            if self.native_selected_edge_reference.is_some() {
+                ui.label("原生边持久引用已捕获");
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("清除选择").clicked() {
                     self.selected_face = None;
@@ -2629,6 +2632,7 @@ impl RaiApp {
                     self.edge_selection_mode = !self.edge_selection_mode;
                     self.selected_face = None;
                     self.selected_edge = None;
+                    self.native_selected_edge_reference = None;
                     if let Some(index) = self.selected_model { self.mark_model_dirty(index); }
                     self.geometry_dirty = true;
                     self.render_dirty = true;
@@ -2773,6 +2777,7 @@ impl RaiApp {
                 } else {
                     self.selected_face = self.pick_face(rect, pos);
                     self.selected_edge = None;
+                    self.native_selected_edge_reference = None;
                     self.status = self.selected_face
                         .map(|face| format!("已选择 Face #{face}"))
                         .unwrap_or_else(|| "未选中拓扑面".into());
