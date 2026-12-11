@@ -1830,9 +1830,9 @@ impl RaiApp {
     }
 
     fn undo_native_modeling(&mut self) {
-        match self.native_modeling.undo() {
-            Ok(Some(solid)) => {
-                self.apply_native_solid(solid);
+        match self.native_modeling.undo_bodies() {
+            Ok(Some(solids)) => {
+                self.apply_native_body_solids(solids);
                 self.sync_native_editors_from_document();
                 self.status = "已撤销上一步原生建模操作".into();
             }
@@ -1864,9 +1864,9 @@ impl RaiApp {
     }
 
     fn redo_native_modeling(&mut self) {
-        match self.native_modeling.redo() {
-            Ok(Some(solid)) => {
-                self.apply_native_solid(solid);
+        match self.native_modeling.redo_bodies() {
+            Ok(Some(solids)) => {
+                self.apply_native_body_solids(solids);
                 self.sync_native_editors_from_document();
                 self.status = "已重做原生建模操作".into();
             }

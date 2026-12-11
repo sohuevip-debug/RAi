@@ -2281,6 +2281,50 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         ])
     }
 
+    pub fn undo_bodies(&mut self) -> Result<Option<std::collections::BTreeMap<BodyId, Solid>>, String> {
+        let previous = self.undo.last().cloned().ok_or("没有可撤销的建模操作")?;
+        let candidate = Self {
+            document: previous,
+            active_body_id: self.active_body_id.clone(),
+            undo: Vec::new(), redo: Vec::new(),
+            output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()),
+        };
+        let rebuilt = if candidate.document.features.is_empty() {
+            None
+        } else {
+            Some(candidate.rebuild_current_body_solids()?)
+        };
+        let current = std::mem::replace(&mut self.document, candidate.document);
+        let _ = self.undo.pop();
+        self.redo.push(current);
+        if self.active_body_id().is_none() {
+            self.active_body_id = self.document.bodies.keys().next().cloned();
+        }
+        Ok(rebuilt)
+    }
+
+    pub fn redo_bodies(&mut self) -> Result<Option<std::collections::BTreeMap<BodyId, Solid>>, String> {
+        let next = self.redo.last().cloned().ok_or("没有可重做的建模操作")?;
+        let candidate = Self {
+            document: next,
+            active_body_id: self.active_body_id.clone(),
+            undo: Vec::new(), redo: Vec::new(),
+            output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()),
+        };
+        let rebuilt = if candidate.document.features.is_empty() {
+            None
+        } else {
+            Some(candidate.rebuild_current_body_solids()?)
+        };
+        let current = std::mem::replace(&mut self.document, candidate.document);
+        let _ = self.redo.pop();
+        self.undo.push(current);
+        if self.active_body_id().is_none() {
+            self.active_body_id = self.document.bodies.keys().next().cloned();
+        }
+        Ok(rebuilt)
+    }
+
     pub fn undo(&mut self) -> Result<Option<Solid>, String> {
         let previous = self.undo.last().cloned().ok_or("没有可撤销的建模操作")?;
         let candidate = Self { document: previous, active_body_id: self.active_body_id.clone(), undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
