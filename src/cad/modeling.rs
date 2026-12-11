@@ -70,6 +70,17 @@ pub struct FeatureTreeSnapshot {
     pub entries: Vec<FeatureTreeEntry>,
 }
 
+/// Construction-geometry row for the native Feature Tree. Datum planes remain
+/// document objects (not solid-producing FeatureNodes), but are exposed through
+/// the same revisioned read model with explicit Sketch consumers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatumPlaneTreeEntry {
+    pub id: String,
+    pub name: String,
+    pub ordinal: usize,
+    pub referenced_sketches: Vec<FeatureId>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeatureDeletionPlan {
     pub target: FeatureId,
@@ -108,7 +119,7 @@ impl NativeModelingSession {
         if self.document.datum_planes.contains_key(&plane.id) {
             return Err(format!("Datum Plane '{}' already exists.", plane.id));
         }
-        self.edit_datum_plane_transaction(|document| {
+        self.edit_datum_plane_transaction(&plane.id, |document| {
             document.datum_planes.insert(plane.id.clone(), plane);
             Ok(())
         })
@@ -138,7 +149,7 @@ impl NativeModelingSession {
         if referenced {
             return Err(format!("Datum Plane '{}' is still referenced by a Sketch.", id));
         }
-        self.edit_datum_plane_transaction(|document| {
+        self.edit_datum_plane_transaction(id, |document| {
             document.datum_planes.remove(id);
             Ok(())
         })
@@ -157,6 +168,7 @@ impl NativeModelingSession {
 
     fn edit_datum_plane_transaction(
         &mut self,
+        datum_plane_id: &str,
         edit: impl FnOnce(&mut CadDocument) -> Result<(), String>,
     ) -> Result<(), String> {
         let before = self.document.clone();
@@ -166,7 +178,7 @@ impl NativeModelingSession {
             self.document.validate().map_err(|error| error.to_string())?;
             let affected: Vec<_> = self.document.features.values().filter_map(|node| {
                 matches!(&node.definition, FeatureDefinition::Sketch { sketch }
-                    if matches!(&sketch.plane, SketchPlane::Datum(id) if self.document.datum_planes.contains_key(id)))
+                    if matches!(&sketch.plane, SketchPlane::Datum(id) if id == datum_plane_id))
                     .then_some(node.id.clone())
             }).collect();
             for id in affected {
@@ -1222,6 +1234,24 @@ impl NativeModelingSession {
             recompute_cache: self.recompute_cache_stats(),
             entries,
         })
+    }
+
+    /// Return document-owned construction planes as stable Feature Tree rows.
+    /// These rows deliberately remain separate from solid-producing feature nodes.
+    pub fn datum_plane_tree_entries(&self) -> Vec<DatumPlaneTreeEntry> {
+        self.document.datum_planes.iter().enumerate().map(|(ordinal, (id, plane))| {
+            let referenced_sketches = self.document.features.values().filter_map(|node| {
+                matches!(&node.definition, FeatureDefinition::Sketch { sketch }
+                    if matches!(&sketch.plane, SketchPlane::Datum(datum_id) if datum_id == id))
+                    .then_some(node.id.clone())
+            }).collect();
+            DatumPlaneTreeEntry {
+                id: id.clone(),
+                name: plane.name.clone(),
+                ordinal,
+                referenced_sketches,
+            }
+        }).collect()
     }
 
     /// Backward-compatible dependency-graph view projected from the canonical
@@ -3193,6 +3223,20 @@ mod tests {
         assert_eq!(session.document.features.len(), 2);
         let rebuilt = session.rebuild_current_solid().unwrap();
         assert!((rebuilt.volume() - solid.volume()).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn datum_plane_tree_rows_expose_stable_construction_references() {
+        let mut session = NativeModelingSession::new();
+        session.create_datum_plane(DatumPlane {
+            id: "datum-a".into(), name: "基准面 A".into(),
+            origin: [0.0, 0.0, 0.0], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0],
+        }).unwrap();
+        let rows = session.datum_plane_tree_entries();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "datum-a");
+        assert_eq!(rows[0].name, "基准面 A");
+        assert!(rows[0].referenced_sketches.is_empty());
     }
 
     #[test]
