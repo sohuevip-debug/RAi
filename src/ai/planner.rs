@@ -97,7 +97,7 @@ pub fn plan_from_text_with_selection(
     let global_unit = parse_global_unit(&lower);
     let width = dimension_mm(source, &["width", "length", "宽度", "宽"], global_unit, "宽度")?;
     let height = dimension_mm(source, &["height", "高度", "高"], global_unit, "高度")?;
-    let depth = dimension_mm(source, &["base depth", "extrusion depth", "底座深度", "拉伸深度", "depth", "thickness", "深=", "深:", "厚度", "厚"], global_unit, "深度")?;
+    let depth = dimension_mm(source, &["base_depth", "extrusion_depth", "base depth", "extrusion depth", "底座深度", "拉伸深度", "depth=", "depth:", "thickness=", "thickness:", "深=", "深:", "厚度", "厚"], global_unit, "深度")?;
     if let Some(pockets) = parse_numbered_pockets(source, global_unit, width, height, depth)? {
         let removed_volume: f64 = pockets.iter().map(|hole| std::f64::consts::PI * hole.radius_mm * hole.radius_mm * hole.depth_mm).sum();
         let volume = width * height * depth - removed_volume;
