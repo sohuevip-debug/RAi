@@ -953,6 +953,9 @@ struct RaiApp {
     native_modifier_edit_value: f64,
     native_modifier_edit_feature_id: Option<String>,
     native_selected_feature_id: Option<String>,
+    native_selected_datum_plane_id: Option<String>,
+    native_datum_offset_text: String,
+    native_datum_rotation_text: String,
     native_feature_rename_id: Option<String>,
     native_feature_rename_text: String,
     native_cascade_delete_preview: Option<String>,
@@ -1055,6 +1058,9 @@ impl RaiApp {
             native_modifier_edit_value: 1.0,
             native_modifier_edit_feature_id: None,
             native_selected_feature_id: None,
+            native_selected_datum_plane_id: None,
+            native_datum_offset_text: String::new(),
+            native_datum_rotation_text: String::new(),
             native_feature_rename_id: None,
             native_feature_rename_text: String::new(),
             native_cascade_delete_preview: None,
@@ -4507,6 +4513,8 @@ impl eframe::App for RaiApp {
         let mut commit_native_pattern_edit = false;
         let mut cancel_native_pattern_edit = false;
         let mut delete_selected_native_terminal_feature = false;
+        let mut commit_datum_plane_attachment: Option<String> = None;
+        let mut delete_datum_plane: Option<String> = None;
         let mut set_native_modifier_suppression: Option<(bool, String)> = None;
         let mut preview_cascade_delete_target: Option<String> = None;
         let mut confirm_cascade_delete_target: Option<String> = None;
@@ -4678,20 +4686,55 @@ impl eframe::App for RaiApp {
                         ui.label(egui::RichText::new("构造几何").weak().size(10.0));
                         for plane in construction_planes {
                             let consumers = plane.referenced_sketches.len();
+                            let selected = self.native_selected_datum_plane_id.as_deref() == Some(plane.id.as_str());
                             ui.horizontal(|ui| {
-                                ui.label("▱");
-                                ui.label(&plane.name);
+                                if ui.selectable_label(selected, format!("▱ {}", plane.name)).clicked() {
+                                    self.native_selected_datum_plane_id = Some(plane.id.clone());
+                                    if let Some(attachment) = self.native_modeling.document.datum_plane_attachments.get(&plane.id) {
+                                        self.native_datum_offset_text = format!("{:.6}", attachment.offset_mm);
+                                        self.native_datum_rotation_text = format!("{:.6}", attachment.rotation_degrees);
+                                    }
+                                }
                                 if let Some(attachment) = self.native_modeling.document.datum_plane_attachments.get(&plane.id) {
                                     ui.label(egui::RichText::new(format!(
-                                        "相对 {} · {:+.3} mm · 角度 {:+.2}°", attachment.parent_id, attachment.offset_mm, attachment.rotation_degrees
+                                        "{} · {:+.3} mm · {:+.2}°", attachment.parent_id, attachment.offset_mm, attachment.rotation_degrees
                                     )).weak().size(10.0));
                                 } else {
                                     ui.label(egui::RichText::new("固定基准").weak().size(10.0));
                                 }
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.label(egui::RichText::new(format!("{consumers} 草图引用")).weak().size(10.0));
+                                    ui.label(egui::RichText::new(format!("{consumers} 引用")).weak().size(10.0));
                                 });
                             });
+                        }
+                        if let Some(id) = self.native_selected_datum_plane_id.clone() {
+                            if let Some(plane) = self.native_modeling.document.datum_planes.get(&id) {
+                                ui.separator();
+                                ui.strong(format!("基准面属性 · {}", plane.name));
+                                ui.label(format!("ID：{id}"));
+                                if let Some(attachment) = self.native_modeling.document.datum_plane_attachments.get(&id) {
+                                    ui.label(format!("父基准面：{}", attachment.parent_id));
+                                    ui.horizontal(|ui| {
+                                        ui.label("法向偏移 mm");
+                                        ui.text_edit_singleline(&mut self.native_datum_offset_text);
+                                    });
+                                    ui.horizontal(|ui| {
+                                        ui.label("平面旋转 °");
+                                        ui.text_edit_singleline(&mut self.native_datum_rotation_text);
+                                    });
+                                    if ui.button("应用基准面关系").clicked() {
+                                        commit_datum_plane_attachment = Some(id.clone());
+                                    }
+                                } else {
+                                    ui.label("固定基准面 · 世界坐标");
+                                    ui.label(format!("原点：{:.3}, {:.3}, {:.3}", plane.origin[0], plane.origin[1], plane.origin[2]));
+                                    ui.label("固定基准面的坐标编辑暂保留在建模 API，避免 UI 输入误改参考系。");
+                                }
+                                if ui.button("删除基准面").clicked() {
+                                    delete_datum_plane = Some(id.clone());
+                                }
+                                ui.label(egui::RichText::new(format!("引用草图：{}", self.native_modeling.datum_plane_tree_entries().iter().find(|p| p.id == id).map(|p| p.referenced_sketches.len()).unwrap_or(0))).weak().size(10.0));
+                            }
                         }
                     }
                     if let Some(selected_id) = self.native_selected_feature_id.clone() {
@@ -4904,6 +4947,40 @@ impl eframe::App for RaiApp {
                     ui.label(format!("可见实体：{} / {}", self.visible_model_count, self.models.len()));
                 });
             });
+
+        if let Some(id) = commit_datum_plane_attachment {
+            let parsed = self.native_datum_offset_text.trim().parse::<f64>()
+                .and_then(|offset| self.native_datum_rotation_text.trim().parse::<f64>()
+                    .map(|rotation| (offset, rotation)));
+            match parsed {
+                Ok((offset, rotation)) => match self.native_modeling.update_datum_plane_attachment(&id, offset, rotation) {
+                    Ok(()) => {
+                        self.current_file = None;
+                        if let Some(solid) = self.native_modeling.current_solid() {
+                            self.apply_native_solid(solid);
+                        }
+                        self.status = format!("基准面 {id} 的偏移/角度已更新；引用特征已事务性重算。");
+                    }
+                    Err(error) => self.status = format!("基准面更新失败，模型保持原状：{error}"),
+                },
+                Err(_) => self.status = "偏移和角度必须是有效数字。".into(),
+            }
+            self.log(self.status.clone());
+        }
+        if let Some(id) = delete_datum_plane {
+            match self.native_modeling.delete_datum_plane(&id) {
+                Ok(()) => {
+                    self.native_selected_datum_plane_id = None;
+                    self.current_file = None;
+                    if let Some(solid) = self.native_modeling.current_solid() {
+                        self.apply_native_solid(solid);
+                    }
+                    self.status = format!("基准面 {id} 已删除。");
+                }
+                Err(error) => self.status = format!("删除基准面失败：{error}"),
+            }
+            self.log(self.status.clone());
+        }
 
         if commit_native_feature_rename {
             if let Some(id) = self.native_feature_rename_id.clone() {
