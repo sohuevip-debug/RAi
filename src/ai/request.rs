@@ -29,8 +29,16 @@ pub struct CircularPocketParameters {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LoftSectionParameters {
+    pub width_mm: f64,
+    pub height_mm: f64,
+    pub z_mm: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ModelingIntent {
+    LoftedRectangularSections { sections: Vec<LoftSectionParameters>, ruled: bool },
     RectangularExtrusion { width_mm: f64, height_mm: f64, depth_mm: f64 },
     CircularExtrusion { radius_mm: f64, depth_mm: f64 },
     RectangularExtrusionWithCircularPocket {
