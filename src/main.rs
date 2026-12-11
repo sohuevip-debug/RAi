@@ -1460,9 +1460,10 @@ impl RaiApp {
                 return;
             }
         };
+        let extent = if self.native_pocket_through_all { cad::PocketExtent::ThroughAll } else { cad::PocketExtent::Blind };
         let result = if let Some(feature_id) = self.native_pocket_edit_feature_id.clone() {
-            self.native_modeling.edit_pocket_feature(
-                &cad::FeatureId::new(feature_id), sketch, self.native_pocket_depth,
+            self.native_modeling.edit_pocket_feature_with_extent(
+                &cad::FeatureId::new(feature_id), sketch, self.native_pocket_depth, extent,
             )
         } else if self.native_pocket_through_all {
             self.native_modeling.create_through_all_pocket(sketch)
@@ -4276,9 +4277,7 @@ impl eframe::App for RaiApp {
                             .desired_width(ui.available_width())
                             .hint_text("L,-10,-10,10,-10\nL,10,-10,10,10\nL,10,10,-10,10\nL,-10,10,-10,-10"));
                         ui.horizontal(|ui| {
-                            let can_change_pocket_extent = self.native_pocket_edit_feature_id.is_none();
-                            ui.add_enabled(can_change_pocket_extent,
-                                egui::Checkbox::new(&mut self.native_pocket_through_all, "贯穿目标实体（Through All）"));
+                            ui.checkbox(&mut self.native_pocket_through_all, "贯穿目标实体（Through All）");
                             ui.label("切除深度");
                             ui.add_enabled(!self.native_pocket_through_all,
                                 egui::DragValue::new(&mut self.native_pocket_depth)

@@ -1140,11 +1140,21 @@ impl NativeModelingSession {
     pub fn edit_pocket_feature(
         &mut self, pocket_id: &FeatureId, sketch: SketchDefinition, depth: f64,
     ) -> Result<Solid, String> {
+        let extent = self.pocket_extent(pocket_id)?;
+        self.edit_pocket_feature_with_extent(pocket_id, sketch, depth, extent)
+    }
+
+    /// Atomically edit a Pocket's profile, blind depth, and extent mode.
+    /// ThroughAll ignores the stored depth placeholder; switching back to Blind
+    /// restores the caller-supplied positive depth in the same undoable transaction.
+    pub fn edit_pocket_feature_with_extent(
+        &mut self, pocket_id: &FeatureId, sketch: SketchDefinition, depth: f64, extent: PocketExtent,
+    ) -> Result<Solid, String> {
         validate_depth(depth)?;
         evaluate_profile(&sketch)?;
         self.validate_supported_document()?;
         let pocket_node = self.document.features.get(pocket_id).ok_or("找不到指定 Pocket 特征")?;
-        let FeatureDefinition::Pocket { target, profile, extent, .. } = &pocket_node.definition else {
+        let FeatureDefinition::Pocket { target, profile, .. } = &pocket_node.definition else {
             return Err("指定特征不是 Pocket".into());
         };
         let sketch_id = profile.clone();
@@ -1152,7 +1162,7 @@ impl NativeModelingSession {
             target: target.clone(),
             profile: sketch_id.clone(),
             depth: ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter },
-            extent: *extent,
+            extent,
         };
         self.edit_feature_definitions(vec![
             (sketch_id, FeatureDefinition::Sketch { sketch }),
@@ -2830,6 +2840,28 @@ fn rectangle_dimensions(sketch: &SketchDefinition) -> Result<(f64, f64), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pocket_extent_can_switch_between_blind_and_through_all_transactionally() {
+        let mut session = NativeModelingSession::new();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters { width: 80.0, height: 50.0, depth: 30.0 }).unwrap();
+        let sketch = SketchDefinition { plane: SketchPlane::GlobalXy, entities: vec![
+            SketchEntity { id: "cut".into(), geometry: SketchEntityGeometry::Circle { center: [0.0, 0.0], radius: ParameterValue::Scalar { value: 4.0, unit: ParameterUnit::Millimeter } } }
+        ], constraints: Vec::new() };
+        let blind = session.create_pocket(sketch.clone(), 10.0).unwrap();
+        let pocket_id = session.document.bodies[&BodyId::new(BODY_ID)].tip.clone().unwrap();
+        assert_eq!(session.pocket_extent(&pocket_id).unwrap(), PocketExtent::Blind);
+        let through = session.edit_pocket_feature_with_extent(&pocket_id, sketch.clone(), 10.0, PocketExtent::ThroughAll).unwrap();
+        assert!(through.is_valid());
+        assert!(through.volume() < blind.volume());
+        assert_eq!(session.pocket_extent(&pocket_id).unwrap(), PocketExtent::ThroughAll);
+        let back_to_blind = session.edit_pocket_feature_with_extent(&pocket_id, sketch, 10.0, PocketExtent::Blind).unwrap();
+        assert!((back_to_blind.volume() - blind.volume()).abs() < 1.0e-6);
+        assert_eq!(session.pocket_extent(&pocket_id).unwrap(), PocketExtent::Blind);
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - through.volume()).abs() < 1.0e-6);
+        assert!(base.volume() > blind.volume());
+    }
+
     #[test]
     fn shell_is_a_native_occt_feature_with_persistent_opening_face_and_history() {
         let mut session = NativeModelingSession::new();
