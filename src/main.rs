@@ -4293,6 +4293,18 @@ impl eframe::App for RaiApp {
                         ui.separator();
                         ui.strong("计划摘要");
                         match &plan.request.intent {
+                            ai::ModelingIntent::RectangularExtrusionWithBooleanTool {
+                                width_mm, height_mm, depth_mm, tool_width_mm, tool_height_mm, tool_depth_mm,
+                                tool_center_x_mm, tool_center_y_mm, operation,
+                            } => {
+                                egui::Grid::new("rai_ai_plan_dimensions").striped(true).show(ui, |ui| {
+                                    ui.label("主体"); ui.monospace(format!("{width_mm:.3} × {height_mm:.3} × {depth_mm:.3} mm")); ui.end_row();
+                                    ui.label("工具"); ui.monospace(format!("{tool_width_mm:.3} × {tool_height_mm:.3} × {tool_depth_mm:.3} mm")); ui.end_row();
+                                    ui.label("工具中心"); ui.monospace(format!("({tool_center_x_mm:.3}, {tool_center_y_mm:.3}) mm")); ui.end_row();
+                                    ui.label("Boolean 操作"); ui.monospace(format!("{operation:?} · OCCT")); ui.end_row();
+                                    ui.label("估算体积"); ui.monospace(format!("{:.3} mm³（估算）", plan.volume_mm3)); ui.end_row();
+                                });
+                            }
                             ai::ModelingIntent::RectangularExtrusion { width_mm, height_mm, depth_mm } => {
                                 egui::Grid::new("rai_ai_plan_dimensions").striped(true).show(ui, |ui| {
                                     ui.label("宽度"); ui.monospace(format!("{width_mm:.3} mm")); ui.end_row();
