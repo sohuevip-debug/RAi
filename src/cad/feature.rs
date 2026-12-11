@@ -116,6 +116,7 @@ pub enum FeatureDefinition {
         profile: FeatureId,
         depth: ParameterValue,
     },
+    LinearPocketPattern { target: FeatureId, profile: FeatureId, depth: ParameterValue, count: u32, spacing: ParameterValue, direction: [f64; 2] },
     Sweep { profile: FeatureId, path: FeatureId },
     Loft { profiles: Vec<FeatureId> },
     Boolean {
@@ -141,7 +142,7 @@ impl FeatureDefinition {
             Self::Sketch { .. } => Vec::new(),
             Self::Extrude { profile, .. } | Self::Revolve { profile, .. } =>
                 vec![profile.clone()],
-            Self::Pocket { target, profile, .. } =>
+            Self::Pocket { target, profile, .. } | Self::LinearPocketPattern { target, profile, .. } =>
                 vec![target.clone(), profile.clone()],
             Self::Sweep { profile, path } => vec![profile.clone(), path.clone()],
             Self::Loft { profiles } => profiles.clone(),
@@ -165,6 +166,15 @@ impl FeatureDefinition {
                 angle.validate_positive("revolve angle")
             }
             Self::Pocket { depth, .. } => depth.validate_positive("pocket depth"),
+            Self::LinearPocketPattern { depth, count, spacing, direction, .. } => {
+                depth.validate_positive("pattern pocket depth")?;
+                spacing.validate_positive("linear pattern spacing")?;
+                if !(2..=128).contains(count) { return Err("Linear Pocket Pattern count must be between 2 and 128.".into()); }
+                if direction.iter().any(|value| !value.is_finite()) || (direction[0].hypot(direction[1]) - 1.0).abs() > 1.0e-6 {
+                    return Err("Linear Pocket Pattern direction must be a normalized finite XY vector.".into());
+                }
+                match spacing { ParameterValue::Scalar { unit: ParameterUnit::Millimeter, .. } => Ok(()), _ => Err("Linear Pocket Pattern spacing must be in millimeters.".into()) }
+            },
             Self::Sweep { .. } => Ok(()),
             Self::Loft { profiles } if profiles.len() < 2 =>
                 Err("Loft requires at least two profile features.".into()),
