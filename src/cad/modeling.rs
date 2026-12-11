@@ -1162,6 +1162,79 @@ impl NativeModelingSession {
     /// OCCT owns the swept surface and resulting B-Rep; this method only records
     /// the parametric inputs and commits the feature transaction.
     /// Create a positioned multi-section Loft using OCCT's native B-Rep builder.
+    /// Create an OCCT Loft as the first solid feature of an explicitly selected Body.
+    pub fn create_loft_on_body(
+        &mut self,
+        body_id: &BodyId,
+        sections: Vec<SketchDefinition>,
+        offsets: Vec<[f64; 3]>,
+        ruled: bool,
+    ) -> Result<Solid, String> {
+        if sections.len() < 2 || sections.len() != offsets.len() {
+            return Err("Loft 至少需要两个截面，并为每个截面指定一个三维偏移。".into());
+        }
+        for (index, section) in sections.iter().enumerate() {
+            section.validate()?;
+            if !matches!(&section.plane, SketchPlane::GlobalXy) {
+                return Err(format!("Loft 截面 {} 首版仅支持 GlobalXY 草图。", index + 1));
+            }
+            evaluate_profile(section)?;
+            if offsets[index].iter().any(|value| !value.is_finite()) {
+                return Err(format!("Loft 截面 {} 的偏移必须是有限数值。", index + 1));
+            }
+        }
+        if offsets.windows(2).any(|pair| {
+            (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]).hypot(pair[1][2] - pair[0][2]) <= 1.0e-9
+        }) {
+            return Err("相邻 Loft 截面必须位于不同位置。".into());
+        }
+        let body = self.document.bodies.get(body_id)
+            .ok_or_else(|| format!("Body '{}' 不存在。", body_id.0))?;
+        if body.tip.is_some() || self.document.features.values().any(|node| &node.body == body_id) {
+            return Err(format!("Body '{}' 已有特征历史；Loft 只能作为该 Body 的首个实体特征。", body_id.0));
+        }
+        let section_ids: Vec<_> = (0..sections.len()).map(|index| {
+            self.next_pocket_feature_id(&format!("{}-loft-section-{}", body_id.0, index + 1))
+        }).collect();
+        let loft_id = self.next_pocket_feature_id(&format!("{}-loft", body_id.0));
+        let before = self.document.clone();
+        let result = (|| {
+            for (index, (id, sketch)) in section_ids.iter().cloned().zip(sections).enumerate() {
+                self.document.features.insert(id.clone(), FeatureNode {
+                    id, body: body_id.clone(), name: format!("{} Loft 截面 {}", body_id.0, index + 1),
+                    definition: FeatureDefinition::Sketch { sketch },
+                    suppressed: false, state: FeatureState::Dirty, last_error: None,
+                });
+            }
+            self.document.features.insert(loft_id.clone(), FeatureNode {
+                id: loft_id.clone(), body: body_id.clone(), name: format!("{} 放样", body_id.0),
+                definition: FeatureDefinition::Loft { profiles: section_ids, offsets, ruled },
+                suppressed: false, state: FeatureState::Dirty, last_error: None,
+            });
+            self.document.bodies.get_mut(body_id)
+                .ok_or_else(|| format!("Body '{}' 不存在。", body_id.0))?.tip = Some(loft_id);
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            let solids = self.rebuild_current_body_solids()?;
+            self.mark_recomputed_features()?;
+            solids.get(body_id).cloned()
+                .ok_or_else(|| format!("Body '{}' 的 Loft 未生成 OCCT 实体。", body_id.0))
+        })();
+        match result {
+            Ok(solid) => {
+                self.undo.push(before);
+                self.redo.clear();
+                self.active_body_id = Some(body_id.clone());
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                self.output_cache.borrow_mut().clear();
+                Err(error)
+            }
+        }
+    }
+
     pub fn create_loft(
         &mut self,
         sections: Vec<SketchDefinition>,
@@ -1282,6 +1355,74 @@ impl NativeModelingSession {
             return Err("Loft 依赖图必须包含所有截面和一个 Loft 特征。".into());
         }
         Ok(())
+    }
+
+    /// Create an OCCT Sweep as the first solid feature of an explicitly selected Body.
+    pub fn create_sweep_on_body(
+        &mut self,
+        body_id: &BodyId,
+        profile: SketchDefinition,
+        path: SketchDefinition,
+    ) -> Result<Solid, String> {
+        profile.validate()?;
+        path.validate()?;
+        evaluate_profile(&profile)?;
+        if !matches!(&profile.plane, SketchPlane::GlobalXy)
+            || !matches!(&path.plane, SketchPlane::GlobalXy) {
+            return Err("Sweep 首版仅支持 GlobalXY 截面与路径草图。".into());
+        }
+        if path.entities.is_empty() || path.entities.iter().any(|entity| {
+            !matches!(&entity.geometry, SketchEntityGeometry::Line { .. })
+        }) {
+            return Err("Sweep 路径必须由至少一条直线组成。".into());
+        }
+        let body = self.document.bodies.get(body_id)
+            .ok_or_else(|| format!("Body '{}' 不存在。", body_id.0))?;
+        if body.tip.is_some() || self.document.features.values().any(|node| &node.body == body_id) {
+            return Err(format!("Body '{}' 已有特征历史；Sweep 只能作为该 Body 的首个实体特征。", body_id.0));
+        }
+        let profile_id = self.next_pocket_feature_id(&format!("{}-sweep-profile", body_id.0));
+        let path_id = self.next_pocket_feature_id(&format!("{}-sweep-path", body_id.0));
+        let sweep_id = self.next_pocket_feature_id(&format!("{}-sweep", body_id.0));
+        let before = self.document.clone();
+        let result = (|| {
+            for (id, name, sketch) in [
+                (profile_id.clone(), format!("{} Sweep 截面", body_id.0), profile),
+                (path_id.clone(), format!("{} Sweep 路径", body_id.0), path),
+            ] {
+                self.document.features.insert(id.clone(), FeatureNode {
+                    id, body: body_id.clone(), name,
+                    definition: FeatureDefinition::Sketch { sketch },
+                    suppressed: false, state: FeatureState::Dirty, last_error: None,
+                });
+            }
+            self.document.features.insert(sweep_id.clone(), FeatureNode {
+                id: sweep_id.clone(), body: body_id.clone(), name: format!("{} 扫掠", body_id.0),
+                definition: FeatureDefinition::Sweep { profile: profile_id, path: path_id },
+                suppressed: false, state: FeatureState::Dirty, last_error: None,
+            });
+            self.document.bodies.get_mut(body_id)
+                .ok_or_else(|| format!("Body '{}' 不存在。", body_id.0))?.tip = Some(sweep_id);
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            let solids = self.rebuild_current_body_solids()?;
+            self.mark_recomputed_features()?;
+            solids.get(body_id).cloned()
+                .ok_or_else(|| format!("Body '{}' 的 Sweep 未生成 OCCT 实体。", body_id.0))
+        })();
+        match result {
+            Ok(solid) => {
+                self.undo.push(before);
+                self.redo.clear();
+                self.active_body_id = Some(body_id.clone());
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                self.output_cache.borrow_mut().clear();
+                Err(error)
+            }
+        }
     }
 
     pub fn create_sweep(
