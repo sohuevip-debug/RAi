@@ -980,6 +980,41 @@ mod tests {
     use super::*;
     use crate::cad::modeling::NativeModelingSession;
     #[test]
+    fn plans_through_all_pocket_as_native_occt_feature_and_previews_it() {
+        let plan = plan_from_text(
+            "长方体 宽=80mm 高=55mm 深=35mm 贯穿孔 半径=5mm 孔中心X=8mm 孔中心Y=-4mm"
+        ).unwrap();
+        let ModelingIntent::RectangularExtrusionWithThroughAllPocket {
+            width_mm, height_mm, depth_mm, hole_radius_mm, hole_center_x_mm, hole_center_y_mm,
+        } = &plan.request.intent else { panic!("expected explicit ThroughAll intent"); };
+        assert_eq!((*width_mm, *height_mm, *depth_mm), (80.0, 55.0, 35.0));
+        assert_eq!((*hole_radius_mm, *hole_center_x_mm, *hole_center_y_mm), (5.0, 8.0, -4.0));
+        let command_plan = plan.to_plan();
+        assert_eq!(command_plan.commands.len(), 2);
+        assert!(matches!(&command_plan.commands[0], CadCommand::CreateRectangularExtrusion { .. }));
+        assert!(matches!(&command_plan.commands[1], CadCommand::CreateThroughAllPocket { sketch }
+            if matches!(&sketch.entities[0].geometry, SketchEntityGeometry::Circle { center, radius: ParameterValue::Scalar { value, .. } }
+                if *center == [8.0, -4.0] && *value == 5.0)));
+        let preview = command_plan.preview(&NativeModelingSession::new()).unwrap();
+        assert_eq!(preview.steps.len(), 2);
+        assert_eq!(preview.steps[1].label, "贯穿 Pocket");
+        let expected = 80.0 * 55.0 * 35.0 - std::f64::consts::PI * 25.0 * 35.0;
+        assert!((preview.steps[1].volume_mm3 - expected).abs() < 1.0e-5);
+    }
+
+    #[test]
+    fn through_all_pocket_parser_rejects_missing_units_and_out_of_bounds_holes() {
+        assert!(matches!(
+            plan_from_text("长方体 宽=80 高=55 深=35 贯穿孔 半径=5mm"),
+            Err(PlanError::MissingUnit(_))
+        ));
+        assert!(matches!(
+            plan_from_text("长方体 宽=80mm 高=55mm 深=35mm 贯穿孔 半径=5mm 孔中心X=40mm"),
+            Err(PlanError::OutOfRange(_))
+        ));
+    }
+
+    #[test]
     fn plans_boolean_cut_as_base_extrusion_then_occt_boolean_command() {
         let plan = plan_from_text("长方体 宽=80mm 高=55mm 深=35mm 布尔切除 工具宽=20mm 工具高=15mm 工具深=25mm 工具中心x=5mm 工具中心y=0mm").unwrap();
         let ModelingIntent::RectangularExtrusionWithBooleanTool { operation, tool_width_mm, tool_center_x_mm, .. } = &plan.request.intent else { panic!("expected Boolean intent"); };
