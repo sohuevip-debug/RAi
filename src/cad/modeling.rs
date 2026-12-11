@@ -2877,6 +2877,33 @@ mod tests {
 
 
     #[test]
+    fn through_all_pocket_cuts_full_body_thickness_and_roundtrips() {
+        let mut session = NativeModelingSession::new();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 80.0, height: 55.0, depth: 35.0,
+        }).unwrap();
+        let sketch = crate::cad::parse_profile_text(
+            "L,10,10,30,10\nL,30,10,30,30\nL,30,30,10,30\nL,10,30,10,10"
+        ).unwrap();
+        let cut = session.create_through_all_pocket(sketch).unwrap();
+        assert!(cut.is_valid());
+        assert!((cut.volume() - (base.volume() - 20.0 * 20.0 * 35.0)).abs() < 1.0e-5);
+        let pocket = session.document.features.values().find(|node| {
+            matches!(&node.definition, FeatureDefinition::Pocket { extent: PocketExtent::ThroughAll, .. })
+        }).expect("through-all extent must be persisted");
+        let json = session.document.to_json().unwrap();
+        let restored = CadDocument::from_json(&json).unwrap();
+        assert!(matches!(
+            restored.features[&pocket.id].definition,
+            FeatureDefinition::Pocket { extent: PocketExtent::ThroughAll, .. }
+        ));
+        session.undo().unwrap();
+        assert!((session.current_solid().unwrap().volume() - base.volume()).abs() < 1.0e-5);
+        session.redo().unwrap();
+        assert!((session.current_solid().unwrap().volume() - cut.volume()).abs() < 1.0e-5);
+    }
+
+    #[test]
     fn pocket_removes_material_from_top_face_and_survives_history_and_json() {
         let mut session = NativeModelingSession::new();
         let base = session.create_rectangle_extrusion(RectExtrudeParameters {
