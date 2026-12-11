@@ -1557,8 +1557,10 @@ impl RaiApp {
         let result = if let Some(body_id) = self.native_modeling.active_body_id().cloned() {
             if self.native_modeling.document.bodies.get(&body_id).is_some_and(|body| body.tip.is_none()) {
                 self.native_modeling.create_revolve_on_body(&body_id, sketch, axis, self.native_revolve_angle)
+                    .map(|_| self.native_modeling.current_body_solids())
             } else {
-                self.native_modeling.edit_revolve(sketch, axis, self.native_revolve_angle)
+                self.native_modeling.edit_revolve_on_body(&body_id, sketch, axis, self.native_revolve_angle)
+                    .map(Ok)
             }
         } else if self.native_modeling.document.features.is_empty() {
             self.native_modeling.create_revolve(sketch, axis, self.native_revolve_angle)
@@ -1566,7 +1568,7 @@ impl RaiApp {
             self.native_modeling.edit_revolve(sketch, axis, self.native_revolve_angle)
         };
         match result {
-            Ok(_solid) => match self.native_modeling.current_body_solids() {
+            Ok(solids_result) => match solids_result {
                 Ok(solids) => {
                     self.apply_native_body_solids(solids);
                     self.current_file = None;
