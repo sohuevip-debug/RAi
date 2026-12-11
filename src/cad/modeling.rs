@@ -1766,6 +1766,106 @@ impl NativeModelingSession {
     }
 
     /// Store a linear Pocket array as one editable native feature; instances are regenerated on recompute.
+    /// Create a linear Pocket pattern on an explicitly selected Body.
+    /// The seed Sketch and pattern remain in that Body's native feature history.
+    pub fn create_linear_pocket_pattern_on_body(
+        &mut self, body_id: &BodyId, sketch: SketchDefinition, depth_mm: f64,
+        count: u32, spacing_mm: f64, direction: [f64; 2],
+    ) -> Result<Solid, String> {
+        validate_depth(depth_mm)?;
+        let resolved = self.resolve_sketch_plane(&sketch)?;
+        evaluate_profile(&resolved)?;
+        if !(2..=128).contains(&count) || !spacing_mm.is_finite() || spacing_mm <= 0.0 {
+            return Err("线性孔阵列数量须为 2–128，间距必须为正数。".into());
+        }
+        let length = direction[0].hypot(direction[1]);
+        if !length.is_finite() || direction.iter().any(|v| !v.is_finite()) || length <= 1.0e-12 {
+            return Err("线性孔阵列方向必须是有效的 XY 非零向量。".into());
+        }
+        let direction = [direction[0] / length, direction[1] / length];
+        let target = self.document.bodies.get(body_id).and_then(|body| body.tip.clone())
+            .ok_or_else(|| format!("Body '{}' 没有可供阵列切除的实体 Tip。", body_id.0))?;
+        if self.document.features.values().any(|node| node.body == *body_id
+            && matches!(&node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. })) {
+            return Err("线性孔阵列必须位于 Fillet/Chamfer/Shell 修饰链之前。".into());
+        }
+        let sketch_id = self.next_pocket_feature_id(&format!("{}-linear-pattern-sketch", body_id.0));
+        let pattern_id = self.next_pocket_feature_id(&format!("{}-linear-pattern", body_id.0));
+        let before = self.document.clone();
+        let result = (|| {
+            self.document.features.insert(sketch_id.clone(), FeatureNode {
+                id: sketch_id.clone(), body: body_id.clone(), name: format!("{} 线性阵列种子草图", body_id.0),
+                definition: FeatureDefinition::Sketch { sketch }, suppressed: false, state: FeatureState::Dirty, last_error: None,
+            });
+            self.document.features.insert(pattern_id.clone(), FeatureNode {
+                id: pattern_id.clone(), body: body_id.clone(),
+                name: format!("线性 Pocket 阵列（{} × {:.3} mm）", count, spacing_mm),
+                definition: FeatureDefinition::LinearPocketPattern {
+                    target, profile: sketch_id,
+                    depth: ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter },
+                    count, spacing: ParameterValue::Scalar { value: spacing_mm, unit: ParameterUnit::Millimeter }, direction,
+                },
+                suppressed: false, state: FeatureState::Dirty, last_error: None,
+            });
+            self.document.bodies.get_mut(body_id).ok_or("目标 Body 不存在")?.tip = Some(pattern_id);
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|e| e.to_string())?;
+            let solids = self.rebuild_current_body_solids()?;
+            self.mark_recomputed_features()?;
+            solids.get(body_id).cloned().ok_or("线性阵列没有生成目标 Body 实体")
+        })();
+        match result {
+            Ok(solid) => { self.undo.push(before); self.redo.clear(); self.active_body_id = Some(body_id.clone()); Ok(solid) }
+            Err(error) => { self.document = before; self.output_cache.borrow_mut().clear(); Err(error) }
+        }
+    }
+
+    /// Create a circular Pocket pattern on an explicitly selected Body.
+    pub fn create_circular_pocket_pattern_on_body(
+        &mut self, body_id: &BodyId, sketch: SketchDefinition, depth_mm: f64,
+        count: u32, center: [f64; 2],
+    ) -> Result<Solid, String> {
+        validate_depth(depth_mm)?;
+        let resolved = self.resolve_sketch_plane(&sketch)?;
+        evaluate_profile(&resolved)?;
+        if !(2..=128).contains(&count) || center.iter().any(|value| !value.is_finite()) {
+            return Err("圆周孔阵列数量须为 2–128，中心坐标必须有限。".into());
+        }
+        let target = self.document.bodies.get(body_id).and_then(|body| body.tip.clone())
+            .ok_or_else(|| format!("Body '{}' 没有可供阵列切除的实体 Tip。", body_id.0))?;
+        if self.document.features.values().any(|node| node.body == *body_id
+            && matches!(&node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. })) {
+            return Err("圆周孔阵列必须位于 Fillet/Chamfer/Shell 修饰链之前。".into());
+        }
+        let sketch_id = self.next_pocket_feature_id(&format!("{}-circular-pattern-sketch", body_id.0));
+        let pattern_id = self.next_pocket_feature_id(&format!("{}-circular-pattern", body_id.0));
+        let before = self.document.clone();
+        let result = (|| {
+            self.document.features.insert(sketch_id.clone(), FeatureNode {
+                id: sketch_id.clone(), body: body_id.clone(), name: format!("{} 圆周阵列种子草图", body_id.0),
+                definition: FeatureDefinition::Sketch { sketch }, suppressed: false, state: FeatureState::Dirty, last_error: None,
+            });
+            self.document.features.insert(pattern_id.clone(), FeatureNode {
+                id: pattern_id.clone(), body: body_id.clone(), name: format!("圆周 Pocket 阵列（{} 个）", count),
+                definition: FeatureDefinition::CircularPocketPattern {
+                    target, profile: sketch_id,
+                    depth: ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter }, count, center,
+                },
+                suppressed: false, state: FeatureState::Dirty, last_error: None,
+            });
+            self.document.bodies.get_mut(body_id).ok_or("目标 Body 不存在")?.tip = Some(pattern_id);
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|e| e.to_string())?;
+            let solids = self.rebuild_current_body_solids()?;
+            self.mark_recomputed_features()?;
+            solids.get(body_id).cloned().ok_or("圆周阵列没有生成目标 Body 实体")
+        })();
+        match result {
+            Ok(solid) => { self.undo.push(before); self.redo.clear(); self.active_body_id = Some(body_id.clone()); Ok(solid) }
+            Err(error) => { self.document = before; self.output_cache.borrow_mut().clear(); Err(error) }
+        }
+    }
+
     pub fn create_linear_pocket_pattern(&mut self, sketch: SketchDefinition, depth_mm: f64, count: u32, spacing_mm: f64, direction: [f64; 2]) -> Result<Solid, String> {
         validate_depth(depth_mm)?;
         evaluate_profile(&sketch)?;
