@@ -4,7 +4,7 @@ use super::{
     document::{Body, CadDocument, CadLengthUnit, FeatureState},
     feature::{AxisReference, BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, TopologyReference, TopologyReferenceKind},
     topology::capture_edge_reference,
-    sketch::{SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
+    sketch::{DatumPlane, SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
     profile::{evaluate_profile, polygon_points, polygon_sketch, profile_to_text, validate_polygon},
 };
 use cadrum::Solid;
@@ -101,6 +101,84 @@ impl NativeModelingSession {
 
     pub fn can_undo(&self) -> bool { !self.undo.is_empty() }
     pub fn can_redo(&self) -> bool { !self.redo.is_empty() }
+
+    /// Creates a persistent construction plane in the native document.
+    pub fn create_datum_plane(&mut self, plane: DatumPlane) -> Result<(), String> {
+        plane.validate()?;
+        if self.document.datum_planes.contains_key(&plane.id) {
+            return Err(format!("Datum Plane '{}' already exists.", plane.id));
+        }
+        self.edit_datum_plane_transaction(|document| {
+            document.datum_planes.insert(plane.id.clone(), plane);
+            Ok(())
+        })
+    }
+
+    /// Updates a construction plane and invalidates every sketch that references it.
+    pub fn update_datum_plane(&mut self, plane: DatumPlane) -> Result<(), String> {
+        plane.validate()?;
+        if !self.document.datum_planes.contains_key(&plane.id) {
+            return Err(format!("Datum Plane '{}' does not exist.", plane.id));
+        }
+        self.edit_datum_plane_transaction(|document| {
+            document.datum_planes.insert(plane.id.clone(), plane);
+            Ok(())
+        })
+    }
+
+    /// Deletes an unused construction plane; referenced planes cannot be removed.
+    pub fn delete_datum_plane(&mut self, id: &str) -> Result<(), String> {
+        if !self.document.datum_planes.contains_key(id) {
+            return Err(format!("Datum Plane '{}' does not exist.", id));
+        }
+        let referenced = self.document.features.values().any(|node| {
+            matches!(&node.definition, FeatureDefinition::Sketch { sketch }
+                if matches!(&sketch.plane, SketchPlane::Datum(datum_id) if datum_id == id))
+        });
+        if referenced {
+            return Err(format!("Datum Plane '{}' is still referenced by a Sketch.", id));
+        }
+        self.edit_datum_plane_transaction(|document| {
+            document.datum_planes.remove(id);
+            Ok(())
+        })
+    }
+
+    fn edit_datum_plane_transaction(
+        &mut self,
+        edit: impl FnOnce(&mut CadDocument) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let before = self.document.clone();
+        let result = (|| {
+            edit(&mut self.document)?;
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            let affected: Vec<_> = self.document.features.values().filter_map(|node| {
+                matches!(&node.definition, FeatureDefinition::Sketch { sketch }
+                    if matches!(&sketch.plane, SketchPlane::Datum(id) if self.document.datum_planes.contains_key(id)))
+                    .then_some(node.id.clone())
+            }).collect();
+            for id in affected {
+                self.document.mark_dirty_from(&id).map_err(|error| error.to_string())?;
+            }
+            if !self.document.features.is_empty() {
+                self.rebuild_current_solid()?;
+            }
+            Ok(())
+        })();
+        match result {
+            Ok(()) => {
+                self.undo.push(before);
+                self.redo.clear();
+                Ok(())
+            }
+            Err(error) => {
+                self.document = before;
+                self.output_cache.borrow_mut().clear();
+                Err(error)
+            }
+        }
+    }
 
     pub fn create_rectangle_extrusion(&mut self, parameters: RectExtrudeParameters) -> Result<Solid, String> {
         validate_parameters(parameters)?;
