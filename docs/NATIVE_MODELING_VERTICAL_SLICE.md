@@ -234,3 +234,15 @@ The strict AI planner accepts a rectangular base followed by an independently ex
 Supported operations are `布尔切除`, `布尔合并`, and `布尔交集` (or the corresponding English Boolean keywords). Each dimension requires an explicit `mm`, `cm`, or `m` unit unless a global unit is supplied. The planner compiles this into a base extrusion followed by the existing `CreateBooleanFromSketch` command. The command creates a separate tool Body and delegates Union/Cut/Common to the OCCT-backed kernel; RAi does not implement a second Boolean geometry engine.
 
 Cut and Common currently require the rectangular tool to remain fully inside the base bounds. Union requires an actual overlap. The planner's volume is an input-stage estimate only; isolated OCCT B-Rep preview is authoritative, and the existing reviewed batch transaction commits only after every step succeeds.
+
+
+## Sequential Boolean history
+
+The native Boolean path now supports multiple ordered Boolean features on the
+same primary Body. Each operation owns a separate tool Body containing one
+Sketch and one Extrude; the primary Body tip advances to the newest Boolean
+result. The validator follows the target dependency chain, rejects branches,
+cycles, duplicate tool bodies, detached Boolean nodes, and invalid tool-body
+ownership. This enables a reviewed command plan to perform successive cuts,
+unions, or intersections without flattening the model into disconnected solids.
+All geometry remains OCCT B-Rep output; no second Boolean kernel is introduced.
