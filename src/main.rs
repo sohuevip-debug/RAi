@@ -2024,7 +2024,7 @@ impl RaiApp {
         let mut vertex_cache = Vec::with_capacity(consumed_models.len());
         let mut total_triangles = 0usize;
 
-        for (index, imported) in consumed_models.into_iter().enumerate() {
+        for imported in consumed_models.into_iter() {
             total_triangles += imported.mesh.indices.len() / 3;
             ir_model_refs.push(imported.identity);
             // Defer CPU vertex conversion to rebuild_gpu_scene's per-frame budget.
