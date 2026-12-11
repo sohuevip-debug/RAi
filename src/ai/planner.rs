@@ -994,9 +994,9 @@ mod tests {
         ).unwrap();
         assert!(matches!(&english.request.intent,
             ModelingIntent::RectangularExtrusionWithThroughAllPocket {
-                width_mm: 80.0, height_mm: 50.0, depth_mm: 30.0,
-                hole_radius_mm: 5.0, hole_center_x_mm: 0.0, hole_center_y_mm: 0.0,
-            }));
+                width_mm, height_mm, depth_mm, hole_radius_mm, hole_center_x_mm, hole_center_y_mm,
+            } if (*width_mm, *height_mm, *depth_mm, *hole_radius_mm, *hole_center_x_mm, *hole_center_y_mm)
+                == (80.0, 50.0, 30.0, 5.0, 0.0, 0.0)));
         let command_plan = plan.to_plan();
         assert_eq!(command_plan.commands.len(), 2);
         assert!(matches!(&command_plan.commands[0], CadCommand::CreateRectangularExtrusion { .. }));
