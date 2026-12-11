@@ -1038,6 +1038,95 @@ impl NativeModelingSession {
         self.create_revolve(sketch, axis, angle_degrees)
     }
 
+    /// Create a Revolve as the first solid-producing feature of an explicitly selected Body.
+    /// The resulting B-Rep is built by the same OCCT evaluator as the legacy single-Body path.
+    pub fn create_revolve_on_body(
+        &mut self,
+        body_id: &BodyId,
+        sketch: SketchDefinition,
+        axis: AxisReference,
+        angle_degrees: f64,
+    ) -> Result<Solid, String> {
+        let resolved = self.resolve_sketch_plane(&sketch)?;
+        validate_revolve_parameters(&resolved, &axis, angle_degrees)?;
+        let body = self.document.bodies.get(body_id)
+            .ok_or_else(|| format!("Body '{}' 不存在。", body_id.0))?;
+        if body.tip.is_some() || self.document.features.values().any(|node| &node.body == body_id) {
+            return Err(format!("Body '{}' 已有特征历史；Revolve 只能作为该 Body 的首个实体特征。", body_id.0));
+        }
+        let sketch_id = self.next_pocket_feature_id(&format!("{}-revolve-sketch", body_id.0));
+        let revolve_id = self.next_pocket_feature_id(&format!("{}-revolve", body_id.0));
+        let before = self.document.clone();
+        let result = (|| {
+            self.document.features.insert(sketch_id.clone(), FeatureNode {
+                id: sketch_id.clone(), body: body_id.clone(),
+                name: format!("{} 旋转草图", body_id.0),
+                definition: FeatureDefinition::Sketch { sketch },
+                suppressed: false, state: FeatureState::Dirty, last_error: None,
+            });
+            self.document.features.insert(revolve_id.clone(), FeatureNode {
+                id: revolve_id.clone(), body: body_id.clone(),
+                name: format!("{} 旋转（{angle_degrees:.3}°）", body_id.0),
+                definition: FeatureDefinition::Revolve {
+                    profile: sketch_id, axis,
+                    angle: ParameterValue::Scalar { value: angle_degrees, unit: ParameterUnit::Degree },
+                },
+                suppressed: false, state: FeatureState::Dirty, last_error: None,
+            });
+            self.document.bodies.get_mut(body_id)
+                .ok_or_else(|| format!("Body '{}' 不存在。", body_id.0))?.tip = Some(revolve_id);
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            let solids = self.rebuild_current_body_solids()?;
+            self.mark_recomputed_features()?;
+            solids.get(body_id).cloned()
+                .ok_or_else(|| format!("Body '{}' 的 Revolve 未生成 OCCT 实体。", body_id.0))
+        })();
+        match result {
+            Ok(solid) => {
+                self.undo.push(before);
+                self.redo.clear();
+                self.active_body_id = Some(body_id.clone());
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                self.output_cache.borrow_mut().clear();
+                Err(error)
+            }
+        }
+    }
+
+    /// Revolve axis expressed in the source Sketch's local 2D frame.
+    /// Datum Plane movement transforms the axis together with the Sketch.
+    pub fn create_revolve_on_body_sketch_axis(
+        &mut self,
+        body_id: &BodyId,
+        sketch: SketchDefinition,
+        axis_origin_local: [f64; 2],
+        axis_direction_local: [f64; 2],
+        angle_degrees: f64,
+    ) -> Result<Solid, String> {
+        let resolved = self.resolve_sketch_plane(&sketch)?;
+        let (origin, u, v, _) = resolved.plane.frame()?;
+        let local = SketchLocalAxis { origin: axis_origin_local, direction: axis_direction_local };
+        local.validate()?;
+        let axis = AxisReference {
+            origin: [
+                origin[0] + u[0] * local.origin[0] + v[0] * local.origin[1],
+                origin[1] + u[1] * local.origin[0] + v[1] * local.origin[1],
+                origin[2] + u[2] * local.origin[0] + v[2] * local.origin[1],
+            ],
+            direction: [
+                u[0] * local.direction[0] + v[0] * local.direction[1],
+                u[1] * local.direction[0] + v[1] * local.direction[1],
+                u[2] * local.direction[0] + v[2] * local.direction[1],
+            ],
+            sketch_local: Some(local),
+        };
+        self.create_revolve_on_body(body_id, sketch, axis, angle_degrees)
+    }
+
     /// Atomically edit the profile, axis and angle of an existing native Revolve.
     pub fn edit_revolve(
         &mut self,
@@ -5810,5 +5899,29 @@ mod tests {
         assert!(session.document.bodies.contains_key(&second_id));
         assert_eq!(session.current_body_solids().unwrap().len(), 2);
     }
+
+
+    #[test]
+    fn revolve_can_be_created_as_an_independent_body_feature_history() {
+        let mut session = NativeModelingSession::new();
+        let body_id = session.create_body("body-turned", "车削件").unwrap();
+        let sketch = crate::cad::parse_profile_text(
+            "L,10,0,30,0\\nL,30,0,30,20\\nL,30,20,10,20\\nL,10,20,10,0"
+        ).unwrap();
+        let solid = session.create_revolve_on_body_sketch_axis(
+            &body_id, sketch, [0.0, 0.0], [0.0, 1.0], 360.0,
+        ).unwrap();
+        assert!(solid.is_valid());
+        assert!(solid.volume() > 0.0);
+        let tip = session.document.bodies[&body_id].tip.clone().unwrap();
+        assert_eq!(session.document.features.len(), 2);
+        assert_eq!(session.document.features.values()
+            .filter(|node| node.body == body_id && node.state == FeatureState::UpToDate).count(), 2);
+        assert!(session.undo_bodies().unwrap().is_some());
+        assert!(session.document.bodies[&body_id].tip.is_none());
+        assert!(session.document.features.is_empty());
+        assert!(!tip.0.is_empty());
+    }
+
 
 }
