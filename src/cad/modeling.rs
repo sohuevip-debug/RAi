@@ -1338,6 +1338,31 @@ mod tests {
     }
 
     #[test]
+    fn native_fillet_chamfer_chain_roundtrips_rai_and_exports_step() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        session.create_fillet(&[0], 2.0).unwrap();
+        let final_solid = session.create_chamfer(&[0], 1.0).unwrap();
+
+        let rai_path = std::env::temp_dir().join(format!("rai-modifiers-{}.rai", std::process::id()));
+        let step_path = std::env::temp_dir().join(format!("rai-modifiers-{}.step", std::process::id()));
+        session.save(&rai_path).unwrap();
+
+        let (opened, opened_solid, parameters) = NativeModelingSession::open(&rai_path).unwrap();
+        assert_eq!(parameters, RectExtrudeParameters::default());
+        assert!(opened.document.features.contains_key(&FeatureId::new(FILLET_ID)));
+        assert!(opened.document.features.contains_key(&FeatureId::new(CHAMFER_ID)));
+        assert!((opened_solid.volume() - final_solid.volume()).abs() < 1.0e-5);
+
+        opened.export_step(&step_path).unwrap();
+        let step_bytes = std::fs::read(&step_path).unwrap();
+        assert!(step_bytes.starts_with(b"ISO-10303-21"));
+
+        std::fs::remove_file(rai_path).unwrap();
+        std::fs::remove_file(step_path).unwrap();
+    }
+
+    #[test]
     fn native_fillet_rejects_invalid_selection_and_rolls_back() {
         let mut session = NativeModelingSession::new();
         session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
