@@ -952,6 +952,11 @@ struct RaiApp {
     native_pattern_center_x: f64,
     native_pattern_center_y: f64,
     native_revolve_profile_text: String,
+    native_sweep_profile_text: String,
+    native_sweep_path_text: String,
+    native_loft_section_a_text: String,
+    native_loft_section_b_text: String,
+    native_loft_offset_z: f64,
     native_revolve_axis_x: f64,
     native_revolve_axis_y: f64,
     native_revolve_direction_x: f64,
@@ -1068,6 +1073,11 @@ impl RaiApp {
             native_pattern_center_x: 0.0,
             native_pattern_center_y: 0.0,
             native_revolve_profile_text: "L,10,0,30,0\nL,30,0,30,20\nL,30,20,10,20\nL,10,20,10,0".into(),
+            native_sweep_profile_text: "L,-5,-5,5,-5\nL,5,-5,5,5\nL,5,5,-5,5\nL,-5,5,-5,-5".into(),
+            native_sweep_path_text: "L,0,0,0,40\nL,0,40,30,40".into(),
+            native_loft_section_a_text: "L,-20,-15,20,-15\nL,20,-15,20,15\nL,20,15,-20,15\nL,-20,15,-20,-15".into(),
+            native_loft_section_b_text: "L,-10,-8,10,-8\nL,10,-8,10,8\nL,10,8,-10,8\nL,-10,8,-10,-8".into(),
+            native_loft_offset_z: 40.0,
             native_revolve_axis_x: 0.0,
             native_revolve_axis_y: 0.0,
             native_revolve_direction_x: 0.0,
@@ -1544,26 +1554,71 @@ impl RaiApp {
         let axis = AxisReference {
             origin: [self.native_revolve_axis_x, self.native_revolve_axis_y, 0.0],
             direction: [self.native_revolve_direction_x, self.native_revolve_direction_y, 0.0], sketch_local: None };
-        let result = if self.native_modeling.document.features.is_empty() {
+        let result = if let Some(body_id) = self.native_modeling.active_body_id().cloned() {
+            if self.native_modeling.document.bodies.get(&body_id).is_some_and(|body| body.tip.is_none()) {
+                self.native_modeling.create_revolve_on_body(&body_id, sketch, axis, self.native_revolve_angle)
+            } else {
+                self.native_modeling.edit_revolve(sketch, axis, self.native_revolve_angle)
+            }
+        } else if self.native_modeling.document.features.is_empty() {
             self.native_modeling.create_revolve(sketch, axis, self.native_revolve_angle)
         } else {
             self.native_modeling.edit_revolve(sketch, axis, self.native_revolve_angle)
         };
         match result {
-            Ok(solid) => {
-                self.apply_native_solid(solid);
-                self.current_file = None;
-                self.status = format!(
-                    "Revolve 已提交：旋转角度 {:.3}°；当前实体体积 {:.3} mm³",
-                    self.native_revolve_angle,
-                    self.models.first().map_or(0.0, |model| model.volume)
-                );
-                self.log(self.status.clone());
-            }
+            Ok(_solid) => match self.native_modeling.current_body_solids() {
+                Ok(solids) => {
+                    self.apply_native_body_solids(solids);
+                    self.current_file = None;
+                    self.status = format!("OCCT Revolve 已提交：旋转角度 {:.3}°；当前文档 {} 个 Body。",
+                        self.native_revolve_angle, self.models.len());
+                    self.log(self.status.clone());
+                }
+                Err(error) => self.status = format!("Revolve 已提交但视图重建失败：{error}"),
+            },
             Err(error) => {
                 self.status = format!("Revolve 创建失败，原模型保持不变：{error}");
                 self.log(self.status.clone());
             }
+        }
+    }
+
+    fn commit_native_sweep(&mut self) {
+        let Some(body_id) = self.native_modeling.active_body_id().cloned() else {
+            self.status = "请先创建并激活一个空 Body，再创建 Sweep。".into(); return;
+        };
+        let profile = match cad::parse_profile_text(&self.native_sweep_profile_text) {
+            Ok(value) => value, Err(error) => { self.status = format!("Sweep 截面解析失败：{error}"); return; }
+        };
+        let path = match cad::parse_profile_text(&self.native_sweep_path_text) {
+            Ok(value) => value, Err(error) => { self.status = format!("Sweep 路径解析失败：{error}"); return; }
+        };
+        match self.native_modeling.create_sweep_on_body(&body_id, profile, path) {
+            Ok(_) => match self.native_modeling.current_body_solids() {
+                Ok(solids) => { self.apply_native_body_solids(solids); self.status = format!("OCCT Sweep 已提交到 Body {}。", body_id.0); self.log(self.status.clone()); }
+                Err(error) => self.status = format!("Sweep 重建视图失败：{error}"),
+            },
+            Err(error) => { self.status = format!("Sweep 创建失败，文档未提交：{error}"); self.log(self.status.clone()); }
+        }
+    }
+
+    fn commit_native_loft(&mut self) {
+        let Some(body_id) = self.native_modeling.active_body_id().cloned() else {
+            self.status = "请先创建并激活一个空 Body，再创建 Loft。".into(); return;
+        };
+        let first = match cad::parse_profile_text(&self.native_loft_section_a_text) {
+            Ok(value) => value, Err(error) => { self.status = format!("Loft 截面 1 解析失败：{error}"); return; }
+        };
+        let second = match cad::parse_profile_text(&self.native_loft_section_b_text) {
+            Ok(value) => value, Err(error) => { self.status = format!("Loft 截面 2 解析失败：{error}"); return; }
+        };
+        match self.native_modeling.create_loft_on_body(&body_id, vec![first, second],
+            vec![[0.0, 0.0, 0.0], [0.0, 0.0, self.native_loft_offset_z]], false) {
+            Ok(_) => match self.native_modeling.current_body_solids() {
+                Ok(solids) => { self.apply_native_body_solids(solids); self.status = format!("OCCT Loft 已提交到 Body {}。", body_id.0); self.log(self.status.clone()); }
+                Err(error) => self.status = format!("Loft 重建视图失败：{error}"),
+            },
+            Err(error) => { self.status = format!("Loft 创建失败，文档未提交：{error}"); self.log(self.status.clone()); }
         }
     }
 
@@ -4356,6 +4411,19 @@ impl eframe::App for RaiApp {
                             ).clicked() { action = 10; }
                         });
                     });
+                    ui.collapsing("Sweep（扫掠实体）", |ui| {
+                        ui.label("当前版本：GlobalXY 截面 + GlobalXY 直线路径；需激活空 Body。");
+                        ui.label("截面轮廓"); ui.add(egui::TextEdit::multiline(&mut self.native_sweep_profile_text).desired_rows(3).desired_width(ui.available_width()));
+                        ui.label("路径（直线段）"); ui.add(egui::TextEdit::multiline(&mut self.native_sweep_path_text).desired_rows(3).desired_width(ui.available_width()));
+                        if ui.add_enabled(self.native_modeling.active_body_id().is_some(), egui::Button::new("在当前 Body 创建 Sweep")).clicked() { action = 17; }
+                    });
+                    ui.collapsing("Loft（放样实体）", |ui| {
+                        ui.label("两个 GlobalXY 闭合截面，沿 Z 方向放置；由 OCCT Loft 构造。");
+                        ui.label("起始截面"); ui.add(egui::TextEdit::multiline(&mut self.native_loft_section_a_text).desired_rows(3).desired_width(ui.available_width()));
+                        ui.label("终止截面"); ui.add(egui::TextEdit::multiline(&mut self.native_loft_section_b_text).desired_rows(3).desired_width(ui.available_width()));
+                        ui.horizontal(|ui| { ui.label("终止截面 Z 偏移"); ui.add(egui::DragValue::new(&mut self.native_loft_offset_z).speed(1.0).suffix(" mm")); });
+                        if ui.add_enabled(self.native_modeling.active_body_id().is_some(), egui::Button::new("在当前 Body 创建 Loft")).clicked() { action = 18; }
+                    });
                     ui.collapsing("Fillet / Chamfer（边缘处理）", |ui| {
                         ui.label("在三维视口开启「边选择」，逐条点击原生实体边进行多选；再次点击已选边可取消。导入模型边不能用于原生特征。");
                         ui.label(format!("当前原生边选择：{} 条", self.native_selected_edge_indices.len()));
@@ -4557,6 +4625,8 @@ impl eframe::App for RaiApp {
                 14 => self.delete_terminal_native_modifier(),
                 15 => self.commit_native_new_body(),
                 16 => self.commit_native_body_boolean(),
+                17 => self.commit_native_sweep(),
+                18 => self.commit_native_loft(),
                 _ => {}
             }
         }
