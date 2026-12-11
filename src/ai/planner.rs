@@ -1,5 +1,9 @@
 use super::request::{LengthUnit, ModelingIntent, ModelingRequest};
-use crate::cad::{command::{CadCommand, CadPlan}, feature::{TopologyReference, TopologyReferenceKind}};
+use crate::cad::{
+    command::{CadCommand, CadPlan},
+    feature::{ParameterUnit, ParameterValue, TopologyReference, TopologyReferenceKind},
+    sketch::{SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FeaturePlan {
@@ -94,6 +98,46 @@ pub fn plan_from_text_with_selection(
     let width = dimension_mm(source, &["width", "length", "宽度", "宽"], global_unit, "宽度")?;
     let height = dimension_mm(source, &["height", "高度", "高"], global_unit, "高度")?;
     let depth = dimension_mm(source, &["depth", "thickness", "深度", "厚度", "深", "厚"], global_unit, "深度")?;
+    let has_hole = ["开孔半径", "孔半径", "hole radius", "hole_radius"].iter().any(|key| lower.contains(key));
+    if has_hole {
+        let hole_radius = dimension_mm(source, &["开孔半径", "孔半径", "hole radius", "hole_radius"], global_unit, "开孔半径")?;
+        let pocket_depth = dimension_mm(source, &["孔深", "切除深度", "pocket depth", "pocket_depth"], global_unit, "孔深")?;
+        if hole_radius >= width.min(height) * 0.5 {
+            return Err(PlanError::OutOfRange("开孔半径（必须小于底座短边的一半）"));
+        }
+        if pocket_depth > depth {
+            return Err(PlanError::OutOfRange("孔深（不能超过底座拉伸深度）"));
+        }
+        let volume = width * height * depth - std::f64::consts::PI * hole_radius * hole_radius * pocket_depth;
+        if !volume.is_finite() || volume <= 0.0 { return Err(PlanError::OutOfRange("切除后体积")); }
+        return Ok(FeaturePlan {
+            request: ModelingRequest {
+                source_text: source.to_string(),
+                intent: ModelingIntent::RectangularExtrusionWithCircularPocket {
+                    width_mm: width, height_mm: height, depth_mm: depth,
+                    hole_radius_mm: hole_radius, pocket_depth_mm: pocket_depth,
+                },
+                assumptions: vec![
+                    "先创建居中于全局原点的矩形 Sketch → Extrude。".into(),
+                    "再在全局 XY 平面中心创建圆形草图并执行 Pocket。".into(),
+                    "孔为中心盲孔；孔深不能超过底座厚度；未推断沉孔、螺纹或配合。".into(),
+                    "体积为解析估算，最终以隔离 OCCT B-Rep 预览为准。".into(),
+                ],
+            },
+            feature_steps: vec![
+                format!("创建 {:.3} × {:.3} mm 矩形底座", width, height),
+                format!("沿 +Z 拉伸 {:.3} mm", depth),
+                format!("在中心创建半径 {:.3} mm 圆形草图", hole_radius),
+                format!("执行 {:.3} mm 深度 Pocket 切除", pocket_depth),
+            ],
+            volume_mm3: volume,
+            selected_topology: Vec::new(),
+        });
+    }
+    let global_unit = parse_global_unit(&lower);
+    let width = dimension_mm(source, &["width", "length", "宽度", "宽"], global_unit, "宽度")?;
+    let height = dimension_mm(source, &["height", "高度", "高"], global_unit, "高度")?;
+    let depth = dimension_mm(source, &["depth", "thickness", "深度", "厚度", "深", "厚"], global_unit, "深度")?;
     let volume = width * height * depth;
     if !volume.is_finite() || volume <= 0.0 { return Err(PlanError::OutOfRange("体积")); }
     Ok(FeaturePlan {
@@ -181,6 +225,22 @@ mod tests {
         assert_eq!(plan_from_text("长方体 宽=80 高=55 深=35").unwrap_err(), PlanError::MissingUnit("宽度"));
     }
     #[test]
+    fn parses_box_with_center_circular_pocket_as_two_dependent_commands() {
+        let plan = plan_from_text("长方体 宽=80mm 高=60mm 深=20mm 开孔半径=8mm 孔深=12mm").unwrap();
+        assert!(matches!(&plan.request.intent, ModelingIntent::RectangularExtrusionWithCircularPocket { .. }));
+        let commands = plan.to_plan().commands;
+        assert_eq!(commands.len(), 2);
+        assert!(matches!(&commands[0], CadCommand::CreateRectangularExtrusion { .. }));
+        assert!(matches!(&commands[1], CadCommand::CreatePocket { depth_mm, .. } if (*depth_mm - 12.0).abs() < f64::EPSILON));
+    }
+
+    #[test]
+    fn rejects_pocket_larger_than_base_or_through_depth() {
+        assert!(plan_from_text("长方体 宽=20mm 高=20mm 深=10mm 开孔半径=10mm 孔深=5mm").is_err());
+        assert!(plan_from_text("长方体 宽=80mm 高=60mm 深=10mm 开孔半径=5mm 孔深=12mm").is_err());
+    }
+
+    #[test]
     fn parses_selected_edge_fillet_only_with_persistent_edge_context() {
         assert_eq!(plan_from_text("圆角 半径=2mm").unwrap_err(), PlanError::MissingTopologySelection);
         let reference = TopologyReference {
@@ -212,25 +272,53 @@ mod tests {
 }
 
 impl FeaturePlan {
-    /// Compile the reviewed typed intent into a native command; no geometry is executed here.
+    /// Compile the reviewed intent into an ordered native command plan.
     pub fn to_plan(&self) -> CadPlan {
-        CadPlan { commands: vec![self.to_command()] }
-    }
-
-    pub fn to_command(&self) -> CadCommand {
-        match &self.request.intent {
-            ModelingIntent::RectangularExtrusion { width_mm, height_mm, depth_mm } =>
+        let commands = match &self.request.intent {
+            ModelingIntent::RectangularExtrusion { width_mm, height_mm, depth_mm } => vec![
                 CadCommand::CreateRectangularExtrusion {
                     parameters: crate::cad::modeling::RectExtrudeParameters {
-                        width: *width_mm,
-                        height: *height_mm,
-                        depth: *depth_mm,
+                        width: *width_mm, height: *height_mm, depth: *depth_mm,
+                    },
+                }
+            ],
+            ModelingIntent::RectangularExtrusionWithCircularPocket {
+                width_mm, height_mm, depth_mm, hole_radius_mm, pocket_depth_mm,
+            } => vec![
+                CadCommand::CreateRectangularExtrusion {
+                    parameters: crate::cad::modeling::RectExtrudeParameters {
+                        width: *width_mm, height: *height_mm, depth: *depth_mm,
                     },
                 },
+                CadCommand::CreatePocket {
+                    sketch: SketchDefinition {
+                        plane: SketchPlane::GlobalXy,
+                        entities: vec![SketchEntity {
+                            id: "ai-center-hole".into(),
+                            geometry: SketchEntityGeometry::Circle {
+                                center: [0.0, 0.0],
+                                radius: ParameterValue::Scalar {
+                                    value: *hole_radius_mm,
+                                    unit: ParameterUnit::Millimeter,
+                                },
+                            },
+                        }],
+                        constraints: Vec::new(),
+                    },
+                    depth_mm: *pocket_depth_mm,
+                },
+            ],
             ModelingIntent::FilletSelectedEdges { radius_mm } =>
-                CadCommand::CreateFillet { edges: self.selected_topology.clone(), radius_mm: *radius_mm },
+                vec![CadCommand::CreateFillet { edges: self.selected_topology.clone(), radius_mm: *radius_mm }],
             ModelingIntent::ChamferSelectedEdges { distance_mm } =>
-                CadCommand::CreateChamfer { edges: self.selected_topology.clone(), distance_mm: *distance_mm },
-        }
+                vec![CadCommand::CreateChamfer { edges: self.selected_topology.clone(), distance_mm: *distance_mm }],
+        };
+        CadPlan { commands }
+    }
+
+    /// Compatibility helper returning the first native operation.
+    /// Use to_plan for intents that contain dependent features.
+    pub fn to_command(&self) -> CadCommand {
+        self.to_plan().commands.into_iter().next().expect("FeaturePlan always produces at least one command")
     }
 }
