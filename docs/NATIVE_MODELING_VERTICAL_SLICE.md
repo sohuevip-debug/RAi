@@ -258,3 +258,16 @@ detached operations, and validates Pocket sketches/depths plus each Boolean
 tool's ownership. Tool Bodies remain separate construction inputs and are not
 promoted to independent final solids. Geometry evaluation remains delegated to
 the existing OCCT-backed feature evaluators.
+
+## Mixed Pocket / Boolean / Edge Modifier History
+
+The primary Body now treats Pocket, Boolean, Fillet, and Chamfer as one ordered
+material-operation chain. Fillet and Chamfer continue to execute through the
+existing OCCT-backed cadrum kernel; the feature graph stores persistent edge
+references tied to the immediate source feature. The mixed-history validator
+rejects branches, cycles, stale source-feature ownership, duplicate edge
+references, invalid units, and a Body tip that does not match the final operation.
+
+This does not replace OCCT topology or introduce a second geometry kernel. Edge
+selection indices remain transient viewport coordinates and are converted to
+persistent topology references before the feature is committed.
