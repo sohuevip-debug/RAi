@@ -1803,6 +1803,7 @@ impl NativeModelingSession {
             FeatureDefinition::CircularPocketPattern { .. } => "Circular Pattern",
             FeatureDefinition::Fillet { .. } => "Fillet",
             FeatureDefinition::Chamfer { .. } => "Chamfer",
+            FeatureDefinition::Shell { .. } => "Shell",
             FeatureDefinition::Sweep { .. } => "Sweep",
             FeatureDefinition::Loft { .. } => "Loft",
             FeatureDefinition::Boolean { .. } => "Boolean",
@@ -2208,7 +2209,8 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
                 FeatureDefinition::Boolean { .. }
                 | FeatureDefinition::Pocket { .. }
                 | FeatureDefinition::Fillet { .. }
-                | FeatureDefinition::Chamfer { .. })
+                | FeatureDefinition::Chamfer { .. }
+                | FeatureDefinition::Shell { .. })
         }).collect();
         let operation_ids: std::collections::HashSet<_> =
             operation_nodes.iter().map(|node| node.id.clone()).collect();
