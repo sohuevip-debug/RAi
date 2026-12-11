@@ -133,6 +133,8 @@ The original domain foundation has since been connected to the first native mode
 
 ## Native Feature Tree and edit transaction core (2026-12-11)
 
+- Added undoable native feature renaming, command-plan preview/apply support, and an inline desktop inspector editor. User-defined names survive subsequent parameter edits.
+
 - Added the canonical revision-stamped Feature Tree read model and connected the desktop native feature history/inspector to it.
 - Added shared single-feature and multi-feature edit transactions, including parameter-derived Feature Tree labels, dependency dirty propagation, one recompute per compound edit, feature-state refresh, atomic rollback, and one-step undo/redo.
 - Routed the existing Sketch/Extrude, Revolve, Pocket, Pocket Pattern, and Fillet/Chamfer editor paths through the shared edit transaction instead of independent mutation/recompute implementations.
