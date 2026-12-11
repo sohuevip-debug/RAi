@@ -2907,7 +2907,7 @@ mod tests {
             v_axis: [0.0, 0.0, 1.0],
         }).unwrap();
         let mut sketch = crate::cad::parse_profile_text(
-            "L,10,0,30,0\\nL,30,0,30,20\\nL,30,20,10,20\\nL,10,20,10,0"
+            "L,10,0,30,0\nL,30,0,30,20\nL,30,20,10,20\nL,10,20,10,0"
         ).unwrap();
         sketch.plane = SketchPlane::Datum("revolve-datum".into());
         let axis = AxisReference {
