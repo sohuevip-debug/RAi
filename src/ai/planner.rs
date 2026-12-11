@@ -127,6 +127,37 @@ pub fn plan_from_text_with_selection(
             feature_steps, volume_mm3: volume, selected_topology: Vec::new(),
         });
     }
+    if let Some(slot) = parse_slot_pocket(source, global_unit, width, height, depth)? {
+        let slot_area = (slot.slot_length_mm - slot.slot_width_mm) * slot.slot_width_mm
+            + std::f64::consts::PI * (slot.slot_width_mm * 0.5).powi(2);
+        let volume = width * height * depth - slot_area * slot.slot_depth_mm;
+        if !volume.is_finite() || volume <= 0.0 { return Err(PlanError::OutOfRange("长圆孔切除后体积")); }
+        return Ok(FeaturePlan {
+            request: ModelingRequest {
+                source_text: source.to_string(),
+                intent: ModelingIntent::RectangularExtrusionWithSlotPocket {
+                    width_mm: width, height_mm: height, depth_mm: depth,
+                    slot_length_mm: slot.slot_length_mm, slot_width_mm: slot.slot_width_mm,
+                    slot_depth_mm: slot.slot_depth_mm, center_x_mm: slot.center_x_mm,
+                    center_y_mm: slot.center_y_mm, angle_degrees: slot.angle_degrees,
+                },
+                assumptions: vec![
+                    "长圆孔由两条直线和两段精确圆弧组成单一闭合草图，不用多个重叠圆孔近似。".into(),
+                    "长圆孔总长度包含两端半圆；宽度为端部圆弧直径。".into(),
+                    "长圆孔必须完整位于底座边界内；Pocket 深度不得超过底座拉伸深度。".into(),
+                    "长圆孔方向角以全局 XY 平面 +X 轴为零度，逆时针为正；省略时为 0°。".into(),
+                    "体积为解析估算，最终以隔离 OCCT B-Rep 预览为准。".into(),
+                ],
+            },
+            feature_steps: vec![
+                format!("创建 {:.3} × {:.3} mm 矩形底座并沿 +Z 拉伸 {:.3} mm", width, height, depth),
+                format!("创建长圆孔草图：总长 {:.3} mm、宽 {:.3} mm、中心 ({:.3}, {:.3}) mm、方向 {:.3}°",
+                    slot.slot_length_mm, slot.slot_width_mm, slot.center_x_mm, slot.center_y_mm, slot.angle_degrees),
+                format!("执行 {:.3} mm 深度 Pocket", slot.slot_depth_mm),
+            ],
+            volume_mm3: volume, selected_topology: Vec::new(),
+        });
+    }
     if let Some(pockets) = parse_numbered_pockets(source, global_unit, width, height, depth)? {
         let removed_volume: f64 = pockets.iter().map(|hole| std::f64::consts::PI * hole.radius_mm * hole.radius_mm * hole.depth_mm).sum();
         let volume = width * height * depth - removed_volume;
@@ -226,6 +257,103 @@ pub fn plan_from_text_with_selection(
         selected_topology: Vec::new(),
     })
 }
+#[derive(Debug, Clone, Copy)]
+struct SlotPocketParameters {
+    slot_length_mm: f64,
+    slot_width_mm: f64,
+    slot_depth_mm: f64,
+    center_x_mm: f64,
+    center_y_mm: f64,
+    angle_degrees: f64,
+}
+
+fn parse_slot_pocket(
+    source: &str, global_unit: Option<LengthUnit>, width: f64, height: f64, base_depth: f64,
+) -> Result<Option<SlotPocketParameters>, PlanError> {
+    let lower = source.to_ascii_lowercase();
+    let is_slot = ["长圆孔", "腰形孔", "slot pocket", "slot_pocket"].iter().any(|key| lower.contains(key));
+    if !is_slot { return Ok(None); }
+    let slot_length_mm = dimension_mm(source, &["长圆孔长度", "槽总长", "总长", "slot_length"], global_unit, "长圆孔总长度")?;
+    let slot_width_mm = dimension_mm(source, &["长圆孔宽度", "槽宽", "slot_width"], global_unit, "长圆孔宽度")?;
+    let slot_depth_mm = dimension_mm(source, &["槽深", "长圆孔深度", "slot_depth", "pocket depth"], global_unit, "长圆孔 Pocket 深度")?;
+    if slot_width_mm > slot_length_mm || slot_depth_mm > base_depth {
+        return Err(PlanError::OutOfRange("长圆孔长度、宽度或深度"));
+    }
+    let center_x_mm = coordinate_mm(source, &["槽中心x", "长圆孔中心x", "slot_center_x"], global_unit, "长圆孔中心 X")?.unwrap_or(0.0);
+    let center_y_mm = coordinate_mm(source, &["槽中心y", "长圆孔中心y", "slot_center_y"], global_unit, "长圆孔中心 Y")?.unwrap_or(0.0);
+    let angle_degrees = optional_angle_degrees(source, &["槽方向角", "长圆孔方向角", "slot_angle"])?.unwrap_or(0.0);
+    let radius = slot_width_mm * 0.5;
+    let half_centers = (slot_length_mm - slot_width_mm) * 0.5;
+    let angle = angle_degrees.to_radians();
+    let extent_x = half_centers * angle.cos().abs() + radius;
+    let extent_y = half_centers * angle.sin().abs() + radius;
+    if center_x_mm - extent_x < -width * 0.5 || center_x_mm + extent_x > width * 0.5
+        || center_y_mm - extent_y < -height * 0.5 || center_y_mm + extent_y > height * 0.5 {
+        return Err(PlanError::OutOfRange("长圆孔必须完整位于底座边界内"));
+    }
+    Ok(Some(SlotPocketParameters {
+        slot_length_mm, slot_width_mm, slot_depth_mm, center_x_mm, center_y_mm, angle_degrees,
+    }))
+}
+
+fn optional_angle_degrees(source: &str, labels: &[&str]) -> Result<Option<f64>, PlanError> {
+    let lower = source.to_ascii_lowercase();
+    let Some((index, label)) = labels.iter()
+        .filter_map(|label| lower.find(&label.to_ascii_lowercase()).map(|index| (index, *label)))
+        .min_by_key(|(index, _)| *index) else { return Ok(None); };
+    let tail = source[index + label.len()..].trim_start();
+    let tail = tail.strip_prefix('=').or_else(|| tail.strip_prefix(':')).unwrap_or(tail).trim_start();
+    let mut number_len = 0usize;
+    for (i, ch) in tail.char_indices() {
+        if ch.is_ascii_digit() || matches!(ch, '.' | '+' | '-' | 'e' | 'E') { number_len = i + ch.len_utf8(); }
+        else { break; }
+    }
+    if number_len == 0 { return Err(PlanError::InvalidNumber("槽方向角")); }
+    let value = tail[..number_len].parse::<f64>().map_err(|_| PlanError::InvalidNumber("槽方向角"))?;
+    let unit = tail[number_len..].trim().to_ascii_lowercase();
+    if !value.is_finite() || !(unit.starts_with("deg") || unit.starts_with("度") || unit.starts_with("°")) {
+        return Err(PlanError::MissingUnit("槽方向角（请使用 deg）"));
+    }
+    Ok(Some(value.rem_euclid(360.0)))
+}
+
+fn slot_sketch(
+    center_x: f64, center_y: f64, length: f64, width: f64, angle_degrees: f64,
+) -> SketchDefinition {
+    let theta = angle_degrees.to_radians();
+    let ux = theta.cos();
+    let uy = theta.sin();
+    let nx = -uy;
+    let ny = ux;
+    let radius = width * 0.5;
+    let half_centers = (length - width) * 0.5;
+    let left = [center_x - ux * half_centers, center_y - uy * half_centers];
+    let right = [center_x + ux * half_centers, center_y + uy * half_centers];
+    let left_top = [left[0] + nx * radius, left[1] + ny * radius];
+    let right_top = [right[0] + nx * radius, right[1] + ny * radius];
+    let right_bottom = [right[0] - nx * radius, right[1] - ny * radius];
+    let left_bottom = [left[0] - nx * radius, left[1] - ny * radius];
+    let arc_radius = ParameterValue::Scalar { value: radius, unit: ParameterUnit::Millimeter };
+    SketchDefinition {
+        plane: SketchPlane::GlobalXy,
+        entities: vec![
+            SketchEntity { id: "ai-slot-top".into(), geometry: SketchEntityGeometry::Line { start: left_top, end: right_top } },
+            SketchEntity { id: "ai-slot-right-cap".into(), geometry: SketchEntityGeometry::Arc {
+                center: right, radius: arc_radius.clone(),
+                start_angle: theta + std::f64::consts::FRAC_PI_2,
+                end_angle: theta - std::f64::consts::FRAC_PI_2,
+            }},
+            SketchEntity { id: "ai-slot-bottom".into(), geometry: SketchEntityGeometry::Line { start: right_bottom, end: left_bottom } },
+            SketchEntity { id: "ai-slot-left-cap".into(), geometry: SketchEntityGeometry::Arc {
+                center: left, radius: arc_radius,
+                start_angle: theta - std::f64::consts::FRAC_PI_2,
+                end_angle: theta - 3.0 * std::f64::consts::FRAC_PI_2,
+            }},
+        ],
+        constraints: Vec::new(),
+    }
+}
+
 fn parse_hole_pattern(
     source: &str, global_unit: Option<LengthUnit>, width: f64, height: f64, base_depth: f64,
 ) -> Result<Option<(Vec<CircularPocketParameters>, &'static str)>, PlanError> {
@@ -541,6 +669,39 @@ mod tests {
     }
 
     #[test]
+    fn parses_exact_slot_pocket_and_builds_closed_arc_profile() {
+        let plan = plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 长圆孔长度=40mm 长圆孔宽度=10mm 槽深=12mm 槽中心X=5mm 槽中心Y=-4mm 槽方向角=30deg").unwrap();
+        assert!(matches!(&plan.request.intent,
+            ModelingIntent::RectangularExtrusionWithSlotPocket {
+                slot_length_mm, slot_width_mm, slot_depth_mm, center_x_mm, center_y_mm, angle_degrees, ..
+            } if *slot_length_mm == 40.0 && *slot_width_mm == 10.0 && *slot_depth_mm == 12.0
+                && *center_x_mm == 5.0 && *center_y_mm == -4.0 && *angle_degrees == 30.0));
+        let commands = plan.to_plan().commands;
+        assert_eq!(commands.len(), 2);
+        let CadCommand::CreatePocket { sketch, .. } = &commands[1] else { panic!("expected slot Pocket"); };
+        assert_eq!(sketch.entities.len(), 4);
+        assert!(sketch.entities.iter().any(|entity| matches!(entity.geometry, SketchEntityGeometry::Arc { .. })));
+        let preview = plan.to_plan().preview(&NativeModelingSession::new()).unwrap();
+        assert_eq!(preview.steps.len(), 2);
+    }
+
+    #[test]
+    fn slot_dimensions_inherit_global_units_and_default_to_zero_angle() {
+        let plan = plan_from_text("单位=cm 长方体 宽=12 高=10 深=3 长圆孔长度=4 长圆孔宽度=1 槽深=1 槽中心X=0 槽中心Y=0").unwrap();
+        assert!(matches!(&plan.request.intent,
+            ModelingIntent::RectangularExtrusionWithSlotPocket { slot_length_mm, slot_width_mm, slot_depth_mm, angle_degrees, .. }
+                if *slot_length_mm == 40.0 && *slot_width_mm == 10.0 && *slot_depth_mm == 10.0 && *angle_degrees == 0.0));
+    }
+
+    #[test]
+    fn rejects_invalid_or_out_of_bounds_slot_pockets() {
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 长圆孔长度=8mm 长圆孔宽度=10mm 槽深=5mm").is_err());
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 长圆孔长度=40mm 长圆孔宽度=10mm 槽深=35mm").is_err());
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 长圆孔长度=40mm 长圆孔宽度=10mm 槽深=5mm 槽中心X=40mm 槽中心Y=0mm").is_err());
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 长圆孔长度=40mm 长圆孔宽度=10mm 槽深=5mm 槽方向角=30").is_err());
+    }
+
+    #[test]
     fn parses_numbered_non_overlapping_holes_as_serial_pocket_commands() {
         let plan = plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 孔1X=-20mm 孔1Y=0mm 孔1半径=5mm 孔1深度=10mm 孔2X=20mm 孔2Y=0mm 孔2半径=5mm 孔2深度=15mm").unwrap();
         let ModelingIntent::RectangularExtrusionWithMultiplePockets { pockets, .. } = &plan.request.intent else { panic!("expected multi-pocket intent"); };
@@ -685,6 +846,20 @@ impl FeaturePlan {
                         constraints: Vec::new(),
                     },
                     depth_mm: *pocket_depth_mm,
+                },
+            ],
+            ModelingIntent::RectangularExtrusionWithSlotPocket {
+                width_mm, height_mm, depth_mm, slot_length_mm, slot_width_mm, slot_depth_mm,
+                center_x_mm, center_y_mm, angle_degrees,
+            } => vec![
+                CadCommand::CreateRectangularExtrusion {
+                    parameters: crate::cad::modeling::RectExtrudeParameters {
+                        width: *width_mm, height: *height_mm, depth: *depth_mm,
+                    },
+                },
+                CadCommand::CreatePocket {
+                    sketch: slot_sketch(*center_x_mm, *center_y_mm, *slot_length_mm, *slot_width_mm, *angle_degrees),
+                    depth_mm: *slot_depth_mm,
                 },
             ],
             ModelingIntent::RectangularExtrusionWithMultiplePockets { width_mm, height_mm, depth_mm, pockets } => {
