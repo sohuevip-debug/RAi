@@ -1959,6 +1959,14 @@ mod tests {
         assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref(), Some(&FeatureId::new(EXTRUDE_ID)));
         let graph = session.feature_dependency_graph().unwrap();
         assert!(graph.iter().any(|entry| entry.id == feature_id && entry.is_suppressed));
+        let json = session.document.to_json().unwrap();
+        let persisted = NativeModelingSession {
+            document: CadDocument::from_json(&json).unwrap(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+        };
+        let persisted_solid = persisted.rebuild_current_solid().unwrap();
+        assert!((persisted_solid.volume() - base.volume()).abs() < 1.0e-6);
         let restored = session.set_terminal_modifier_suppressed(false).unwrap();
         assert!(restored.is_valid());
         assert!((restored.volume() - rounded.volume()).abs() < 1.0e-6);
