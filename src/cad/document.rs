@@ -122,7 +122,7 @@ impl CadDocument {
 
     /// Evaluate named parameters in dependency order. Forward references are
     /// supported; unresolved references and cycles fail deterministically.
-    pub fn resolved_parameters(&self) -> Result<BTreeMap<String, f64>, String> {
+    pub fn resolved_parameters(&self) -> Result<BTreeMap<String, super::expression::ExpressionQuantity>, String> {
         let mut pending = self.parameters.clone();
         let mut resolved = BTreeMap::new();
         while !pending.is_empty() {
@@ -130,14 +130,15 @@ impl CadDocument {
             let keys: Vec<String> = pending.keys().cloned().collect();
             for key in keys {
                 let source = pending.get(&key).expect("key collected from map");
-                if let Ok(value) = super::expression::evaluate(source, &resolved) {
+                if let Ok(value) = super::expression::evaluate_quantity(source, &resolved) {
                     resolved.insert(key.clone(), value);
                     pending.remove(&key);
                 }
             }
             if pending.len() == before {
                 let names = pending.keys().cloned().collect::<Vec<_>>().join(", ");
-                return Err(format!("参数表达式存在未知引用或循环依赖：{names}"));
+                let details = pending.iter().map(|(name, source)| format!("{name} = {source}")).collect::<Vec<_>>().join("; ");
+                return Err(format!("参数表达式无法解析（未知引用、量纲不匹配或循环依赖）：{names} [{details}]"));
             }
         }
         Ok(resolved)
@@ -586,8 +587,12 @@ mod tests {
         document.parameters.insert("wall".into(), "2 cm".into());
         document.parameters.insert("depth".into(), "wall / 2".into());
         let values = document.resolved_parameters().unwrap();
-        assert_eq!(values["wall"], 20.0);
-        assert_eq!(values["depth"], 10.0);
+        assert_eq!(values["wall"].value, 20.0);
+        assert_eq!(values["wall"].dimension, super::super::expression::Dimension::Length);
+        assert_eq!(values["depth"].value, 10.0);
+        assert_eq!(values["depth"].dimension, super::super::expression::Dimension::Length);
+        document.parameters.insert("depth_plus".into(), "wall + 2 mm".into());
+        assert_eq!(document.resolved_parameters().unwrap()["depth_plus"].value, 22.0);
         assert!(document.validate().is_ok());
     }
 
