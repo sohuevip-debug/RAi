@@ -604,9 +604,12 @@ fn resolve_feature_parameters(definition: &mut FeatureDefinition, values: &BTree
     match definition {
         Extrude { distance, .. } => resolve_parameter(distance, ParameterUnit::Millimeter, values, "拉伸距离")?,
         Revolve { angle, .. } => resolve_parameter(angle, ParameterUnit::Radian, values, "旋转角度")?,
-        Pocket { depth, .. } | LinearPocketPattern { depth, .. } | CircularPocketPattern { depth, .. } =>
+        Pocket { depth, .. } | CircularPocketPattern { depth, .. } =>
             resolve_parameter(depth, ParameterUnit::Millimeter, values, "切除深度")?,
-        LinearPocketPattern { spacing, .. } => resolve_parameter(spacing, ParameterUnit::Millimeter, values, "阵列间距")?,
+        LinearPocketPattern { depth, spacing, .. } => {
+            resolve_parameter(depth, ParameterUnit::Millimeter, values, "切除深度")?;
+            resolve_parameter(spacing, ParameterUnit::Millimeter, values, "阵列间距")?;
+        },
         Fillet { radius, .. } => resolve_parameter(radius, ParameterUnit::Millimeter, values, "圆角半径")?,
         Chamfer { distance, .. } => resolve_parameter(distance, ParameterUnit::Millimeter, values, "倒角距离")?,
         Shell { thickness, .. } => resolve_parameter(thickness, ParameterUnit::Millimeter, values, "抽壳壁厚")?,
