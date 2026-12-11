@@ -1424,47 +1424,74 @@ impl NativeModelingSession {
         if visited_pockets != pocket_count || pocket_sketch_count != visited_pockets {
             return Err("Pocket 特征必须形成从 Extrude 开始的连续单链，且每个 Pocket 必须拥有独立草图。".into());
         }
-        let mut visited_patterns = 0usize;
+        let mut visited_linear_patterns = 0usize;
+        let mut visited_circular_patterns = 0usize;
         let mut pattern_profiles = std::collections::HashSet::new();
         loop {
-            let next_patterns: Vec<_> = self.document.features.values().filter(|node| matches!(&node.definition, FeatureDefinition::LinearPocketPattern { target, .. } if target == &chain_tip)).collect();
-            if next_patterns.len() > 1 { return Err("同一实体特征不能分叉添加多个线性阵列。".into()); }
+            let next_patterns: Vec<_> = self.document.features.values().filter(|node| {
+                match &node.definition {
+                    FeatureDefinition::LinearPocketPattern { target, .. }
+                    | FeatureDefinition::CircularPocketPattern { target, .. } => target == &chain_tip,
+                    _ => false,
+                }
+            }).collect();
+            if next_patterns.len() > 1 {
+                return Err("同一实体特征不能分叉添加多个线性/圆周阵列。".into());
+            }
             let Some(pattern_node) = next_patterns.first().copied() else { break; };
-            if has_revolve || pattern_node.body != body.id || pattern_node.suppressed { return Err("线性阵列仅支持当前唯一 Body 的未抑制 Extrude/Pocket 链。".into()); }
-            let FeatureDefinition::LinearPocketPattern { target, profile, depth, count, spacing, direction } = &pattern_node.definition else { unreachable!() };
-            if target != &chain_tip || !pattern_profiles.insert(profile.clone()) { return Err("线性阵列必须引用前一实体特征和独立种子草图。".into()); }
-            let profile_node = self.document.features.get(profile).ok_or("线性阵列种子草图不存在")?;
-            if profile_node.body != body.id { return Err("线性阵列草图的 Body 归属不匹配".into()); }
-            let FeatureDefinition::Sketch { sketch } = &profile_node.definition else { return Err("线性阵列轮廓特征类型不匹配".into()); };
+            if has_revolve || pattern_node.body != body.id || pattern_node.suppressed {
+                return Err("线性/圆周阵列仅支持当前唯一 Body 的未抑制 Extrude/Pocket/Pattern 链。".into());
+            }
+            let (target, profile) = match &pattern_node.definition {
+                FeatureDefinition::LinearPocketPattern { target, profile, depth, count, spacing, direction } => {
+                    match depth {
+                        ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => {}
+                        _ => return Err("线性阵列 Pocket 深度必须是有效毫米数值".into()),
+                    }
+                    match spacing {
+                        ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => {}
+                        _ => return Err("线性阵列间距必须是有效毫米数值".into()),
+                    }
+                    if !(2..=128).contains(count) || direction.iter().any(|v| !v.is_finite())
+                        || (direction[0].hypot(direction[1]) - 1.0).abs() > 1.0e-6 {
+                        return Err("线性阵列数量或归一化方向无效".into());
+                    }
+                    visited_linear_patterns += 1;
+                    (target, profile)
+                }
+                FeatureDefinition::CircularPocketPattern { target, profile, depth, count, center } => {
+                    match depth {
+                        ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => {}
+                        _ => return Err("圆周阵列 Pocket 深度必须是有效毫米数值".into()),
+                    }
+                    if !(2..=128).contains(count) || center.iter().any(|value| !value.is_finite()) {
+                        return Err("圆周阵列数量或中心坐标无效".into());
+                    }
+                    visited_circular_patterns += 1;
+                    (target, profile)
+                }
+                _ => unreachable!(),
+            };
+            if target != &chain_tip || !pattern_profiles.insert(profile.clone()) {
+                return Err("阵列必须引用前一实体特征和独立种子草图。".into());
+            }
+            let profile_node = self.document.features.get(profile).ok_or("阵列种子草图不存在")?;
+            if profile_node.body != body.id { return Err("阵列草图的 Body 归属不匹配".into()); }
+            let FeatureDefinition::Sketch { sketch } = &profile_node.definition else {
+                return Err("阵列轮廓特征类型不匹配".into());
+            };
             evaluate_profile(sketch)?;
-            match depth { ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => {}, _ => return Err("线性阵列 Pocket 深度必须是有效毫米数值".into()) }
-            match spacing { ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => {}, _ => return Err("线性阵列间距必须是有效毫米数值".into()) }
-            if !(2..=128).contains(count) || direction.iter().any(|v| !v.is_finite()) || (direction[0].hypot(direction[1]) - 1.0).abs() > 1.0e-6 { return Err("线性阵列数量或归一化方向无效".into()); }
-            expected_order.push(profile.clone()); expected_order.push(pattern_node.id.clone());
-            chain_tip = pattern_node.id.clone(); visited_patterns += 1;
+            expected_order.push(profile.clone());
+            expected_order.push(pattern_node.id.clone());
+            chain_tip = pattern_node.id.clone();
         }
-        let pattern_count = self.document.features.values().filter(|node| matches!(&node.definition, FeatureDefinition::LinearPocketPattern { .. })).count();
-        if visited_patterns != pattern_count || pattern_profiles.len() != visited_patterns { return Err("线性阵列必须形成连续单链，且每个阵列拥有独立草图。".into()); }
-        let mut visited_circular_patterns = 0usize;
-        let mut circular_pattern_profiles = std::collections::HashSet::new();
-        loop {
-            let next_patterns: Vec<_> = self.document.features.values().filter(|node| matches!(&node.definition, FeatureDefinition::CircularPocketPattern { target, .. } if target == &chain_tip)).collect();
-            if next_patterns.len() > 1 { return Err("同一实体特征不能分叉添加多个圆周阵列。".into()); }
-            let Some(pattern_node) = next_patterns.first().copied() else { break; };
-            if has_revolve || pattern_node.body != body.id || pattern_node.suppressed { return Err("圆周阵列仅支持当前唯一 Body 的未抑制 Extrude/Pocket/Pattern 链。".into()); }
-            let FeatureDefinition::CircularPocketPattern { target, profile, depth, count, center } = &pattern_node.definition else { unreachable!() };
-            if target != &chain_tip || !circular_pattern_profiles.insert(profile.clone()) { return Err("圆周阵列必须引用前一实体特征和独立种子草图。".into()); }
-            let profile_node = self.document.features.get(profile).ok_or("圆周阵列种子草图不存在")?;
-            if profile_node.body != body.id { return Err("圆周阵列草图的 Body 归属不匹配".into()); }
-            let FeatureDefinition::Sketch { sketch } = &profile_node.definition else { return Err("圆周阵列轮廓特征类型不匹配".into()); };
-            evaluate_profile(sketch)?;
-            match depth { ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => {}, _ => return Err("圆周阵列 Pocket 深度必须是有效毫米数值".into()) }
-            if !(2..=128).contains(count) || center.iter().any(|value| !value.is_finite()) { return Err("圆周阵列数量或中心坐标无效".into()); }
-            expected_order.push(profile.clone()); expected_order.push(pattern_node.id.clone());
-            chain_tip = pattern_node.id.clone(); visited_circular_patterns += 1;
-        }
+        let linear_pattern_count = self.document.features.values().filter(|node| matches!(&node.definition, FeatureDefinition::LinearPocketPattern { .. })).count();
         let circular_pattern_count = self.document.features.values().filter(|node| matches!(&node.definition, FeatureDefinition::CircularPocketPattern { .. })).count();
-        if visited_circular_patterns != circular_pattern_count || circular_pattern_profiles.len() != visited_circular_patterns { return Err("圆周阵列必须形成连续单链，且每个阵列拥有独立草图。".into()); }
+        if visited_linear_patterns != linear_pattern_count
+            || visited_circular_patterns != circular_pattern_count
+            || pattern_profiles.len() != visited_linear_patterns + visited_circular_patterns {
+            return Err("线性/圆周阵列必须形成连续单链，且每个阵列拥有独立草图。".into());
+        }
         let base_tip = chain_tip.clone();
         let mut active_tip = base_tip.clone();
         let mut visited_modifiers = 0usize;
