@@ -3402,6 +3402,27 @@ mod tests {
     }
 
     #[test]
+    fn pocket_on_canonical_yz_plane_cuts_along_positive_normal() {
+        let mut session = NativeModelingSession::new();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 80.0, height: 55.0, depth: 35.0,
+        }).unwrap();
+        let sketch = SketchDefinition {
+            plane: SketchPlane::GlobalYz,
+            entities: vec![
+                SketchEntity { id: "a".into(), geometry: SketchEntityGeometry::Line { start: [10.0, 10.0], end: [30.0, 10.0] } },
+                SketchEntity { id: "b".into(), geometry: SketchEntityGeometry::Line { start: [30.0, 10.0], end: [30.0, 25.0] } },
+                SketchEntity { id: "c".into(), geometry: SketchEntityGeometry::Line { start: [30.0, 25.0], end: [10.0, 25.0] } },
+                SketchEntity { id: "d".into(), geometry: SketchEntityGeometry::Line { start: [10.0, 25.0], end: [10.0, 10.0] } },
+            ],
+            constraints: Vec::new(),
+        };
+        let cut = session.create_pocket(sketch, 20.0).unwrap();
+        assert!(cut.is_valid());
+        assert!((cut.volume() - (base.volume() - 6_000.0)).abs() < 1.0e-5);
+    }
+
+    #[test]
     fn pocket_uses_placed_sketch_plane_and_occt_cut_direction() {
         let mut session = NativeModelingSession::new();
         let base = session.create_rectangle_extrusion(RectExtrudeParameters {
