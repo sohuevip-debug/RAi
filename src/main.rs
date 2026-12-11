@@ -4158,7 +4158,7 @@ impl eframe::App for RaiApp {
                     ui.label("当前支持：长方体 / 矩形拉伸；以及对视口已选原生边执行圆角、倒角。所有尺寸必须明确声明 mm、cm 或 m。");
                     ui.label(format!("当前捕获的原生边选择：{} 条。圆角/倒角不会猜测边；请先在视口选择实体边。", self.native_selected_edge_references.len()));
                     let response = ui.add(egui::TextEdit::multiline(&mut self.ai_prompt)
-                        .hint_text("例如：长方体 宽=80mm 高=55mm 深=35mm\n或：box width=8cm height=55mm depth=0.035m")
+                        .hint_text("例如：长方体 宽=80mm 高=55mm 深=35mm\n选中实体边后：圆角 半径=2mm\n选中实体边后：倒角 距离=1.5mm")
                         .desired_rows(4).desired_width(f32::INFINITY));
                     if response.changed() { self.ai_preview = None; }
                     ui.horizontal(|ui| {
