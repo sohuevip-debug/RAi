@@ -924,6 +924,7 @@ struct RaiApp {
     ai_prompt: String,
     ai_plan: Option<ai::FeaturePlan>,
     ai_plan_error: Option<String>,
+    ai_preview: Option<cad::command::CommandPreview>,
     show_native_modeler: bool,
     native_modeling: NativeModelingSession,
     native_parameters: RectExtrudeParameters,
@@ -1012,6 +1013,7 @@ impl RaiApp {
             ai_prompt: String::new(),
             ai_plan: None,
             ai_plan_error: None,
+            ai_preview: None,
             show_native_modeler: false,
             native_modeling: NativeModelingSession::new(),
             native_parameters: RectExtrudeParameters::default(),
@@ -4144,22 +4146,24 @@ impl eframe::App for RaiApp {
 
         if self.show_ai_workspace {
             let mut parse_plan = false;
-            let mut load_plan = false;
-            egui::Window::new("AI 建模工作台 · 计划预览")
+            let mut preview_plan = false;
+            let mut apply_plan = false;
+            egui::Window::new("AI 建模工作台 · 计划与隔离预览")
                 .open(&mut self.show_ai_workspace)
-                .default_size([650.0, 560.0])
+                .default_size([700.0, 650.0])
                 .resizable(true)
                 .show(ui.ctx(), |ui| {
-                    ui.heading("自然语言需求 → 类型化 CAD 特征计划");
-                    ui.label(egui::RichText::new("当前启用本地、确定性的计划解析器；尚未连接云端/本地大模型。解析结果不会自动修改模型。").weak());
-                    ui.label("支持范围：矩形拉伸 / 长方体。请明确写出每个尺寸及单位。");
-                    ui.add(egui::TextEdit::multiline(&mut self.ai_prompt)
+                    ui.heading("自然语言需求 → 类型化 CAD 命令 → 隔离 B-Rep 预览");
+                    ui.label(egui::RichText::new("本地确定性解析器；尚未连接大模型。预览在独立 NativeModelingSession 副本中执行，不修改当前文档。").weak());
+                    ui.label("当前支持：矩形拉伸 / 长方体；尺寸必须明确声明 mm、cm 或 m。");
+                    let response = ui.add(egui::TextEdit::multiline(&mut self.ai_prompt)
                         .hint_text("例如：长方体 宽=80mm 高=55mm 深=35mm\n或：box width=8cm height=55mm depth=0.035m")
                         .desired_rows(4).desired_width(f32::INFINITY));
+                    if response.changed() { self.ai_preview = None; }
                     ui.horizontal(|ui| {
                         if ui.button("解析并生成计划").clicked() { parse_plan = true; }
                         if ui.button("清空").clicked() {
-                            self.ai_prompt.clear(); self.ai_plan = None; self.ai_plan_error = None;
+                            self.ai_prompt.clear(); self.ai_plan = None; self.ai_plan_error = None; self.ai_preview = None;
                         }
                     });
                     if let Some(error) = &self.ai_plan_error {
@@ -4168,42 +4172,81 @@ impl eframe::App for RaiApp {
                     if let Some(plan) = &self.ai_plan {
                         ui.separator();
                         ui.strong("计划摘要");
-                        match &plan.request.intent {
-                            ai::ModelingIntent::RectangularExtrusion { width_mm, height_mm, depth_mm } => {
-                                egui::Grid::new("rai_ai_plan_dimensions").striped(true).show(ui, |ui| {
-                                    ui.label("宽度"); ui.monospace(format!("{width_mm:.3} mm")); ui.end_row();
-                                    ui.label("高度"); ui.monospace(format!("{height_mm:.3} mm")); ui.end_row();
-                                    ui.label("拉伸深度"); ui.monospace(format!("{depth_mm:.3} mm")); ui.end_row();
-                                    ui.label("理论体积"); ui.monospace(format!("{:.3} mm³", plan.volume_mm3)); ui.end_row();
-                                });
-                            }
+                        if let ai::ModelingIntent::RectangularExtrusion { width_mm, height_mm, depth_mm } = &plan.request.intent {
+                            egui::Grid::new("rai_ai_plan_dimensions").striped(true).show(ui, |ui| {
+                                ui.label("宽度"); ui.monospace(format!("{width_mm:.3} mm")); ui.end_row();
+                                ui.label("高度"); ui.monospace(format!("{height_mm:.3} mm")); ui.end_row();
+                                ui.label("拉伸深度"); ui.monospace(format!("{depth_mm:.3} mm")); ui.end_row();
+                                ui.label("理论体积"); ui.monospace(format!("{:.3} mm³", plan.volume_mm3)); ui.end_row();
+                            });
                         }
                         ui.strong("拟执行特征步骤");
                         for (index, step) in plan.feature_steps.iter().enumerate() { ui.label(format!("{}. {step}", index + 1)); }
                         ui.strong("显式假设与边界");
                         for assumption in &plan.request.assumptions { ui.label(format!("• {assumption}")); }
-                        if ui.button("载入参数到原生建模器（仍需手动创建）").clicked() { load_plan = true; }
+                        ui.horizontal(|ui| {
+                            if ui.button("执行隔离 B-Rep 预览").clicked() { preview_plan = true; }
+                            if ui.add_enabled(self.ai_preview.is_some(), egui::Button::new("确认并应用到当前模型")).clicked() { apply_plan = true; }
+                        });
+                        if let Some(preview) = self.ai_preview {
+                            ui.separator();
+                            ui.strong("隔离预览结果");
+                            egui::Grid::new("rai_ai_preview_result").striped(true).show(ui, |ui| {
+                                ui.label("OCCT 实体体积"); ui.monospace(format!("{:.3} mm³", preview.volume_mm3)); ui.end_row();
+                                ui.label("包围盒最小点"); ui.monospace(format!("{:.3}, {:.3}, {:.3}", preview.bounds[0][0], preview.bounds[0][1], preview.bounds[0][2])); ui.end_row();
+                                ui.label("包围盒最大点"); ui.monospace(format!("{:.3}, {:.3}, {:.3}", preview.bounds[1][0], preview.bounds[1][1], preview.bounds[1][2])); ui.end_row();
+                                ui.label("文档版本"); ui.monospace(format!("{} → {}", preview.source_revision, preview.result_revision)); ui.end_row();
+                            });
+                            ui.label(egui::RichText::new("应用前会再次检查文档版本；如果预览后文档发生变化，必须重新预览。").weak());
+                        }
                     } else {
                         ui.separator();
                         ui.label("尚无计划。缺少尺寸、单位或不支持的意图都会明确报错，不会猜测。");
                     }
                     ui.separator();
-                    ui.label(egui::RichText::new("安全边界：解析器只生成声明式计划；不执行生成代码、不访问 OCCT 指针、不直接写入活动文档。后续几何创建仍走 RAi 原生建模命令及其校验/撤销流程。").weak().size(11.0));
+                    ui.label(egui::RichText::new("安全边界：AI 只编译为白名单 CadCommand；预览在克隆会话中运行；应用时重新执行同一命令，并沿用原生事务、B-Rep 校验及撤销/重做。").weak().size(11.0));
                 });
             if parse_plan {
                 match ai::plan_from_text(&self.ai_prompt) {
-                    Ok(plan) => { self.ai_plan = Some(plan); self.ai_plan_error = None; self.log("AI 计划解析完成：生成一个待确认的矩形拉伸计划。"); }
-                    Err(error) => { self.ai_plan = None; self.ai_plan_error = Some(error.to_string()); }
+                    Ok(plan) => {
+                        self.ai_plan = Some(plan); self.ai_plan_error = None; self.ai_preview = None;
+                        self.log("AI 计划解析完成：生成待预览的矩形拉伸 CadCommand。");
+                    }
+                    Err(error) => { self.ai_plan = None; self.ai_plan_error = Some(error.to_string()); self.ai_preview = None; }
                 }
             }
-            if load_plan {
+            if preview_plan {
                 if let Some(plan) = &self.ai_plan {
-                    match &plan.request.intent {
-                        ai::ModelingIntent::RectangularExtrusion { width_mm, height_mm, depth_mm } => {
-                            self.native_parameters = RectExtrudeParameters { width: *width_mm, height: *height_mm, depth: *depth_mm };
-                            self.show_native_modeler = true;
-                            self.show_ai_workspace = false;
-                            self.status = "AI 计划参数已载入原生建模器；请检查后手动创建。".into();
+                    match plan.to_command().preview(&self.native_modeling) {
+                        Ok(preview) => {
+                            self.ai_preview = Some(preview);
+                            self.ai_plan_error = None;
+                            self.status = format!("AI 隔离预览通过：OCCT 体积 {:.3} mm³；活动文档未修改。", preview.volume_mm3);
+                            self.log(self.status.clone());
+                        }
+                        Err(error) => { self.ai_preview = None; self.ai_plan_error = Some(format!("隔离预览失败：{error}")); }
+                    }
+                }
+            }
+            if apply_plan {
+                if let (Some(plan), Some(preview)) = (&self.ai_plan, self.ai_preview) {
+                    if preview.source_revision != self.native_modeling.document.revision {
+                        self.ai_preview = None;
+                        self.ai_plan_error = Some("预览已过期：原生文档版本发生变化，请重新执行隔离预览。".into());
+                    } else {
+                        let command = plan.to_command();
+                        match command.execute(&mut self.native_modeling) {
+                            Ok(solid) => {
+                                self.apply_native_solid(solid);
+                                self.status = "AI 建模计划已确认并应用：原生文档事务提交成功，可撤销。".into();
+                                self.log(self.status.clone());
+                                self.ai_preview = None;
+                                self.show_ai_workspace = false;
+                            }
+                            Err(error) => {
+                                self.ai_preview = None;
+                                self.ai_plan_error = Some(format!("应用失败，原生文档未提交：{error}"));
+                            }
                         }
                     }
                 }

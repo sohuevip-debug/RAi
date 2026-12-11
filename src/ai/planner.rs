@@ -101,3 +101,19 @@ mod tests {
         assert_eq!(plan_from_text("创建一个齿轮").unwrap_err(), PlanError::UnsupportedIntent);
     }
 }
+
+impl FeaturePlan {
+    /// Compile the reviewed typed intent into a native command; no geometry is executed here.
+    pub fn to_command(&self) -> crate::cad::command::CadCommand {
+        match &self.request.intent {
+            ModelingIntent::RectangularExtrusion { width_mm, height_mm, depth_mm } =>
+                crate::cad::command::CadCommand::CreateRectangularExtrusion {
+                    parameters: crate::cad::modeling::RectExtrudeParameters {
+                        width: *width_mm,
+                        height: *height_mm,
+                        depth: *depth_mm,
+                    },
+                },
+        }
+    }
+}

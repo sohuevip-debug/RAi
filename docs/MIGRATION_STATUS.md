@@ -120,3 +120,12 @@ The original domain foundation has since been connected to the first native mode
 - Replaced the static AI workspace placeholder with prompt entry, plan generation, dimensions/steps/assumptions review, validation errors, and a non-mutating parameter handoff to the native modeling editor.
 - No model provider, generated-code execution, OCCT direct access, or automatic model mutation was introduced. The user must still review and invoke the native CAD command.
 - Added focused parser tests; not run. No build/test/workflow was run.
+
+
+## AI command/preview vertical slice (2026-12-11)
+
+- Added `src/cad/command.rs`: typed `CadCommand`, isolated `CommandPreview`, execute and preview methods.
+- Added `FeaturePlan::to_command`; the AI layer produces a typed command rather than touching OCCT directly.
+- AI workspace now provides plan generation → isolated OCCT B-Rep preview → explicit Apply. Preview shows actual kernel volume and bounding box, and does not mutate the active native document.
+- Apply checks the source document revision, re-executes through NativeModelingSession transaction, and updates the viewport only after success.
+- Focused command tests added; not run. No build/test/workflow run.

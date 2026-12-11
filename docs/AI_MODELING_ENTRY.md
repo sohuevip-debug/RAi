@@ -66,3 +66,12 @@ This is a proposed boundary, not a commitment to create all files immediately.
 - Replacing cad-IR, cadrum, or the OCCT geometry kernel.
 - Treating a generated triangle mesh as an editable parametric CAD feature.
 - Coordination, clash review, BCF, TimeLiner, or revision comparison.
+
+
+## Command execution and isolated preview milestone
+
+- Introduced `cad::command::CadCommand` as a native command boundary. The first supported command is rectangular Sketch → Extrude.
+- AI FeaturePlan compiles to a typed allow-listed CadCommand; the AI planner does not call the kernel directly.
+- Added isolated preview: clone the NativeModelingSession, execute the command on the clone, validate the OCCT B-Rep, and report volume and bounding box. The live document and undo stack remain unchanged.
+- Added explicit Apply after preview. Apply re-executes the same command against the live session through the existing native transaction. A source document revision check rejects stale previews.
+- Added command boundary tests for preview non-mutation, transactional apply/undo, and rejection when a new body cannot be created. Tests are authored but not run.
