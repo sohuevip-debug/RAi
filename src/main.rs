@@ -3737,9 +3737,9 @@ impl eframe::App for RaiApp {
                             if ui.add_enabled(enabled, egui::Button::new("应用 Chamfer")).clicked() { action = 12; }
                         });
                         let fillet_count = self.native_modeling.document.features.values()
-                            .filter(|feature| matches!(feature.definition, cad::FeatureDefinition::Fillet { .. })).count();
+                            .filter(|feature| matches!(&feature.definition, cad::FeatureDefinition::Fillet { .. })).count();
                         let chamfer_count = self.native_modeling.document.features.values()
-                            .filter(|feature| matches!(feature.definition, cad::FeatureDefinition::Chamfer { .. })).count();
+                            .filter(|feature| matches!(&feature.definition, cad::FeatureDefinition::Chamfer { .. })).count();
                         ui.label(format!("当前特征链：Fillet {fillet_count} 个 · Chamfer {chamfer_count} 个"));
                         ui.label("支持连续添加圆角/倒角；每次提交后需按新实体重新选择边。");
                     });
