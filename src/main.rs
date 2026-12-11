@@ -3230,6 +3230,7 @@ impl RaiApp {
                     self.render_dirty = true;
                 }
                 if self.is_native_model_active() && self.face_selection_mode {
+                    ui.label("抽壳壁厚（正值外偏 / 负值内偏）");
                     ui.add(egui::DragValue::new(&mut self.native_shell_thickness).speed(0.1).range(-1.0e4..=1.0e4).suffix(" mm"));
                     if ui.add_enabled(!self.native_selected_face_references.is_empty(), egui::Button::new("执行抽壳")).clicked() { self.commit_native_shell(); }
                 }
