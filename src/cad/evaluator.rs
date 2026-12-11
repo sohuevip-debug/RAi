@@ -683,6 +683,47 @@ mod tests {
 
 
     #[test]
+    fn boolean_evaluator_executes_union_cut_and_common_in_occt() {
+        use super::super::feature::BooleanOperation;
+
+        let target_id = FeatureId::new("boolean-target");
+        let tool_id = FeatureId::new("boolean-tool");
+        let target = Solid::cube(DVec3::ZERO, DVec3::splat(10.0));
+        let tool = Solid::cube(DVec3::splat(5.0), DVec3::splat(15.0));
+        let inputs = HashMap::from([
+            (target_id.clone(), FeatureOutput::Solid(target)),
+            (tool_id.clone(), FeatureOutput::Solid(tool)),
+        ]);
+
+        for (operation, expected_volume) in [
+            (BooleanOperation::Union, 1500.0),
+            (BooleanOperation::Cut, 500.0),
+            (BooleanOperation::Common, 500.0),
+        ] {
+            let feature = FeatureNode {
+                id: FeatureId::new(format!("boolean-{operation:?}")),
+                body: BodyId::new("body-main"),
+                name: format!("{operation:?}"),
+                definition: FeatureDefinition::Boolean {
+                    target: target_id.clone(),
+                    tool: tool_id.clone(),
+                    operation,
+                },
+                suppressed: false,
+                state: FeatureState::UpToDate,
+                last_error: None,
+            };
+            let output = evaluate_boolean(&feature, &inputs, &CadrumKernel).unwrap();
+            let FeatureOutput::Solid(solid) = output else {
+                panic!("Boolean must output an OCCT solid");
+            };
+            assert!(solid.is_valid(), "{operation:?} returned an invalid B-Rep");
+            assert!((solid.volume() - expected_volume).abs() < 1.0e-6,
+                "{operation:?} volume mismatch: {}", solid.volume());
+        }
+    }
+
+    #[test]
     fn fillet_evaluator_resolves_persistent_edge_and_builds_valid_solid() {
         let source_id = FeatureId::new("extrude-main");
         let source_solid = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
