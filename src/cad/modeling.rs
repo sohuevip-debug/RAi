@@ -3414,10 +3414,20 @@ mod tests {
         assert!((grandchild.u_axis[1]).abs() < 1.0e-10);
         assert_eq!(grandchild.origin, [1.0, 2.0, 15.0]);
 
+        session.update_datum_plane(DatumPlane {
+            id: "angle-base".into(), name: "基准面".into(),
+            origin: [2.0, 3.0, 4.0], u_axis: [0.0, 1.0, 0.0], v_axis: [-1.0, 0.0, 0.0],
+        }).unwrap();
+        let inherited = session.document.resolved_datum_plane("angle-child").unwrap();
+        assert_eq!(inherited.origin, [2.0, 3.0, 9.0]);
+        assert!((inherited.u_axis[0] + 1.0).abs() < 1.0e-10);
+        assert!((inherited.v_axis[1] + 1.0).abs() < 1.0e-10);
+        assert!(session.update_datum_plane_attachment("angle-child", 10.0, f64::NAN).is_err());
+
         session.update_datum_plane_attachment("angle-child", 10.0, 45.0).unwrap();
         let updated = session.document.resolved_datum_plane("angle-child").unwrap();
-        assert!((updated.origin[2] - 13.0).abs() < 1.0e-10);
-        assert!((updated.u_axis[0] - std::f64::consts::FRAC_1_SQRT_2).abs() < 1.0e-10);
+        assert!((updated.origin[2] - 14.0).abs() < 1.0e-10);
+        assert!((updated.u_axis[0] + std::f64::consts::FRAC_1_SQRT_2).abs() < 1.0e-10);
         assert!((updated.u_axis[1] - std::f64::consts::FRAC_1_SQRT_2).abs() < 1.0e-10);
 
         let json = session.document.to_json().unwrap();
