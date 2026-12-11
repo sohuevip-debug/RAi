@@ -11,7 +11,7 @@ use super::{
     document::CadDocument,
     feature::{FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue},
     profile::{build_profile_edges, evaluate_profile},
-    sketch::SketchDefinition,
+    sketch::{SketchDefinition, SketchEntityGeometry},
     topology::resolve_edge_references,
 };
 
@@ -191,6 +191,7 @@ enum FeatureEvaluatorKind {
     Extrude,
     Revolve,
     Pocket,
+    LinearPocketPattern,
     Fillet,
     Chamfer,
 }
@@ -220,6 +221,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
         registry.register(FeatureEvaluatorKind::Extrude, evaluate_extrude);
         registry.register(FeatureEvaluatorKind::Revolve, evaluate_revolve);
         registry.register(FeatureEvaluatorKind::Pocket, evaluate_pocket);
+        registry.register(FeatureEvaluatorKind::LinearPocketPattern, evaluate_linear_pocket_pattern);
         registry.register(FeatureEvaluatorKind::Fillet, evaluate_fillet);
         registry.register(FeatureEvaluatorKind::Chamfer, evaluate_chamfer);
         registry
@@ -241,6 +243,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                 FeatureDefinition::Extrude { .. } => FeatureEvaluatorKind::Extrude,
                 FeatureDefinition::Revolve { .. } => FeatureEvaluatorKind::Revolve,
                 FeatureDefinition::Pocket { .. } => FeatureEvaluatorKind::Pocket,
+                FeatureDefinition::LinearPocketPattern { .. } => FeatureEvaluatorKind::LinearPocketPattern,
                 FeatureDefinition::Fillet { .. } => FeatureEvaluatorKind::Fillet,
                 FeatureDefinition::Chamfer { .. } => FeatureEvaluatorKind::Chamfer,
                 _ => return Err(format!(
@@ -390,6 +393,39 @@ fn evaluate_pocket(
     Ok(FeatureOutput::Solid(kernel.pocket_sketch(target_solid, sketch, depth_mm)?))
 }
 
+
+fn evaluate_linear_pocket_pattern(feature: &FeatureNode, inputs: &HashMap<FeatureId, FeatureOutput>, kernel: &dyn CadKernel) -> Result<FeatureOutput, String> {
+    let FeatureDefinition::LinearPocketPattern { target, profile, depth, count, spacing, direction } = &feature.definition else {
+        return Err(format!("Feature '{}' is not a Linear Pocket Pattern.", feature.id.0));
+    };
+    let depth_mm = match depth { ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => *value, _ => return Err("线性阵列 Pocket 深度必须是正的毫米数值。".into()) };
+    let spacing_mm = match spacing { ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => *value, _ => return Err("线性阵列间距必须是正的毫米数值。".into()) };
+    if !(2..=128).contains(count) || direction.iter().any(|v| !v.is_finite()) || (direction[0].hypot(direction[1]) - 1.0).abs() > 1.0e-6 {
+        return Err("线性阵列参数无效：数量须为 2–128，方向必须是归一化 XY 向量。".into());
+    }
+    let mut solid = match inputs.get(target) { Some(FeatureOutput::Solid(s)) => s.clone(), Some(FeatureOutput::Sketch(_)) => return Err("线性阵列目标必须是实体。".into()), None => return Err(format!("线性阵列目标 '{}' 尚未求值。", target.0)) };
+    let seed = match inputs.get(profile) { Some(FeatureOutput::Sketch(s)) => s, Some(FeatureOutput::Solid(_)) => return Err("线性阵列轮廓必须是草图。".into()), None => return Err(format!("线性阵列草图 '{}' 尚未求值。", profile.0)) };
+    for index in 0..*count {
+        let offset = [direction[0] * spacing_mm * index as f64, direction[1] * spacing_mm * index as f64];
+        let sketch = translate_pattern_sketch(seed, offset, index);
+        solid = kernel.pocket_sketch(&solid, &sketch, depth_mm).map_err(|error| format!("线性阵列第 {} 个实例切除失败：{}", index + 1, error))?;
+    }
+    Ok(FeatureOutput::Solid(solid))
+}
+
+fn translate_pattern_sketch(source: &SketchDefinition, offset: [f64; 2], instance: u32) -> SketchDefinition {
+    let mut sketch = source.clone();
+    for entity in &mut sketch.entities {
+        match &mut entity.geometry {
+            SketchEntityGeometry::Point { position } => { position[0] += offset[0]; position[1] += offset[1]; }
+            SketchEntityGeometry::Line { start, end } => { start[0] += offset[0]; start[1] += offset[1]; end[0] += offset[0]; end[1] += offset[1]; }
+            SketchEntityGeometry::Circle { center, .. } | SketchEntityGeometry::Arc { center, .. } => { center[0] += offset[0]; center[1] += offset[1]; }
+        }
+        entity.id = format!("{}-pattern-{}", entity.id, instance + 1);
+    }
+    for constraint in &mut sketch.constraints { constraint.id = format!("{}-pattern-{}", constraint.id, instance + 1); }
+    sketch
+}
 
 fn evaluate_fillet(
     feature: &FeatureNode,
