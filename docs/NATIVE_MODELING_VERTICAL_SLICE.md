@@ -150,7 +150,7 @@ Any active Fillet/Chamfer in the serial modifier chain can be edited by feature 
 - Routed the existing Sketch/Extrude, Revolve, Pocket, Linear/Circular Pattern, and Fillet/Chamfer parameter-edit session methods through the shared transaction path. The UI's existing parameter editors therefore use the same invalidation/recompute/rollback semantics rather than maintaining independent edit transactions.
 - Added `CadCommand::EditFeatureDefinition` and `EditFeatureDefinitions`, so single-node and compound native parameter edits can be previewed on an isolated session and applied through the same command-plan boundary used by creation commands.
 - Corrected suppressed terminal Pocket Pattern validation so its seed Sketch remains in the active graph while the suppressed pattern remains in history and Body.tip rolls back to the input solid. Suppressed nodes are now included in cascade-delete planning, and their persisted FeatureState is `Suppressed`.
-- Regression tests were added for single-feature edit, compound multi-feature edit, edit-command preview/apply, Feature Tree projection, suppressed-pattern state, and cascade deletion of a suppressed pattern. Tests have not been executed; no build or test was run.
+- Regression tests were added for single-feature edit, compound multi-feature edit, edit-command preview/apply, Feature Tree projection, typed dependency validation, cross-Body rejection/Boolean tool allowance, suppressed-pattern state, and cascade deletion of a suppressed pattern. Tests have not been executed; no build or test was run.
 
 ## Native circular extrusion intent
 
