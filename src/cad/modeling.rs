@@ -2425,8 +2425,15 @@ mod tests {
         assert_eq!(session.feature_tree_snapshot().unwrap().entries[0].name, "主轮廓草图");
         assert!(session.rename_feature(&id, "  ").is_err());
         assert_eq!(session.document.features[&id].name, "主轮廓草图");
+        session.edit_dimensions(RectExtrudeParameters {
+            width: 25.0, height: 18.0, depth: 12.0,
+        }).unwrap();
+        assert_eq!(session.document.features[&id].name, "主轮廓草图");
+        session.undo().unwrap();
+        assert_eq!(session.document.features[&id].name, "主轮廓草图");
         session.undo().unwrap();
         assert_ne!(session.document.features[&id].name, "主轮廓草图");
+        session.redo().unwrap();
         session.redo().unwrap();
         assert_eq!(session.document.features[&id].name, "主轮廓草图");
     }
