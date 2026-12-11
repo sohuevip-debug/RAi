@@ -3217,6 +3217,7 @@ mod tests {
         };
         let initial = session.create_sketch_extrusion(sketch, 12.0).unwrap();
         assert!((initial.volume() - 960.0).abs() < 1.0e-6);
+        assert!(session.delete_datum_plane("datum-oblique").is_err());
         let original_bounds = initial.bounding_box();
 
         session.update_datum_plane(DatumPlane {
