@@ -127,6 +127,48 @@ impl NativeModelingSession {
         }
     }
 
+    /// Add or update a named parameter expression as one undoable document transaction.
+    pub fn set_parameter_expression(&mut self, name: impl Into<String>, expression: impl Into<String>) -> Result<(), String> {
+        let name = name.into();
+        let expression = expression.into();
+        if name.trim().is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err("参数名称只能包含英文字母、数字和下划线，且不能为空。".into());
+        }
+        if expression.trim().is_empty() { return Err("参数表达式不能为空。".into()); }
+        let before = self.document.clone();
+        self.document.parameters.insert(name, expression);
+        if let Err(error) = self.document.validate() {
+            self.document = before;
+            return Err(error.to_string());
+        }
+        self.document.revision = self.document.revision.saturating_add(1);
+        for feature in self.document.features.values_mut() {
+            if !feature.suppressed { feature.state = FeatureState::Dirty; }
+        }
+        self.undo.push(before);
+        self.redo.clear();
+        Ok(())
+    }
+
+    /// Remove a named parameter only when no remaining expression depends on it.
+    pub fn remove_parameter(&mut self, name: &str) -> Result<(), String> {
+        let before = self.document.clone();
+        if self.document.parameters.remove(name).is_none() {
+            return Err(format!("参数 '{}' 不存在。", name));
+        }
+        if let Err(error) = self.document.validate() {
+            self.document = before;
+            return Err(error.to_string());
+        }
+        self.document.revision = self.document.revision.saturating_add(1);
+        for feature in self.document.features.values_mut() {
+            if !feature.suppressed { feature.state = FeatureState::Dirty; }
+        }
+        self.undo.push(before);
+        self.redo.clear();
+        Ok(())
+    }
+
     pub fn can_undo(&self) -> bool { !self.undo.is_empty() }
     pub fn can_redo(&self) -> bool { !self.redo.is_empty() }
 
