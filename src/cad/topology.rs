@@ -13,6 +13,9 @@ use super::feature::{FeatureId, TopologyReference, TopologyReferenceKind};
 const PREFIX: &str = "rai-edge-v1:";
 const SAMPLE_COUNT: usize = 9;
 const QUANTUM: f64 = 1.0e-6;
+/// Allow bounded approximation/quantization drift between equivalent OCCT edges.
+/// This is deliberately much smaller than normal interactive modeling tolerances.
+const MATCH_TOLERANCE_QUANTA: i64 = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct EdgeFingerprint {
@@ -80,16 +83,19 @@ pub fn resolve_edge_reference(
     })?;
 
     let mut matches = solid.iter_edge().filter_map(|edge| {
-        fingerprint(edge).ok().filter(|actual| actual == &expected)
+        fingerprint(edge)
+            .ok()
+            .filter(|actual| fingerprints_match(actual, &expected))
+            .map(|_| edge)
     });
     let Some(first) = matches.next() else {
         return Err(TopologyResolutionError::StaleReference(
-            "no edge has the stored geometric fingerprint".into(),
+            "no edge falls within the stored geometric fingerprint tolerance".into(),
         ));
     };
     if matches.next().is_some() {
         return Err(TopologyResolutionError::AmbiguousReference(
-            "multiple edges have the same geometric fingerprint".into(),
+            "multiple edges fall within the stored geometric fingerprint tolerance".into(),
         ));
     }
     // The returned edge owns its handle and remains valid independently of the
@@ -116,6 +122,14 @@ pub fn resolve_edge_references(
         .collect()
 }
 
+fn fingerprints_match(actual: &EdgeFingerprint, expected: &EdgeFingerprint) -> bool {
+    actual.samples.iter().zip(expected.samples.iter()).all(|(left, right)| {
+        left.iter().zip(right.iter()).all(|(a, b)| {
+            a.abs_diff(*b) <= MATCH_TOLERANCE_QUANTA as u64
+        })
+    })
+}
+
 fn fingerprint(edge: &Edge) -> Result<EdgeFingerprint, TopologyResolutionError> {
     let points = edge.approximation_segments(Tessellation {
         deflection_linear: 1.0e-5,
@@ -140,6 +154,11 @@ fn fingerprint(edge: &Edge) -> Result<EdgeFingerprint, TopologyResolutionError> 
         cumulative.push(cumulative.last().copied().unwrap_or(0.0) + segment);
     }
     let total = *cumulative.last().unwrap_or(&0.0);
+    if !total.is_finite() {
+        return Err(TopologyResolutionError::InvalidReference(
+            "edge approximation length overflowed".into(),
+        ));
+    }
     if total <= QUANTUM {
         return Err(TopologyResolutionError::InvalidReference(
             "zero-length edge cannot be persistently named".into(),
@@ -196,6 +215,31 @@ mod tests {
         let resolved = resolve_edge_reference(&source, &cloned, &restored).unwrap();
         assert_eq!(fingerprint(edge).unwrap(), fingerprint(&resolved).unwrap());
         assert_ne!(edge.id(), resolved.id());
+    }
+
+    #[test]
+    fn edge_reference_survives_small_approximation_drift_but_not_real_geometry_change() {
+        let original = Solid::cube(DVec3::ZERO, DVec3::splat(10.0));
+        let edge = original.iter_edge().next().unwrap();
+        let source = FeatureId::new("extrude-main");
+        let reference = capture_edge_reference(source.clone(), edge).unwrap();
+
+        // A tiny translation stays inside the explicit geometric matching tolerance.
+        let slightly_shifted = Solid::cube(
+            DVec3::splat(1.0e-5),
+            DVec3::splat(10.0 + 1.0e-5),
+        );
+        assert!(resolve_edge_reference(&source, &slightly_shifted, &reference).is_ok());
+
+        // A materially changed location must not be silently rebound.
+        let changed = Solid::cube(
+            DVec3::splat(1.0e-3),
+            DVec3::splat(10.0 + 1.0e-3),
+        );
+        assert!(matches!(
+            resolve_edge_reference(&source, &changed, &reference),
+            Err(TopologyResolutionError::StaleReference(_))
+        ));
     }
 
     #[test]
