@@ -68,6 +68,9 @@ pub struct FeatureTreeSnapshot {
     /// Last completed native evaluator pass for tree/inspector diagnostics.
     pub recompute_cache: super::evaluator::FeatureOutputCacheStats,
     pub entries: Vec<FeatureTreeEntry>,
+    /// Document construction geometry is shown alongside, not mixed into,
+    /// the solid-producing feature dependency graph.
+    pub construction_planes: Vec<DatumPlaneTreeEntry>,
 }
 
 /// Construction-geometry row for the native Feature Tree. Datum planes remain
@@ -1233,6 +1236,7 @@ impl NativeModelingSession {
             body_tip: body.tip.clone(),
             recompute_cache: self.recompute_cache_stats(),
             entries,
+            construction_planes: self.datum_plane_tree_entries(),
         })
     }
 
@@ -2531,6 +2535,7 @@ mod tests {
         assert_eq!(session.document.features[&pattern_id].state, FeatureState::Suppressed);
         let tree = session.feature_tree_snapshot().unwrap();
         assert!(tree.entries.iter().any(|entry| entry.id == pattern_id && entry.is_suppressed));
+        assert!(tree.construction_planes.is_empty());
         assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref(), Some(&FeatureId::new(EXTRUDE_ID)));
         let restored = session.set_terminal_feature_suppressed(false).unwrap();
         assert!(restored.is_valid());
