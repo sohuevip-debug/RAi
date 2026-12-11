@@ -223,3 +223,14 @@ The cache is process-local and uses a versioned in-process fingerprint; it is no
 - Planner compiles the intent into one `CadCommand::CreateLoft` with centered closed rectangular Sketch profiles and explicit section offsets. The UI displays every section and the estimated trapezoidal-integral volume before the isolated OCCT preview/apply flow.
 - The volume shown in the plan is an estimate; OCCT preview remains authoritative for the actual B-Rep and volume. This grammar currently creates centered rectangular sections only; arbitrary section profiles and datum-plane orientation remain future work.
 - Added parser tests for command compilation, preview, missing units, invalid section ordering, unit conversion, signed Z offsets, and duplicate dimensions. Tests have not been executed.
+
+
+## AI-driven native Boolean operations
+
+The strict AI planner accepts a rectangular base followed by an independently extruded rectangular Boolean tool:
+
+`长方体 宽=80mm 高=55mm 深=35mm 布尔切除 工具宽=20mm 工具高=15mm 工具深=25mm 工具中心x=5mm 工具中心y=0mm`
+
+Supported operations are `布尔切除`, `布尔合并`, and `布尔交集` (or the corresponding English Boolean keywords). Each dimension requires an explicit `mm`, `cm`, or `m` unit unless a global unit is supplied. The planner compiles this into a base extrusion followed by the existing `CreateBooleanFromSketch` command. The command creates a separate tool Body and delegates Union/Cut/Common to the OCCT-backed kernel; RAi does not implement a second Boolean geometry engine.
+
+Cut and Common currently require the rectangular tool to remain fully inside the base bounds. Union requires an actual overlap. The planner's volume is an input-stage estimate only; isolated OCCT B-Rep preview is authoritative, and the existing reviewed batch transaction commits only after every step succeeds.
