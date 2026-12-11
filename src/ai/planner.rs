@@ -98,6 +98,35 @@ pub fn plan_from_text_with_selection(
     let width = dimension_mm(source, &["width", "length", "宽度", "宽"], global_unit, "宽度")?;
     let height = dimension_mm(source, &["height", "高度", "高"], global_unit, "高度")?;
     let depth = dimension_mm(source, &["base_depth", "extrusion_depth", "base depth", "extrusion depth", "底座深度", "拉伸深度", "depth=", "depth:", "thickness=", "thickness:", "深=", "深:", "厚度", "厚"], global_unit, "深度")?;
+    if let Some((pockets, pattern_label)) = parse_hole_pattern(source, global_unit, width, height, depth)? {
+        let removed_volume: f64 = pockets.iter().map(|hole| std::f64::consts::PI * hole.radius_mm * hole.radius_mm * hole.depth_mm).sum();
+        let volume = width * height * depth - removed_volume;
+        if !volume.is_finite() || volume <= 0.0 { return Err(PlanError::OutOfRange("阵列切除后体积")); }
+        let mut feature_steps = vec![
+            format!("创建 {:.3} × {:.3} mm 矩形底座", width, height),
+            format!("沿 +Z 拉伸 {:.3} mm", depth),
+            format!("{pattern_label}：生成 {} 个独立圆孔草图", pockets.len()),
+        ];
+        for (index, hole) in pockets.iter().enumerate() {
+            feature_steps.push(format!("孔 {}：中心 ({:.3}, {:.3}) mm，半径 {:.3} mm，Pocket 深度 {:.3} mm",
+                index + 1, hole.center_x_mm, hole.center_y_mm, hole.radius_mm, hole.depth_mm));
+        }
+        return Ok(FeaturePlan {
+            request: ModelingRequest {
+                source_text: source.to_string(),
+                intent: ModelingIntent::RectangularExtrusionWithMultiplePockets {
+                    width_mm: width, height_mm: height, depth_mm: depth, pockets: pockets.clone(),
+                },
+                assumptions: vec![
+                    format!("{pattern_label}按确定性几何公式展开为 {} 个独立圆形 Sketch 和串联 Pocket 特征。", pockets.len()),
+                    "阵列生成的每个孔都必须完整位于底座边界内，且孔之间不得相交或重叠。".into(),
+                    "阵列目前是展开式特征历史，不是尚未实现的原生 Pattern 参数特征；每个孔可独立编辑。".into(),
+                    "所有孔均为盲孔；未推断螺纹、沉孔、锪平或配合。最终几何以隔离 OCCT B-Rep 预览为准。".into(),
+                ],
+            },
+            feature_steps, volume_mm3: volume, selected_topology: Vec::new(),
+        });
+    }
     if let Some(pockets) = parse_numbered_pockets(source, global_unit, width, height, depth)? {
         let removed_volume: f64 = pockets.iter().map(|hole| std::f64::consts::PI * hole.radius_mm * hole.radius_mm * hole.depth_mm).sum();
         let volume = width * height * depth - removed_volume;
@@ -197,6 +226,120 @@ pub fn plan_from_text_with_selection(
         selected_topology: Vec::new(),
     })
 }
+fn parse_hole_pattern(
+    source: &str, global_unit: Option<LengthUnit>, width: f64, height: f64, base_depth: f64,
+) -> Result<Option<(Vec<CircularPocketParameters>, &'static str)>, PlanError> {
+    let lower = source.to_ascii_lowercase();
+    let is_linear = lower.contains("线性孔阵列") || lower.contains("linear hole pattern");
+    let is_circular = lower.contains("圆周孔阵列") || lower.contains("circular hole pattern");
+    if !is_linear && !is_circular { return Ok(None); }
+    if is_linear && is_circular { return Err(PlanError::UnsupportedIntent); }
+
+    let count = pattern_count(source)?;
+    if !(2..=16).contains(&count) { return Err(PlanError::OutOfRange("阵列数量（2 至 16）")); }
+    let radius_mm = dimension_mm(source, &["孔半径", "hole radius", "hole_radius"], global_unit, "孔半径")?;
+    let depth_mm = dimension_mm(source, &["孔深", "pocket depth", "pocket_depth"], global_unit, "孔深")?;
+    if radius_mm >= width.min(height) * 0.5 || depth_mm > base_depth {
+        return Err(PlanError::OutOfRange("孔半径或孔深"));
+    }
+
+    let mut pockets = Vec::with_capacity(count);
+    if is_linear {
+        let spacing_mm = dimension_mm(source, &["间距", "spacing"], global_unit, "阵列间距")?;
+        let direction = pattern_direction(source)?;
+        let start_x = coordinate_mm(source, &["起点x", "起始x", "start_x"], global_unit, "阵列起点 X")?.unwrap_or(0.0);
+        let start_y = coordinate_mm(source, &["起点y", "起始y", "start_y"], global_unit, "阵列起点 Y")?.unwrap_or(0.0);
+        for index in 0..count {
+            let offset = index as f64 * spacing_mm;
+            let (x, y) = if direction == 'x' { (start_x + offset, start_y) } else { (start_x, start_y + offset) };
+            pockets.push(CircularPocketParameters { center_x_mm: x, center_y_mm: y, radius_mm, depth_mm });
+        }
+    } else {
+        let pitch_radius = dimension_mm(source, &["分布半径", "节圆半径", "pitch_radius"], global_unit, "分布半径")?;
+        let start_angle = pattern_angle_degrees(source)?;
+        let center_x = coordinate_mm(source, &["阵列中心x", "中心x", "pattern_center_x"], global_unit, "阵列中心 X")?.unwrap_or(0.0);
+        let center_y = coordinate_mm(source, &["阵列中心y", "中心y", "pattern_center_y"], global_unit, "阵列中心 Y")?.unwrap_or(0.0);
+        if pitch_radius <= radius_mm { return Err(PlanError::OutOfRange("分布半径必须大于孔半径")); }
+        for index in 0..count {
+            let angle = (start_angle + index as f64 * 360.0 / count as f64).to_radians();
+            pockets.push(CircularPocketParameters {
+                center_x_mm: center_x + pitch_radius * angle.cos(),
+                center_y_mm: center_y + pitch_radius * angle.sin(),
+                radius_mm, depth_mm,
+            });
+        }
+    }
+    validate_pattern_pockets(&pockets, width, height)?;
+    Ok(Some((pockets, if is_linear { "线性孔阵列" } else { "圆周孔阵列" })))
+}
+
+fn pattern_count(source: &str) -> Result<usize, PlanError> {
+    let lower = source.to_ascii_lowercase();
+    let labels = ["数量", "个数", "count"];
+    let (index, label) = labels.iter()
+        .filter_map(|label| lower.find(label).map(|index| (index, *label)))
+        .min_by_key(|(index, _)| *index).ok_or(PlanError::MissingDimension("阵列数量"))?;
+    let tail = source[index + label.len()..].trim_start();
+    let tail = tail.strip_prefix('=').or_else(|| tail.strip_prefix(':')).unwrap_or(tail).trim_start();
+    let digits: String = tail.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+    if digits.is_empty() { return Err(PlanError::InvalidNumber("阵列数量")); }
+    digits.parse::<usize>().map_err(|_| PlanError::InvalidNumber("阵列数量"))
+}
+
+fn pattern_direction(source: &str) -> Result<char, PlanError> {
+    let lower = source.to_ascii_lowercase();
+    let labels = ["方向", "direction"];
+    let (index, label) = labels.iter()
+        .filter_map(|label| lower.find(label).map(|index| (index, *label)))
+        .min_by_key(|(index, _)| *index).ok_or(PlanError::MissingDimension("阵列方向"))?;
+    let tail = source[index + label.len()..].trim_start();
+    let tail = tail.strip_prefix('=').or_else(|| tail.strip_prefix(':')).unwrap_or(tail).trim_start();
+    match tail.chars().next().map(|ch| ch.to_ascii_lowercase()) {
+        Some('x') => Ok('x'),
+        Some('y') => Ok('y'),
+        _ => Err(PlanError::InvalidNumber("阵列方向（仅支持 X 或 Y）")),
+    }
+}
+
+fn pattern_angle_degrees(source: &str) -> Result<f64, PlanError> {
+    let lower = source.to_ascii_lowercase();
+    let labels = ["起始角", "start_angle"];
+    let (index, label) = labels.iter()
+        .filter_map(|label| lower.find(label).map(|index| (index, *label)))
+        .min_by_key(|(index, _)| *index).ok_or(PlanError::MissingDimension("起始角"))?;
+    let tail = source[index + label.len()..].trim_start();
+    let tail = tail.strip_prefix('=').or_else(|| tail.strip_prefix(':')).unwrap_or(tail).trim_start();
+    let mut number_len = 0usize;
+    for (i, ch) in tail.char_indices() {
+        if ch.is_ascii_digit() || matches!(ch, '.' | '+' | '-' | 'e' | 'E') { number_len = i + ch.len_utf8(); } else { break; }
+    }
+    if number_len == 0 { return Err(PlanError::InvalidNumber("起始角")); }
+    let value = tail[..number_len].parse::<f64>().map_err(|_| PlanError::InvalidNumber("起始角"))?;
+    let unit = tail[number_len..].trim().to_ascii_lowercase();
+    if !value.is_finite() || !(unit.starts_with("deg") || unit.starts_with("度") || unit.starts_with("°")) {
+        return Err(PlanError::MissingUnit("起始角（请使用 deg）"));
+    }
+    Ok(value.rem_euclid(360.0))
+}
+
+fn validate_pattern_pockets(pockets: &[CircularPocketParameters], width: f64, height: f64) -> Result<(), PlanError> {
+    for (index, hole) in pockets.iter().enumerate() {
+        if hole.center_x_mm - hole.radius_mm < -width * 0.5 || hole.center_x_mm + hole.radius_mm > width * 0.5
+            || hole.center_y_mm - hole.radius_mm < -height * 0.5 || hole.center_y_mm + hole.radius_mm > height * 0.5 {
+            return Err(PlanError::OutOfRange("阵列孔必须完整位于底座边界内"));
+        }
+        for previous in &pockets[..index] {
+            let dx = hole.center_x_mm - previous.center_x_mm;
+            let dy = hole.center_y_mm - previous.center_y_mm;
+            let minimum = hole.radius_mm + previous.radius_mm;
+            if dx * dx + dy * dy < minimum * minimum {
+                return Err(PlanError::OutOfRange("阵列孔之间不能相交或重叠"));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn parse_numbered_pockets(source: &str, global_unit: Option<LengthUnit>, width: f64, height: f64, base_depth: f64) -> Result<Option<Vec<CircularPocketParameters>>, PlanError> {
     let lower = source.to_ascii_lowercase();
     let radius_labels = |index: usize| [format!("孔{index}半径"), format!("hole{index}_radius"), format!("hole_{index}_radius")];
@@ -296,7 +439,7 @@ fn coordinate_mm(source: &str, labels: &[&str], global_unit: Option<LengthUnit>,
     if number_len == 0 { return Err(PlanError::InvalidNumber(name)); }
     let value = tail[..number_len].trim().parse::<f64>().map_err(|_| PlanError::InvalidNumber(name))?;
     if !value.is_finite() { return Err(PlanError::OutOfRange(name)); }
-    let unit = LengthUnit::parse_suffix(tail[number_len..].trim_start())
+    let unit = LengthUnit::parse_suffix(tail[number_len..].trim_start()).or(global_unit)
         .ok_or(PlanError::MissingUnit(name))?;
     let mm = unit.to_mm(value);
     if !mm.is_finite() || mm.abs() > 1_000_000.0 { return Err(PlanError::OutOfRange(name)); }
@@ -329,6 +472,33 @@ fn dimension_mm(source: &str, labels: &[&str], global_unit: Option<LengthUnit>, 
 mod tests {
     use super::*;
     use crate::cad::modeling::NativeModelingSession;
+    #[test]
+    fn parses_linear_hole_pattern_into_independent_serial_pockets() {
+        let plan = plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 线性孔阵列 数量=4 间距=20mm 方向=X 起点X=-30mm 起点Y=0mm 孔半径=4mm 孔深=12mm").unwrap();
+        let ModelingIntent::RectangularExtrusionWithMultiplePockets { pockets, .. } = &plan.request.intent else { panic!("expected expanded pattern pockets"); };
+        assert_eq!(pockets.len(), 4);
+        assert_eq!(pockets.iter().map(|hole| hole.center_x_mm).collect::<Vec<_>>(), vec![-30.0, -10.0, 10.0, 30.0]);
+        assert_eq!(plan.to_plan().commands.len(), 5);
+        assert!(plan.request.assumptions.iter().any(|line| line.contains("展开式特征历史")));
+    }
+
+    #[test]
+    fn parses_circular_hole_pattern_with_center_and_start_angle() {
+        let plan = plan_from_text("长方体 宽=120mm 高=120mm 深=25mm 圆周孔阵列 数量=6 分布半径=35mm 起始角=30deg 阵列中心X=0mm 阵列中心Y=0mm 孔半径=4mm 孔深=10mm").unwrap();
+        let ModelingIntent::RectangularExtrusionWithMultiplePockets { pockets, .. } = &plan.request.intent else { panic!("expected expanded pattern pockets"); };
+        assert_eq!(pockets.len(), 6);
+        assert!((pockets[0].center_x_mm - 35.0 * 30.0_f64.to_radians().cos()).abs() < 1.0e-9);
+        assert!((pockets[0].center_y_mm - 17.5).abs() < 1.0e-9);
+        assert_eq!(plan.to_plan().commands.len(), 7);
+    }
+
+    #[test]
+    fn rejects_invalid_or_intersecting_hole_patterns() {
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 线性孔阵列 数量=17 间距=10mm 方向=X 孔半径=2mm 孔深=5mm").is_err());
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 线性孔阵列 数量=4 间距=5mm 方向=X 起点X=-10mm 起点Y=0mm 孔半径=3mm 孔深=5mm").is_err());
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 圆周孔阵列 数量=8 分布半径=10mm 起始角=0deg 孔半径=5mm 孔深=5mm").is_err());
+    }
+
     #[test]
     fn parses_chinese_dimensions_and_converts_units() {
         let p = plan_from_text("长方体 宽=8cm 高=55mm 深=0.035m").unwrap();
