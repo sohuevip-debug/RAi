@@ -893,7 +893,11 @@ struct RaiApp {
     /// The explorer index is transient and is never persisted into the .rai document.
     native_selected_edge_indices: Vec<usize>,
     native_selected_edge_references: Vec<TopologyReference>,
+    native_selected_face_indices: Vec<usize>,
+    native_selected_face_references: Vec<TopologyReference>,
     edge_selection_mode: bool,
+    face_selection_mode: bool,
+    native_shell_thickness: f64,
     current_file: Option<PathBuf>,
     log: Vec<String>,
     status: String,
@@ -1002,7 +1006,11 @@ impl RaiApp {
             selected_edge: None,
             native_selected_edge_indices: Vec::new(),
             native_selected_edge_references: Vec::new(),
+            native_selected_face_indices: Vec::new(),
+            native_selected_face_references: Vec::new(),
             edge_selection_mode: false,
+            face_selection_mode: false,
+            native_shell_thickness: 2.0,
             current_file: None,
             log: vec!["RAi Rust CAD application started.".into()],
             status: "就绪".into(),
@@ -1181,6 +1189,8 @@ impl RaiApp {
         self.selected_edge = None;
         self.native_selected_edge_indices.clear();
         self.native_selected_edge_references.clear();
+        self.native_selected_face_indices.clear();
+        self.native_selected_face_references.clear();
         self.native_selected_feature_id = None;
         self.native_cascade_delete_preview = None;
         self.native_modifier_edit_feature_id = None;
@@ -1235,6 +1245,15 @@ impl RaiApp {
                 self.status = format!("Fillet 失败，原生文档已回滚：{error}");
                 self.log(self.status.clone());
             }
+        }
+    }
+
+    fn commit_native_shell(&mut self) {
+        if self.native_selected_face_references.is_empty() { self.status = "请先选择一个或多个开口面。".into(); return; }
+        let count = self.native_selected_face_references.len();
+        match self.native_modeling.create_shell_from_references(&self.native_selected_face_references, self.native_shell_thickness) {
+            Ok(solid) => { self.apply_native_solid(solid); self.current_file = None; self.status = format!("OCCT 抽壳已提交：{count} 个开口面，壁厚 {:+.3} mm", self.native_shell_thickness); self.log(self.status.clone()); }
+            Err(error) => { self.status = format!("抽壳失败，建模事务已回滚：{error}"); self.log(self.status.clone()); }
         }
     }
 
@@ -3167,9 +3186,8 @@ impl RaiApp {
             ui.strong("三维视口");
             ui.separator();
             ui.label(format!("三角面 {} / {}", self.visible_triangles, self.total_triangles));
-            if !self.native_selected_edge_references.is_empty() {
-                ui.label(format!("原生边已选 {} 条（持久引用已捕获）", self.native_selected_edge_references.len()));
-            }
+            if !self.native_selected_edge_references.is_empty() { ui.label(format!("原生边已选 {} 条（持久引用已捕获）", self.native_selected_edge_references.len())); }
+            if !self.native_selected_face_references.is_empty() { ui.label(format!("原生开口面已选 {} 个", self.native_selected_face_references.len())); }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("清除选择").clicked() {
                     self.selected_face = None;
@@ -3180,8 +3198,19 @@ impl RaiApp {
                     self.geometry_dirty = true;
                     self.render_dirty = true;
                 }
+                if ui.selectable_label(self.face_selection_mode, "面选择").clicked() {
+                    self.face_selection_mode = !self.face_selection_mode; self.edge_selection_mode = false;
+                    self.selected_face = None; self.selected_edge = None;
+                    self.native_selected_edge_indices.clear(); self.native_selected_edge_references.clear();
+                    self.native_selected_face_indices.clear(); self.native_selected_face_references.clear();
+                    self.status = if self.face_selection_mode { "面选择：点击可见面添加/取消抽壳开口面".into() } else { "已退出面选择".into() };
+                    if let Some(index) = self.selected_model { self.mark_model_dirty(index); }
+                    self.geometry_dirty = true; self.render_dirty = true;
+                }
                 if ui.selectable_label(self.edge_selection_mode, "边选择").clicked() {
                     self.edge_selection_mode = !self.edge_selection_mode;
+                    self.face_selection_mode = false;
+                    self.native_selected_face_indices.clear(); self.native_selected_face_references.clear();
                     self.selected_face = None;
                     self.selected_edge = None;
                     self.native_selected_edge_indices.clear();
@@ -3189,6 +3218,10 @@ impl RaiApp {
                     if let Some(index) = self.selected_model { self.mark_model_dirty(index); }
                     self.geometry_dirty = true;
                     self.render_dirty = true;
+                }
+                if self.is_native_model_active() && self.face_selection_mode {
+                    ui.add(egui::DragValue::new(&mut self.native_shell_thickness).speed(0.1).range(-1.0e4..=1.0e4).suffix(" mm"));
+                    if ui.add_enabled(!self.native_selected_face_references.is_empty(), egui::Button::new("执行抽壳")).clicked() { self.commit_native_shell(); }
                 }
                 if ui.checkbox(&mut self.show_grid, "网格").changed() {
                     self.grid_dirty = true;
@@ -3353,8 +3386,24 @@ impl RaiApp {
                         self.status = hit.map(|index| format!("已选择导入模型 B-Rep Edge #{index}"))
                             .unwrap_or_else(|| "未选中拓扑边".into());
                     }
-                } else {
-                    self.selected_face = self.pick_face(rect, pos);
+                } else if self.face_selection_mode && self.is_native_model_active() {
+                    // Solid::mesh triangle Face.id is mapped to the exact OCCT Face explorer index.
+                    let hit_id = self.pick_face(rect, pos);
+                    self.selected_face = hit_id; self.selected_edge = None;
+                    self.native_selected_edge_indices.clear(); self.native_selected_edge_references.clear();
+                    if let (Some(face_id), Some(model_index)) = (hit_id, self.selected_model) {
+                        let face_index = self.models.get(model_index).and_then(|m| m.solid.as_ref())
+                            .and_then(|solid| solid.iter_face().enumerate().find_map(|(i, face)| (face.id() == face_id).then_some(i)));
+                        if let Some(face_index) = face_index {
+                            if let Some(pos) = self.native_selected_face_indices.iter().position(|i| *i == face_index) { self.native_selected_face_indices.remove(pos); }
+                            else { self.native_selected_face_indices.push(face_index); self.native_selected_face_indices.sort_unstable(); }
+                            match self.native_modeling.capture_current_face_references(&self.native_selected_face_indices) {
+                                Ok(refs) => { self.native_selected_face_references = refs; self.status = format!("已选 {} 个 OCCT 面，持久引用已捕获", self.native_selected_face_references.len()); }
+                                Err(error) => { self.native_selected_face_indices.clear(); self.native_selected_face_references.clear(); self.status = format!("面引用不唯一或已失效，已清空：{error}"); }
+                            }
+                        } else { self.native_selected_face_indices.clear(); self.native_selected_face_references.clear(); self.status = "网格 Face.id 无法映射到当前 OCCT Face，拒绝选择".into(); }
+                    } else { self.native_selected_face_indices.clear(); self.native_selected_face_references.clear(); self.status = "未命中可见实体面".into(); }
+
                     self.selected_edge = None;
                     self.native_selected_edge_indices.clear();
                     self.native_selected_edge_references.clear();
