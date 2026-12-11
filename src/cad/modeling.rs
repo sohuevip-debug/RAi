@@ -1128,6 +1128,35 @@ impl NativeModelingSession {
     }
 
     /// Atomically edit the profile, axis and angle of an existing native Revolve.
+    /// Edit the Revolve and its driving Sketch in the selected Body, then
+    /// atomically recompute every dependent Body (including downstream Booleans).
+    pub fn edit_revolve_on_body(
+        &mut self,
+        body_id: &BodyId,
+        sketch: SketchDefinition,
+        axis: AxisReference,
+        angle_degrees: f64,
+    ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
+        let resolved = self.resolve_sketch_plane(&sketch)?;
+        validate_revolve_parameters(&resolved, &axis, angle_degrees)?;
+        let tip = self.document.bodies.get(body_id)
+            .and_then(|body| body.tip.as_ref())
+            .ok_or_else(|| format!("Body '{}' 没有可编辑的 Revolve Tip。", body_id.0))?;
+        let node = self.document.features.get(tip).ok_or("Body Tip 特征不存在")?;
+        let FeatureDefinition::Revolve { profile, .. } = &node.definition else {
+            return Err("当前 Body 的 Tip 不是 Revolve；不能用 Revolve 编辑器修改。".into());
+        };
+        let profile_id = profile.clone();
+        self.edit_feature_definitions_all_bodies(vec![
+            (profile_id.clone(), FeatureDefinition::Sketch { sketch }),
+            (tip.clone(), FeatureDefinition::Revolve {
+                profile: profile_id,
+                axis,
+                angle: ParameterValue::Scalar { value: angle_degrees, unit: ParameterUnit::Degree },
+            }),
+        ])
+    }
+
     pub fn edit_revolve(
         &mut self,
         sketch: SketchDefinition,
