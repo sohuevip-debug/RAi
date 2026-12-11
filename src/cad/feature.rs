@@ -117,6 +117,7 @@ pub enum FeatureDefinition {
         depth: ParameterValue,
     },
     LinearPocketPattern { target: FeatureId, profile: FeatureId, depth: ParameterValue, count: u32, spacing: ParameterValue, direction: [f64; 2] },
+    CircularPocketPattern { target: FeatureId, profile: FeatureId, depth: ParameterValue, count: u32, center: [f64; 2] },
     Sweep { profile: FeatureId, path: FeatureId },
     Loft { profiles: Vec<FeatureId> },
     Boolean {
@@ -142,7 +143,7 @@ impl FeatureDefinition {
             Self::Sketch { .. } => Vec::new(),
             Self::Extrude { profile, .. } | Self::Revolve { profile, .. } =>
                 vec![profile.clone()],
-            Self::Pocket { target, profile, .. } | Self::LinearPocketPattern { target, profile, .. } =>
+            Self::Pocket { target, profile, .. } | Self::LinearPocketPattern { target, profile, .. } | Self::CircularPocketPattern { target, profile, .. } =>
                 vec![target.clone(), profile.clone()],
             Self::Sweep { profile, path } => vec![profile.clone(), path.clone()],
             Self::Loft { profiles } => profiles.clone(),
@@ -166,6 +167,12 @@ impl FeatureDefinition {
                 angle.validate_positive("revolve angle")
             }
             Self::Pocket { depth, .. } => depth.validate_positive("pocket depth"),
+            Self::CircularPocketPattern { depth, count, center, .. } => {
+                depth.validate_positive("circular pattern pocket depth")?;
+                if !(2..=128).contains(count) { return Err("Circular Pocket Pattern count must be between 2 and 128.".into()); }
+                if center.iter().any(|value| !value.is_finite()) { return Err("Circular Pocket Pattern center must be finite.".into()); }
+                Ok(())
+            }
             Self::LinearPocketPattern { depth, count, spacing, direction, .. } => {
                 depth.validate_positive("pattern pocket depth")?;
                 spacing.validate_positive("linear pattern spacing")?;
