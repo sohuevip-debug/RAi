@@ -321,8 +321,9 @@ downstream feature outputs rather than reusing stale OCCT geometry.
 operations for datum planes. Deletion is refused while any sketch references
 the plane; edits participate in Undo/Redo and rebuild the affected model.
 Datum planes are currently document construction objects rather than
-solid-producing FeatureNodes. Plane-to-plane expressions, attachment to
-faces/edges, and fully associative reference geometry remain future work.
+solid-producing FeatureNodes. Parent-normal offset attachments are supported;
+angular attachments and references attached to persistent OCCT faces/edges
+remain future work.
 
 
 ### Datum Plane construction tree projection
