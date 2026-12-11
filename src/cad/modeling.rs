@@ -2,7 +2,7 @@ use std::cell::RefCell;
 
 use super::{
     document::{Body, CadDocument, CadLengthUnit, FeatureState},
-    feature::{AxisReference, BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, PocketExtent, TopologyReference, TopologyReferenceKind},
+    feature::{AxisReference, SketchLocalAxis, BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, PocketExtent, TopologyReference, TopologyReferenceKind},
     topology::capture_edge_reference,
     sketch::{DatumPlane, DatumPlaneAttachment, SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
     profile::{evaluate_profile, polygon_points, polygon_sketch, profile_to_text, validate_polygon},
@@ -427,6 +427,32 @@ impl NativeModelingSession {
             Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
             Err(error) => { self.document = before; Err(error) }
         }
+    }
+
+    /// Create a Revolve whose axis is stored in the profile Sketch's local frame.
+    /// Datum Plane movement transforms the axis together with the Sketch.
+    pub fn create_revolve_on_sketch_axis(
+        &mut self, sketch: SketchDefinition, axis_origin_local: [f64; 2],
+        axis_direction_local: [f64; 2], angle_degrees: f64,
+    ) -> Result<Solid, String> {
+        let resolved = self.resolve_sketch_plane(&sketch)?;
+        let (origin, u, v, _) = resolved.plane.frame()?;
+        let local = SketchLocalAxis { origin: axis_origin_local, direction: axis_direction_local };
+        local.validate()?;
+        let axis = AxisReference {
+            origin: [
+                origin[0] + u[0] * local.origin[0] + v[0] * local.origin[1],
+                origin[1] + u[1] * local.origin[0] + v[1] * local.origin[1],
+                origin[2] + u[2] * local.origin[0] + v[2] * local.origin[1],
+            ],
+            direction: [
+                u[0] * local.direction[0] + v[0] * local.direction[1],
+                u[1] * local.direction[0] + v[1] * local.direction[1],
+                u[2] * local.direction[0] + v[2] * local.direction[1],
+            ],
+            sketch_local: Some(local),
+        };
+        self.create_revolve(sketch, axis, angle_degrees)
     }
 
     /// Atomically edit the profile, axis and angle of an existing native Revolve.
@@ -2543,6 +2569,13 @@ fn validate_revolve_parameters(sketch: &SketchDefinition, axis: &AxisReference, 
     }
     let (plane_origin, _u_axis, _v_axis, normal) = sketch.plane.frame()
         .map_err(|error| format!("Revolve 草图平面尚未解析：{error}"))?;
+    if let Some(local) = &axis.sketch_local {
+        local.validate()?;
+        if !angle_degrees.is_finite() || angle_degrees <= 0.0 || angle_degrees > 360.0 {
+            return Err("旋转角度必须在 (0, 360°] 范围内".into());
+        }
+        return Ok(());
+    }
     let length = axis.direction.iter().map(|v| v * v).sum::<f64>().sqrt();
     if !length.is_finite() || length <= 1.0e-10 {
         return Err("旋转轴方向不能为零向量".into());
@@ -2838,7 +2871,7 @@ mod tests {
         let sketch = crate::cad::parse_profile_text(
             "L,10,0,30,0\nL,30,0,30,20\nL,30,20,10,20\nL,10,20,10,0"
         ).unwrap();
-        let axis = AxisReference { origin: [0.0, 0.0, 0.0], direction: [0.0, 1.0, 0.0] };
+        let axis = AxisReference { origin: [0.0, 0.0, 0.0], direction: [0.0, 1.0, 0.0], sketch_local: None };
         let solid = session.create_revolve(sketch, axis.clone(), 360.0).unwrap();
         assert!(solid.is_valid());
         let expected = std::f64::consts::PI * (30.0_f64.powi(2) - 10.0_f64.powi(2)) * 20.0;
@@ -2879,8 +2912,7 @@ mod tests {
         };
         let axis = AxisReference {
             origin: [5.0, 0.0, 7.0],
-            direction: [0.0, 0.0, 1.0],
-        };
+            direction: [0.0, 0.0, 1.0],, sketch_local: None };
         let solid = session.create_revolve(sketch, axis, 360.0).unwrap();
         assert!(solid.is_valid());
         let expected = std::f64::consts::PI * (30.0_f64.powi(2) - 10.0_f64.powi(2)) * 20.0;
@@ -2912,8 +2944,7 @@ mod tests {
         sketch.plane = SketchPlane::Datum("revolve-datum".into());
         let axis = AxisReference {
             origin: [5.0, 0.0, 7.0],
-            direction: [0.0, 0.0, 1.0],
-        };
+            direction: [0.0, 0.0, 1.0],, sketch_local: None };
         let solid = session.create_revolve(sketch.clone(), axis.clone(), 360.0).unwrap();
         assert!(solid.is_valid());
         let expected = std::f64::consts::PI * (30.0_f64.powi(2) - 10.0_f64.powi(2)) * 20.0;
@@ -2932,7 +2963,7 @@ mod tests {
         let edited = session.edit_revolve(sketch, axis.clone(), 180.0).unwrap();
         assert!(edited.is_valid());
         assert!(edited.volume() < solid.volume());
-        let invalid_axis = AxisReference { origin: [5.0, 0.0, 8.0], direction: [0.0, 0.0, 1.0] };
+        let invalid_axis = AxisReference { origin: [5.0, 0.0, 8.0], direction: [0.0, 0.0, 1.0], sketch_local: None };
         let before_failed_edit = session.document.clone();
         assert!(session.edit_revolve(
             crate::cad::parse_profile_text(
@@ -2949,13 +2980,13 @@ mod tests {
         let profile = |outer: f64| crate::cad::parse_profile_text(&format!(
             "L,10,0,{outer},0\nL,{outer},0,{outer},20\nL,{outer},20,10,20\nL,10,20,10,0"
         )).unwrap();
-        let axis = AxisReference { origin: [0.0; 3], direction: [0.0, 1.0, 0.0] };
+        let axis = AxisReference { origin: [0.0; 3], direction: [0.0, 1.0, 0.0], sketch_local: None };
         let first = session.create_revolve(profile(30.0), axis.clone(), 360.0).unwrap();
         let second = session.edit_revolve(profile(40.0), axis.clone(), 180.0).unwrap();
         assert!(second.volume() < first.volume());
         assert_eq!(session.current_revolve_parameters().unwrap(), (axis.clone(), 180.0));
         let before_failed_edit = session.document.clone();
-        let invalid_axis = AxisReference { origin: [0.0; 3], direction: [0.0; 3] };
+        let invalid_axis = AxisReference { origin: [0.0; 3], direction: [0.0; 3], sketch_local: None };
         assert!(session.edit_revolve(profile(45.0), invalid_axis, 180.0).is_err());
         assert_eq!(session.document, before_failed_edit);
         let undone = session.undo().unwrap().unwrap();
@@ -2971,11 +3002,11 @@ mod tests {
             "L,10,0,30,0\nL,30,0,30,20\nL,30,20,10,20\nL,10,20,10,0"
         ).unwrap();
         let before = session.document.clone();
-        let invalid_axis = AxisReference { origin: [0.0; 3], direction: [0.0; 3] };
+        let invalid_axis = AxisReference { origin: [0.0; 3], direction: [0.0; 3], sketch_local: None };
         assert!(session.create_revolve(sketch.clone(), invalid_axis, 360.0).is_err());
-        let axis = AxisReference { origin: [0.0; 3], direction: [0.0, 1.0, 0.0] };
+        let axis = AxisReference { origin: [0.0; 3], direction: [0.0, 1.0, 0.0], sketch_local: None };
         assert!(session.create_revolve(sketch.clone(), axis, 361.0).is_err());
-        let off_plane_axis = AxisReference { origin: [0.0; 3], direction: [0.0, 0.0, 1.0] };
+        let off_plane_axis = AxisReference { origin: [0.0; 3], direction: [0.0, 0.0, 1.0], sketch_local: None };
         assert!(session.create_revolve(sketch, off_plane_axis, 180.0).is_err());
         assert_eq!(session.document, before);
         assert!(!session.can_undo());
@@ -4365,6 +4396,34 @@ mod tests {
         assert_eq!(updated_id, feature_id);
         assert!(!updated_is_fillet);
         assert_eq!(updated_value, 1.25);
+    }
+
+    #[test]
+    fn datum_plane_revolve_axis_is_persisted_in_sketch_local_coordinates() {
+        let mut session = NativeModelingSession::new();
+        session.create_datum_plane(DatumPlane {
+            id: "revolve-parent".into(), name: "Revolve Parent".into(),
+            origin: [0.0; 3], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0],
+        }).unwrap();
+        session.create_offset_datum_plane("revolve-child", "Revolve Child", "revolve-parent", 0.0).unwrap();
+        let mut sketch = crate::cad::parse_profile_text(
+            "L,10,0,30,0\nL,30,0,30,20\nL,30,20,10,20\nL,10,20,10,0"
+        ).unwrap();
+        sketch.plane = SketchPlane::Datum("revolve-child".into());
+        let first = session.create_revolve_on_sketch_axis(sketch, [0.0, 0.0], [0.0, 1.0], 360.0).unwrap();
+        let first_bounds = first.bounding_box();
+        assert!(matches!(
+            &session.document.features[&FeatureId::new(REVOLVE_ID)].definition,
+            FeatureDefinition::Revolve { axis: AxisReference { sketch_local: Some(_), .. }, .. }
+        ));
+        session.update_offset_datum_plane("revolve-child", 25.0).unwrap();
+        let moved = session.current_solid().unwrap();
+        let moved_bounds = moved.bounding_box();
+        assert!((moved.volume() - first.volume()).abs() < 1.0e-6);
+        assert!((moved_bounds[0].z - first_bounds[0].z - 25.0).abs() < 1.0e-6);
+        session.undo().unwrap();
+        let restored = session.current_solid().unwrap();
+        assert!((restored.bounding_box()[0].z - first_bounds[0].z).abs() < 1.0e-6);
     }
 
 
