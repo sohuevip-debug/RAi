@@ -332,7 +332,12 @@ impl NativeModelingSession {
             self.document.revision = self.document.revision.saturating_add(1);
             self.document.validate().map_err(|error| error.to_string())?;
             self.validate_boolean_document()?;
-            self.rebuild_current_solid()
+            let solid = self.rebuild_current_solid()?;
+            for node in self.document.features.values_mut() {
+                node.state = FeatureState::UpToDate;
+                node.last_error = None;
+            }
+            Ok(solid)
         })();
 
         match result {
