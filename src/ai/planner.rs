@@ -24,7 +24,7 @@ impl std::fmt::Display for PlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::EmptyRequest => write!(f, "请输入建模需求。"),
-            Self::UnsupportedIntent => write!(f, "当前解析器支持长方体拉伸、圆孔/孔阵列、精确圆弧长圆孔盲孔 Pocket，以及基于显式边选择的圆角/倒角。"),
+            Self::UnsupportedIntent => write!(f, "当前解析器支持长方体拉伸、圆孔/孔阵列、沉孔、精确圆弧长圆孔盲孔 Pocket，以及基于显式边选择的圆角/倒角。"),
             Self::MissingTopologySelection => write!(f, "请先在视口选择一个或多个原生实体边，再生成圆角/倒角计划；不允许自动猜测边。"),
             Self::MissingDimension(n) => write!(f, "缺少尺寸：{n}。请使用“宽=80mm 高=55mm 深=35mm”格式。"),
             Self::MissingUnit(n) => write!(f, "{n}未声明单位。请为每个尺寸写明 mm、cm 或 m；RAi 不会猜测单位。"),
@@ -125,6 +125,41 @@ pub fn plan_from_text_with_selection(
                 ],
             },
             feature_steps, volume_mm3: volume, selected_topology: Vec::new(),
+        });
+    }
+    if let Some(counterbore) = parse_counterbore(source, global_unit, width, height, depth)? {
+        let pilot_area = std::f64::consts::PI * counterbore.pilot_radius_mm.powi(2);
+        let counterbore_area = std::f64::consts::PI * counterbore.counterbore_radius_mm.powi(2);
+        let removed_volume = pilot_area * counterbore.pilot_depth_mm
+            + (counterbore_area - pilot_area) * counterbore.counterbore_depth_mm;
+        let volume = width * height * depth - removed_volume;
+        if !volume.is_finite() || volume <= 0.0 { return Err(PlanError::OutOfRange("沉孔切除后体积")); }
+        return Ok(FeaturePlan {
+            request: ModelingRequest {
+                source_text: source.to_string(),
+                intent: ModelingIntent::RectangularExtrusionWithCounterborePocket {
+                    width_mm: width, height_mm: height, depth_mm: depth,
+                    pilot_radius_mm: counterbore.pilot_radius_mm,
+                    pilot_depth_mm: counterbore.pilot_depth_mm,
+                    counterbore_radius_mm: counterbore.counterbore_radius_mm,
+                    counterbore_depth_mm: counterbore.counterbore_depth_mm,
+                    center_x_mm: counterbore.center_x_mm, center_y_mm: counterbore.center_y_mm,
+                },
+                assumptions: vec![
+                    "先切削较小直径的深孔，再从顶面切削较大直径的浅沉孔，形成真实台阶肩面。".into(),
+                    "沉孔与底孔同轴；两级深度均从顶面定义，沉孔深度必须小于底孔总深度。".into(),
+                    "两个圆形轮廓均须完整位于底座边界内；最终几何以隔离 OCCT B-Rep 预览为准。".into(),
+                    "当前仅支持圆柱形平底沉孔，不推断锥形沉头、螺纹或标准紧固件规格。".into(),
+                ],
+            },
+            feature_steps: vec![
+                format!("创建 {:.3} × {:.3} mm 底座并沿 +Z 拉伸 {:.3} mm", width, height, depth),
+                format!("在 ({:.3}, {:.3}) mm 创建底孔：半径 {:.3} mm、总深度 {:.3} mm",
+                    counterbore.center_x_mm, counterbore.center_y_mm, counterbore.pilot_radius_mm, counterbore.pilot_depth_mm),
+                format!("同轴沉孔：半径 {:.3} mm、深度 {:.3} mm，形成台阶肩面",
+                    counterbore.counterbore_radius_mm, counterbore.counterbore_depth_mm),
+            ],
+            volume_mm3: volume, selected_topology: Vec::new(),
         });
     }
     if let Some(slot) = parse_slot_pocket(source, global_unit, width, height, depth)? {
@@ -257,6 +292,45 @@ pub fn plan_from_text_with_selection(
         selected_topology: Vec::new(),
     })
 }
+#[derive(Debug, Clone, Copy)]
+struct CounterboreParameters {
+    pilot_radius_mm: f64,
+    pilot_depth_mm: f64,
+    counterbore_radius_mm: f64,
+    counterbore_depth_mm: f64,
+    center_x_mm: f64,
+    center_y_mm: f64,
+}
+
+fn parse_counterbore(
+    source: &str, global_unit: Option<LengthUnit>, width: f64, height: f64, base_depth: f64,
+) -> Result<Option<CounterboreParameters>, PlanError> {
+    let lower = source.to_ascii_lowercase();
+    if !lower.contains("沉孔") && !lower.contains("counterbore") { return Ok(None); }
+    let pilot_radius_mm = dimension_mm(source, &["底孔半径", "先导孔半径", "pilot_radius"], global_unit, "底孔半径")?;
+    let pilot_depth_mm = dimension_mm(source, &["底孔深度", "总孔深", "pilot_depth"], global_unit, "底孔总深度")?;
+    let counterbore_radius_mm = dimension_mm(source, &["沉孔半径", "counterbore_radius"], global_unit, "沉孔半径")?;
+    let counterbore_depth_mm = dimension_mm(source, &["沉孔深度", "counterbore_depth"], global_unit, "沉孔深度")?;
+    if counterbore_radius_mm <= pilot_radius_mm
+        || counterbore_depth_mm >= pilot_depth_mm
+        || pilot_depth_mm > base_depth {
+        return Err(PlanError::OutOfRange("沉孔必须大于底孔直径，且沉孔深度小于底孔总深度"));
+    }
+    let center_x_mm = coordinate_mm(source, &["沉孔中心x", "孔中心x", "center_x"], global_unit, "沉孔中心 X")?.unwrap_or(0.0);
+    let center_y_mm = coordinate_mm(source, &["沉孔中心y", "孔中心y", "center_y"], global_unit, "沉孔中心 Y")?.unwrap_or(0.0);
+    if counterbore_radius_mm >= width.min(height) * 0.5
+        || center_x_mm - counterbore_radius_mm < -width * 0.5
+        || center_x_mm + counterbore_radius_mm > width * 0.5
+        || center_y_mm - counterbore_radius_mm < -height * 0.5
+        || center_y_mm + counterbore_radius_mm > height * 0.5 {
+        return Err(PlanError::OutOfRange("沉孔必须完整位于底座边界内"));
+    }
+    Ok(Some(CounterboreParameters {
+        pilot_radius_mm, pilot_depth_mm, counterbore_radius_mm, counterbore_depth_mm,
+        center_x_mm, center_y_mm,
+    }))
+}
+
 #[derive(Debug, Clone, Copy)]
 struct SlotPocketParameters {
     slot_length_mm: f64,
@@ -642,6 +716,36 @@ mod tests {
     }
 
     #[test]
+    fn counterbore_builds_deep_pilot_then_shallow_wide_seat() {
+        let plan = plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 沉孔 底孔半径=3mm 底孔深度=18mm 沉孔半径=6mm 沉孔深度=4mm 沉孔中心X=10mm 沉孔中心Y=-5mm").unwrap();
+        assert!(matches!(&plan.request.intent,
+            ModelingIntent::RectangularExtrusionWithCounterborePocket {
+                pilot_radius_mm, pilot_depth_mm, counterbore_radius_mm, counterbore_depth_mm,
+                center_x_mm, center_y_mm, ..
+            } if *pilot_radius_mm == 3.0 && *pilot_depth_mm == 18.0
+                && *counterbore_radius_mm == 6.0 && *counterbore_depth_mm == 4.0
+                && *center_x_mm == 10.0 && *center_y_mm == -5.0));
+        let commands = plan.to_plan().commands;
+        assert_eq!(commands.len(), 3);
+        assert!(matches!(&commands[1], CadCommand::CreatePocket { depth_mm, sketch, .. }
+            if *depth_mm == 18.0 && matches!(&sketch.entities[0].geometry,
+                SketchEntityGeometry::Circle { radius: ParameterValue::Scalar { value, .. }, .. } if *value == 3.0)));
+        assert!(matches!(&commands[2], CadCommand::CreatePocket { depth_mm, sketch, .. }
+            if *depth_mm == 4.0 && matches!(&sketch.entities[0].geometry,
+                SketchEntityGeometry::Circle { radius: ParameterValue::Scalar { value, .. }, .. } if *value == 6.0)));
+        let preview = plan.to_plan().preview(&NativeModelingSession::new()).unwrap();
+        assert_eq!(preview.steps.len(), 3);
+    }
+
+    #[test]
+    fn counterbore_rejects_invalid_step_depth_diameter_and_boundary() {
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 沉孔 底孔半径=3mm 底孔深度=4mm 沉孔半径=6mm 沉孔深度=4mm").is_err());
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 沉孔 底孔半径=6mm 底孔深度=18mm 沉孔半径=3mm 沉孔深度=4mm").is_err());
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 沉孔 底孔半径=3mm 底孔深度=18mm 沉孔半径=6mm 沉孔深度=35mm").is_err());
+        assert!(plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 沉孔 底孔半径=3mm 底孔深度=18mm 沉孔半径=6mm 沉孔深度=4mm 沉孔中心X=47mm").is_err());
+    }
+
+    #[test]
     fn parses_chinese_dimensions_and_converts_units() {
         let p = plan_from_text("长方体 宽=8cm 高=55mm 深=0.035m").unwrap();
         assert_eq!(p.request.intent, ModelingIntent::RectangularExtrusion { width_mm: 80.0, height_mm: 55.0, depth_mm: 35.0 });
@@ -672,6 +776,25 @@ mod tests {
     fn parses_exact_slot_pocket_and_builds_closed_arc_profile() {
         let plan = plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 长圆孔长度=40mm 长圆孔宽度=10mm 槽深=12mm 槽中心X=5mm 槽中心Y=-4mm 槽方向角=30deg").unwrap();
         assert!(matches!(&plan.request.intent,
+            ModelingIntent::RectangularExtrusionWithCounterborePocket {
+                width_mm, height_mm, depth_mm, pilot_radius_mm, pilot_depth_mm,
+                counterbore_radius_mm, counterbore_depth_mm, center_x_mm, center_y_mm,
+            } => vec![
+                CadCommand::CreateRectangularExtrusion {
+                    parameters: crate::cad::modeling::RectExtrudeParameters {
+                        width: *width_mm, height: *height_mm, depth: *depth_mm,
+                    },
+                },
+                // Deep pilot first; the shallow, wider cut then creates the counterbore shoulder.
+                CadCommand::CreatePocket {
+                    sketch: circle_sketch("ai-counterbore-pilot", *center_x_mm, *center_y_mm, *pilot_radius_mm),
+                    depth_mm: *pilot_depth_mm,
+                },
+                CadCommand::CreatePocket {
+                    sketch: circle_sketch("ai-counterbore-seat", *center_x_mm, *center_y_mm, *counterbore_radius_mm),
+                    depth_mm: *counterbore_depth_mm,
+                },
+            ],
             ModelingIntent::RectangularExtrusionWithSlotPocket {
                 slot_length_mm, slot_width_mm, slot_depth_mm, center_x_mm, center_y_mm, angle_degrees, ..
             } if *slot_length_mm == 40.0 && *slot_width_mm == 10.0 && *slot_depth_mm == 12.0
@@ -809,6 +932,20 @@ mod tests {
     #[test]
     fn rejects_unsupported_intent() {
         assert_eq!(plan_from_text("创建一个齿轮").unwrap_err(), PlanError::UnsupportedIntent);
+    }
+}
+
+fn circle_sketch(id: &str, center_x: f64, center_y: f64, radius: f64) -> SketchDefinition {
+    SketchDefinition {
+        plane: SketchPlane::GlobalXy,
+        entities: vec![SketchEntity {
+            id: id.into(),
+            geometry: SketchEntityGeometry::Circle {
+                center: [center_x, center_y],
+                radius: ParameterValue::Scalar { value: radius, unit: ParameterUnit::Millimeter },
+            },
+        }],
+        constraints: Vec::new(),
     }
 }
 
