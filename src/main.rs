@@ -1104,7 +1104,7 @@ impl RaiApp {
         self.models.push(ModelItem {
             hierarchy: vec!["RAi 原生零件".into()],
             hierarchy_keys: vec!["rai-native-document".into()],
-            name: "矩形拉伸实体".into(),
+            name: "RAi 原生参数化实体".into(),
             solid: Some(solid.clone()),
             visible: true,
             suppressed: false,
@@ -3811,11 +3811,18 @@ impl eframe::App for RaiApp {
                         } else {
                             "特征树：闭合草图轮廓 → OCCT 拉伸"
                         });
-                        if self.native_modeling.document.features.contains_key(&cad::feature::FeatureId::new("fillet-main")) {
-                            ui.label("后处理：Fillet（圆角）");
-                        }
-                        if self.native_modeling.document.features.contains_key(&cad::feature::FeatureId::new("chamfer-main")) {
-                            ui.label("后处理：Chamfer（倒角）");
+                        let modifier_names: Vec<_> = self.native_modeling.document.recompute_plan()
+                            .map(|plan| plan.ordered_features.into_iter().filter_map(|id| {
+                                let feature = self.native_modeling.document.features.get(&id)?;
+                                match &feature.definition {
+                                    cad::FeatureDefinition::Fillet { .. } => Some(format!("圆角：{}", feature.name)),
+                                    cad::FeatureDefinition::Chamfer { .. } => Some(format!("倒角：{}", feature.name)),
+                                    _ => None,
+                                }
+                            }).collect())
+                            .unwrap_or_default();
+                        for modifier_name in modifier_names {
+                            ui.label(format!("后处理：{modifier_name}"));
                         }
                         ui.label(format!("当前实体体积：{:.3} mm³", self.models.first().map_or(0.0, |model| model.volume)));
                     }
