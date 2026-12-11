@@ -134,3 +134,8 @@ The MitCad solver is vendored from revision `0aac068e57630ff8189792266a720de7d63
 ## Terminal modifier suppression
 
 Terminal Fillet/Chamfer features can be suppressed and restored without deleting feature history. While suppressed, Body.tip points to the previous active solid feature. Restoring the modifier re-resolves its stored persistent edge references and recomputes transactionally; stale or ambiguous references roll back the operation. Base features and intermediate modifiers cannot be suppressed.
+
+
+## Intermediate modifier editing
+
+Any active Fillet/Chamfer in the serial modifier chain can be edited by feature ID. Editing invalidates that node and all transitive dependents, then recomputes the complete graph. Downstream persistent edge references must resolve uniquely against the changed upstream solid; stale or ambiguous references cause full transaction rollback. RAi does not guess or silently rebind an edge.
