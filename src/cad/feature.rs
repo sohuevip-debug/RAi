@@ -178,6 +178,25 @@ pub enum FeatureDefinition {
 }
 
 impl FeatureDefinition {
+    /// Parameter expressions persisted by this feature, for validation and dependency tracking.
+    pub fn parameter_expressions(&self) -> Vec<&str> {
+        use FeatureDefinition::*;
+        let values: Vec<&ParameterValue> = match self {
+            Extrude { distance, .. } => vec![distance],
+            Revolve { angle, .. } => vec![angle],
+            Pocket { depth, .. } | CircularPocketPattern { depth, .. } => vec![depth],
+            LinearPocketPattern { depth, spacing, .. } => vec![depth, spacing],
+            Fillet { radius, .. } => vec![radius],
+            Chamfer { distance, .. } => vec![distance],
+            Shell { thickness, .. } => vec![thickness],
+            _ => Vec::new(),
+        };
+        values.into_iter().filter_map(|value| match value {
+            ParameterValue::Expression(source) => Some(source.as_str()),
+            _ => None,
+        }).collect()
+    }
+
     pub fn dependencies(&self) -> Vec<FeatureId> {
         match self {
             Self::Sketch { .. } => Vec::new(),
