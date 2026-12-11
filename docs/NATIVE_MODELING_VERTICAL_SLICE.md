@@ -168,3 +168,8 @@ Any active Fillet/Chamfer in the serial modifier chain can be edited by feature 
 ### Terminal feature lifecycle
 
 Terminal Pocket patterns (linear/circular) and Fillet/Chamfer modifiers now share `NativeModelingSession::set_terminal_feature_suppressed`. Suppression preserves the feature definition and stable ID, moves the Body Tip to its source, validates and recomputes the resulting document, and commits one undo snapshot only after successful recompute. Restore requires exactly one suppressed supported feature whose source is the current Body Tip. The older pattern/modifier entry points remain as compatibility wrappers. Pocket suppression is intentionally not exposed yet because the current document validator still treats Pocket as an always-active chain node.
+
+
+### Incremental recompute planning
+
+The native document now exposes `recompute_scope_from(changed_feature)`. It computes the transitive dependent closure, returns the affected active features in topological order, identifies unchanged upstream dependencies as reusable inputs, and reports suppressed nodes separately. This is the dependency-planning layer for incremental B-Rep evaluation; the current OCCT evaluator still performs a full rebuild until transient feature-output caching is implemented. Regression tests cover downstream closure, preserved external sketch inputs, and missing change roots.
