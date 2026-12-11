@@ -824,6 +824,64 @@ impl NativeModelingSession {
         }
     }
 
+    /// Suppress or restore a terminal Linear/Circular Pocket Pattern while preserving its history.
+    /// Only the current Body tip can be toggled; downstream features must be removed first.
+    pub fn set_terminal_pattern_suppressed(&mut self, suppressed: bool) -> Result<Solid, String> {
+        self.validate_supported_document()?;
+        let body_id = BodyId::new(BODY_ID);
+        let body_tip = self.document.bodies.get(&body_id)
+            .and_then(|body| body.tip.clone())
+            .ok_or("原生主体没有有效末端实体特征")?;
+        let is_pattern = |definition: &FeatureDefinition| matches!(
+            definition,
+            FeatureDefinition::LinearPocketPattern { .. } | FeatureDefinition::CircularPocketPattern { .. }
+        );
+        let target_id = if suppressed {
+            let node = self.document.features.get(&body_tip).ok_or("Body 末端特征不存在")?;
+            if node.suppressed || !is_pattern(&node.definition) {
+                return Err("当前 Body 末端不是可抑制的有效 Pocket 阵列".into());
+            }
+            node.id.clone()
+        } else {
+            let candidates: Vec<_> = self.document.features.values().filter(|node| {
+                node.suppressed && match &node.definition {
+                    FeatureDefinition::LinearPocketPattern { target, .. }
+                    | FeatureDefinition::CircularPocketPattern { target, .. } => target == &body_tip,
+                    _ => false,
+                }
+            }).map(|node| node.id.clone()).collect();
+            if candidates.len() != 1 {
+                return Err("找不到唯一可恢复的末端抑制 Pocket 阵列".into());
+            }
+            candidates[0].clone()
+        };
+        let before = self.document.clone();
+        let result = (|| {
+            let node = self.document.features.get_mut(&target_id).ok_or("目标阵列特征不存在")?;
+            let source = match &node.definition {
+                FeatureDefinition::LinearPocketPattern { target, .. }
+                | FeatureDefinition::CircularPocketPattern { target, .. } => target.clone(),
+                _ => return Err("目标特征不是 Pocket 阵列".into()),
+            };
+            if node.suppressed == suppressed {
+                return Err(if suppressed { "该阵列已经处于抑制状态".into() } else { "该阵列当前未被抑制".into() });
+            }
+            node.suppressed = suppressed;
+            node.state = FeatureState::UpToDate;
+            node.last_error = None;
+            self.document.bodies.get_mut(&body_id).ok_or("原生文档缺少主体 Body")?.tip =
+                Some(if suppressed { source } else { target_id.clone() });
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.validate_supported_document()?;
+            self.rebuild_current_solid()
+        })();
+        match result {
+            Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
+            Err(error) => { self.document = before; Err(error) }
+        }
+    }
+
     pub fn current_terminal_modifier(&self) -> Result<Option<(FeatureId, bool, f64)>, String> {
         self.validate_supported_document()?;
         let body = self.document.bodies.get(&BodyId::new(BODY_ID)).ok_or("原生文档缺少主体 Body")?;
