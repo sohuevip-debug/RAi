@@ -250,6 +250,128 @@ impl NativeModelingSession {
     /// Append a sketch-driven Boolean feature. The tool is a real OCCT-backed
     /// secondary Body in the feature graph; only the Boolean result remains the
     /// primary Body tip, so the tool is not emitted as a second viewport solid.
+    /// Create a native swept solid from two independent sketch definitions.
+    /// OCCT owns the swept surface and resulting B-Rep; this method only records
+    /// the parametric inputs and commits the feature transaction.
+    pub fn create_sweep(
+        &mut self,
+        profile: SketchDefinition,
+        path: SketchDefinition,
+    ) -> Result<Solid, String> {
+        profile.validate()?;
+        path.validate()?;
+        evaluate_profile(&profile)?;
+        if !matches!(&profile.plane, SketchPlane::GlobalXy)
+            || !matches!(&path.plane, SketchPlane::GlobalXy) {
+            return Err("Sweep 首版仅支持 GlobalXY 截面与路径草图。".into());
+        }
+        if path.entities.is_empty() || path.entities.iter().any(|entity| {
+            !matches!(&entity.geometry, SketchEntityGeometry::Line { .. })
+        }) {
+            return Err("Sweep 路径必须由至少一条直线组成。".into());
+        }
+        if !self.document.features.is_empty() || !self.document.bodies.is_empty() {
+            return Err("当前 Sweep 创建入口用于独立原生 Body；请在空白文档中创建，避免隐式改写现有实体链。".into());
+        }
+        let before = self.document.clone();
+        let result = (|| {
+            let body_id = BodyId::new(BODY_ID);
+            let profile_id = FeatureId::new("sweep-profile");
+            let path_id = FeatureId::new("sweep-path");
+            let sweep_id = FeatureId::new("sweep-main");
+            self.document.bodies.insert(body_id.clone(), Body {
+                id: body_id.clone(),
+                name: "Sweep Body".into(),
+                tip: None,
+            });
+            for (id, name, sketch) in [
+                (profile_id.clone(), "Sweep 截面".to_string(), profile),
+                (path_id.clone(), "Sweep 路径".to_string(), path),
+            ] {
+                self.document.features.insert(id.clone(), FeatureNode {
+                    id,
+                    body: body_id.clone(),
+                    name,
+                    definition: FeatureDefinition::Sketch { sketch },
+                    suppressed: false,
+                    state: FeatureState::Dirty,
+                    last_error: None,
+                });
+            }
+            self.document.features.insert(sweep_id.clone(), FeatureNode {
+                id: sweep_id.clone(),
+                body: body_id.clone(),
+                name: "扫掠".into(),
+                definition: FeatureDefinition::Sweep { profile: profile_id, path: path_id },
+                suppressed: false,
+                state: FeatureState::Dirty,
+                last_error: None,
+            });
+            self.document.bodies.get_mut(&body_id).ok_or("Sweep Body 创建失败")?.tip = Some(sweep_id);
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.validate_sweep_document()?;
+            let solid = self.rebuild_current_solid()?;
+            for node in self.document.features.values_mut() {
+                node.state = FeatureState::UpToDate;
+                node.last_error = None;
+            }
+            Ok(solid)
+        })();
+        match result {
+            Ok(solid) => {
+                self.undo.push(before);
+                self.redo.clear();
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                Err(error)
+            }
+        }
+    }
+
+    fn validate_sweep_document(&self) -> Result<(), String> {
+        self.document.validate().map_err(|error| error.to_string())?;
+        if self.document.bodies.len() != 1 || self.document.features.len() != 3 {
+            return Err("当前 Sweep 闭环要求一个 Body、两个 Sketch 和一个 Sweep。".into());
+        }
+        let body = self.document.bodies.get(&BodyId::new(BODY_ID)).ok_or("Sweep Body 不存在")?;
+        let sweep = self.document.features.get(&FeatureId::new("sweep-main")).ok_or("Sweep 特征不存在")?;
+        let FeatureDefinition::Sweep { profile, path } = &sweep.definition else {
+            return Err("末端特征不是 Sweep。".into());
+        };
+        if body.tip.as_ref() != Some(&sweep.id) || sweep.body != body.id || sweep.suppressed {
+            return Err("Sweep 必须是唯一 Body 的有效末端特征。".into());
+        }
+        for (id, expected) in [(profile, "sweep-profile"), (path, "sweep-path")] {
+            if id.0 != expected { return Err("Sweep 必须引用独立的截面和路径草图。".into()); }
+            let node = self.document.features.get(id).ok_or("Sweep 输入草图不存在")?;
+            if node.body != body.id || node.suppressed {
+                return Err("Sweep 输入草图必须属于同一 Body 且未被抑制。".into());
+            }
+            let FeatureDefinition::Sketch { sketch } = &node.definition else {
+                return Err("Sweep 输入必须是 Sketch 特征。".into());
+            };
+            sketch.validate()?;
+        }
+        let FeatureDefinition::Sketch { sketch: profile_sketch } =
+            &self.document.features.get(profile).ok_or("Sweep 截面草图不存在")?.definition else { unreachable!() };
+        evaluate_profile(profile_sketch)?;
+        let FeatureDefinition::Sketch { sketch: path_sketch } =
+            &self.document.features.get(path).ok_or("Sweep 路径草图不存在")?.definition else { unreachable!() };
+        if path_sketch.entities.is_empty() || path_sketch.entities.iter().any(|entity| {
+            !matches!(&entity.geometry, SketchEntityGeometry::Line { .. })
+        }) {
+            return Err("Sweep 路径仅支持有序直线段。".into());
+        }
+        let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
+        if plan.ordered_features.len() != 3 {
+            return Err("Sweep 依赖图必须包含两个草图和一个 Sweep 特征。".into());
+        }
+        Ok(())
+    }
+
     pub fn create_boolean_from_sketch(
         &mut self,
         tool_sketch: SketchDefinition,
@@ -1610,6 +1732,11 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
 
     fn validate_supported_document(&self) -> Result<(), String> {
         self.document.validate().map_err(|error| error.to_string())?;
+        if self.document.features.values().any(|node| matches!(
+            &node.definition, FeatureDefinition::Sweep { .. }
+        )) {
+            return self.validate_sweep_document();
+        }
         if self.document.features.values().any(|node| matches!(
             &node.definition, FeatureDefinition::Boolean { .. }
         )) {
