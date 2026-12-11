@@ -1,8 +1,8 @@
 use super::request::{CircularPocketParameters, LengthUnit, LoftSectionParameters, ModelingIntent, ModelingRequest};
 use crate::cad::{
     command::{CadCommand, CadPlan},
-    feature::{BooleanOperation, ParameterUnit, ParameterValue, TopologyReference, TopologyReferenceKind},
-    sketch::{SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
+    BooleanOperation, ParameterUnit, ParameterValue, TopologyReference, TopologyReferenceKind,
+    SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane,
 };
 
 #[derive(Debug, Clone, PartialEq)]
