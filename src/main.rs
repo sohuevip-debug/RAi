@@ -1442,9 +1442,14 @@ impl RaiApp {
                 self.apply_native_solid(solid);
                 self.native_pocket_edit_feature_id = None;
                 self.current_file = None;
+                let extent_label = if self.native_pocket_through_all {
+                    "贯穿切除".to_string()
+                } else {
+                    format!("盲孔切除 {:.3} mm", self.native_pocket_depth)
+                };
                 self.status = format!(
-                    "Pocket 已提交：切除深度 {:.3} mm；当前实体体积 {:.3} mm³",
-                    self.native_pocket_depth,
+                    "Pocket 已提交：{}；当前实体体积 {:.3} mm³",
+                    extent_label,
                     self.models.first().map_or(0.0, |model| model.volume)
                 );
                 self.log(self.status.clone());
