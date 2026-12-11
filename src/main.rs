@@ -4614,7 +4614,7 @@ impl eframe::App for RaiApp {
                                 let state_glyph = match entry.state {
                                     cad::FeatureState::Dirty => " ◷",
                                     cad::FeatureState::UpToDate => "",
-                                    cad::FeatureState::Suppressed => " ⏸",
+                                    cad::FeatureState::Suppressed => "",
                                     cad::FeatureState::Failed => " ⚠",
                                 };
                                 let label = format!(
