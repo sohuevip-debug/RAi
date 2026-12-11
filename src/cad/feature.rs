@@ -109,7 +109,7 @@ pub enum TopologyReferenceKind {
 pub struct TopologyReference {
     pub source_feature: FeatureId,
     pub kind: TopologyReferenceKind,
-    /// Stable naming token produced by the topology naming/resolution layer.
+    /// Versioned geometric token; resolution must reject ambiguity. Not an OCCT TShape ID.
     pub persistent_name: String,
 }
 
