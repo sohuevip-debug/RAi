@@ -1708,22 +1708,22 @@ impl RaiApp {
         let id = cad::FeatureId::new(feature_id.clone());
         let definition = self.native_modeling.document.features.get(&id).map(|node| node.definition.clone());
         let result = match definition {
-            Some(cad::FeatureDefinition::LinearPocketPattern { .. }) => self.native_modeling.edit_linear_pocket_pattern(
+            Some(cad::FeatureDefinition::LinearPocketPattern { .. }) => self.native_modeling.edit_linear_pocket_pattern_all_bodies(
                 &id, sketch, self.native_pattern_depth, self.native_pattern_count,
                 self.native_pattern_spacing, [self.native_pattern_direction_x, self.native_pattern_direction_y],
             ),
-            Some(cad::FeatureDefinition::CircularPocketPattern { .. }) => self.native_modeling.edit_circular_pocket_pattern(
+            Some(cad::FeatureDefinition::CircularPocketPattern { .. }) => self.native_modeling.edit_circular_pocket_pattern_all_bodies(
                 &id, sketch, self.native_pattern_depth, self.native_pattern_count,
                 [self.native_pattern_center_x, self.native_pattern_center_y],
             ),
             _ => { self.status = "所选特征已不再是阵列特征".into(); self.log(self.status.clone()); return; }
         };
         match result {
-            Ok(solid) => {
-                self.apply_native_solid(solid);
+            Ok(solids) => {
+                self.apply_native_body_solids(solids);
                 self.current_file = None;
                 self.native_selected_feature_id = Some(feature_id);
-                self.status = "阵列特征已更新；下游特征完成事务性重算，模型历史已记录可撤销状态".into();
+                self.status = "阵列特征已更新；跨 Body 下游依赖完成事务性重算，模型历史已记录可撤销状态".into();
             }
             Err(error) => self.status = format!("阵列编辑失败，原模型保持不变：{error}"),
         }
