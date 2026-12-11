@@ -3,7 +3,7 @@ use std::cell::RefCell;
 use super::{
     document::{Body, CadDocument, CadLengthUnit, FeatureState},
     feature::{AxisReference, SketchLocalAxis, BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, PocketExtent, TopologyReference, TopologyReferenceKind},
-    topology::capture_edge_reference,
+    topology::{capture_edge_reference, capture_face_reference},
     sketch::{DatumPlane, DatumPlaneAttachment, SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
     profile::{evaluate_profile, polygon_points, polygon_sketch, profile_to_text, validate_polygon},
 };
@@ -2086,6 +2086,57 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         Ok(references.into_iter().map(|(_, reference)| reference).collect())
     }
 
+    /// Return the number of selectable faces on the currently evaluated native solid.
+    pub fn current_face_count(&self) -> Result<usize, String> {
+        self.validate_supported_document()?;
+        let solid = self.rebuild_current_solid()?;
+        Ok(solid.iter_face().count())
+    }
+
+    /// Convert transient viewport face indices into versioned geometric references.
+    /// These references reject ambiguous matches and can be transferred through
+    /// direct OCCT builder operations when Solid::iter_history supplies lineage.
+    pub fn capture_current_face_references(
+        &self,
+        face_indices: &[usize],
+    ) -> Result<Vec<TopologyReference>, String> {
+        use std::collections::HashSet;
+        self.validate_supported_document()?;
+        if face_indices.is_empty() {
+            return Err("请至少选择一个原生实体面。".into());
+        }
+        let mut unique = HashSet::with_capacity(face_indices.len());
+        if face_indices.iter().any(|index| !unique.insert(*index)) {
+            return Err("原生面选择包含重复索引。".into());
+        }
+        let body = self.document.bodies.get(&BodyId::new(BODY_ID))
+            .ok_or("原生文档缺少主体 Body")?;
+        let source_feature = body.tip.clone()
+            .ok_or("原生主体没有末端实体特征")?;
+        let solid = self.rebuild_current_solid()?;
+        let mut references = Vec::with_capacity(face_indices.len());
+        let mut found = HashSet::with_capacity(face_indices.len());
+        for (index, face) in solid.iter_face().enumerate() {
+            if unique.contains(&index) {
+                references.push((
+                    index,
+                    capture_face_reference(source_feature.clone(), face)
+                        .map_err(|error| error.to_string())?,
+                ));
+                found.insert(index);
+            }
+        }
+        if found.len() != unique.len() {
+            return Err("原生面选择索引已失效，请重新选择实体面。".into());
+        }
+        let mut names = HashSet::with_capacity(references.len());
+        if references.iter().any(|(_, reference)| !names.insert(reference.persistent_name.as_str())) {
+            return Err("所选面存在几何重合，无法生成唯一引用；请缩小选择范围。".into());
+        }
+        references.sort_by_key(|(index, _)| *index);
+        Ok(references.into_iter().map(|(_, reference)| reference).collect())
+    }
+
     pub fn current_parameters(&self) -> Result<RectExtrudeParameters, String> {
         self.validate_supported_document()?;
         let sketch_node = self.document.features.get(&FeatureId::new(SKETCH_ID)).ok_or("文档中没有矩形草图")?;
@@ -4047,6 +4098,25 @@ mod tests {
         assert_eq!(session.document, current);
         assert_eq!(session.redo.len(), history_len);
         assert!(session.can_redo());
+    }
+
+    #[test]
+    fn native_face_selection_captures_references_and_rejects_stale_indices() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        assert_eq!(session.current_face_count().unwrap(), 6);
+        let references = session.capture_current_face_references(&[0, 2]).unwrap();
+        assert_eq!(references.len(), 2);
+        assert!(references.iter().all(|reference| {
+            reference.source_feature == FeatureId::new(EXTRUDE_ID)
+                && reference.kind == TopologyReferenceKind::Face
+                && reference.persistent_name.starts_with("rai-face-v1:")
+        }));
+        assert_ne!(references[0].persistent_name, references[1].persistent_name);
+        assert!(session.capture_current_face_references(&[1, 1]).is_err());
+        assert!(session.capture_current_face_references(&[6]).is_err());
+        assert!(session.capture_current_face_references(&[]).is_err());
+        assert_eq!(session.document.features.len(), 2);
     }
 
     #[test]
