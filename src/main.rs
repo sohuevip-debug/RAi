@@ -1906,6 +1906,8 @@ impl RaiApp {
         self.selected_model = (!self.models.is_empty()).then_some(0);
         self.selected_face = None;
         self.selected_edge = None;
+        self.native_selected_edge_indices.clear();
+        self.native_selected_edge_references.clear();
         self.current_file = self.loading_path.clone();
         self.fit_all();
         let path = self.loading_path.take();
@@ -1984,6 +1986,8 @@ impl RaiApp {
                         self.selected_model = Some(0);
                         self.selected_face = None;
                         self.selected_edge = None;
+                        self.native_selected_edge_indices.clear();
+                        self.native_selected_edge_references.clear();
                         self.current_file = self.loading_path.clone();
                         self.fit_all();
                         self.status = format!("STEP 已解析，正在逐批生成网格：0 / {count}");
@@ -2908,6 +2912,8 @@ impl RaiApp {
                         // Native edges are highlighted by the B-Rep overlay below;
                         // never feed their explorer index into the flattened mesh-edge renderer.
                         self.selected_edge = None;
+                        self.native_selected_edge_indices.clear();
+                        self.native_selected_edge_references.clear();
                         self.native_selected_edge_references.clear();
                         self.status = if self.native_selected_edge_indices.is_empty() {
                             "原生边选择已清空".into()
@@ -2921,6 +2927,8 @@ impl RaiApp {
                                 Err(error) => {
                                     self.native_selected_edge_indices.clear();
                                     self.selected_edge = None;
+                                    self.native_selected_edge_indices.clear();
+                                    self.native_selected_edge_references.clear();
                                     format!("边选择无法建立持久引用，已清空选择：{error}")
                                 }
                             }
@@ -3922,6 +3930,8 @@ impl eframe::App for RaiApp {
                         self.selected_model = None;
                         self.selected_face = None;
                         self.selected_edge = None;
+                        self.native_selected_edge_indices.clear();
+                        self.native_selected_edge_references.clear();
                         self.mark_all_models_dirty();
                         self.grid_dirty = true;
                         self.geometry_dirty = true;
@@ -3965,6 +3975,8 @@ impl eframe::App for RaiApp {
                                     self.selected_model = None;
                                     self.selected_face = None;
                                     self.selected_edge = None;
+                                    self.native_selected_edge_indices.clear();
+                                    self.native_selected_edge_references.clear();
                                 }
                             }
                             self.grid_dirty = true;
@@ -3979,6 +3991,8 @@ impl eframe::App for RaiApp {
                             self.mark_model_dirty(index);
                             self.selected_face = None;
                             self.selected_edge = None;
+                            self.native_selected_edge_indices.clear();
+                            self.native_selected_edge_references.clear();
                             self.geometry_dirty = true;
                             self.render_dirty = true;
                         }
@@ -3986,6 +4000,8 @@ impl eframe::App for RaiApp {
                             self.selected_model = Some(index);
                             self.selected_face = None;
                             self.selected_edge = None;
+                            self.native_selected_edge_indices.clear();
+                            self.native_selected_edge_references.clear();
                             self.fit_selected();
                         }
                         ModelTreeAction::Select(_) | ModelTreeAction::Focus(_) => {}
