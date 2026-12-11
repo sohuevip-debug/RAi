@@ -1159,35 +1159,6 @@ impl NativeModelingSession {
         }
     }
 
-    fn feature_node_display_name(definition: &FeatureDefinition) -> String {
-        let millimeters = |value: &ParameterValue| match value {
-            ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() =>
-                format!("{value:.3} mm"),
-            other => format!("{other:?}"),
-        };
-        match definition {
-            FeatureDefinition::Sketch { sketch } =>
-                format!("草图（{} 个曲线实体）", sketch.entities.len()),
-            FeatureDefinition::Extrude { distance, .. } =>
-                format!("拉伸（深度 {}）", millimeters(distance)),
-            FeatureDefinition::Revolve { angle, .. } =>
-                format!("旋转（角度 {angle:?}）"),
-            FeatureDefinition::Pocket { depth, .. } =>
-                format!("Pocket（切除深度 {}）", millimeters(depth)),
-            FeatureDefinition::LinearPocketPattern { count, spacing, .. } =>
-                format!("线性 Pocket 阵列（{} × {}）", count, millimeters(spacing)),
-            FeatureDefinition::CircularPocketPattern { count, .. } =>
-                format!("圆周 Pocket 阵列（{} 个）", count),
-            FeatureDefinition::Fillet { radius, .. } =>
-                format!("圆角（半径 {}）", millimeters(radius)),
-            FeatureDefinition::Chamfer { distance, .. } =>
-                format!("倒角（距离 {}）", millimeters(distance)),
-            FeatureDefinition::Sweep { .. } => "扫掠".into(),
-            FeatureDefinition::Loft { profiles } => format!("放样（{} 个截面）", profiles.len()),
-            FeatureDefinition::Boolean { operation, .. } => format!("布尔（{operation:?}）"),
-        }
-    }
-
     fn feature_kind_label(definition: &FeatureDefinition) -> &'static str {
         match definition {
             FeatureDefinition::Sketch { .. } => "Sketch",
