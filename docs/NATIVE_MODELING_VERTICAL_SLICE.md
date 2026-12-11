@@ -163,3 +163,8 @@ Any active Fillet/Chamfer in the serial modifier chain can be edited by feature 
 - The plan reports analytic volume and requires the ordinary isolated OCCT B-Rep preview and explicit Apply before modifying the active native document.
 - Scope remains an XY-plane circle centered at the global origin and +Z extrusion. Arbitrary placement, taper, hollow cylinders, and axis transforms are not inferred.
 - Parser and command regression tests were added but have not been run.
+
+
+### Terminal feature lifecycle
+
+Terminal Pocket patterns (linear/circular) and Fillet/Chamfer modifiers now share `NativeModelingSession::set_terminal_feature_suppressed`. Suppression preserves the feature definition and stable ID, moves the Body Tip to its source, validates and recomputes the resulting document, and commits one undo snapshot only after successful recompute. Restore requires exactly one suppressed supported feature whose source is the current Body Tip. The older pattern/modifier entry points remain as compatibility wrappers. Pocket suppression is intentionally not exposed yet because the current document validator still treats Pocket as an always-active chain node.
