@@ -4261,6 +4261,19 @@ impl eframe::App for RaiApp {
                                     }).collect::<Vec<_>>();
                                     ui.label(format!("直接下游：{}", if downstream.is_empty() { "无".to_string() } else { downstream.join(" → ") }));
                                 }
+                                ui.collapsing("完整特征依赖图", |ui| {
+                                    for entry in &graph {
+                                        let dependencies = entry.dependencies.iter().map(|id| id.0.as_str()).collect::<Vec<_>>();
+                                        let downstream = entry.downstream.iter().map(|id| id.0.as_str()).collect::<Vec<_>>();
+                                        ui.label(format!(
+                                            "{}{} [{}] 依赖：{}  下游：{}",
+                                            if entry.is_body_tip { "★ " } else { "" },
+                                            entry.name, entry.kind,
+                                            if dependencies.is_empty() { "无".to_string() } else { dependencies.join(", ") },
+                                            if downstream.is_empty() { "无".to_string() } else { downstream.join(", ") }
+                                        ));
+                                    }
+                                });
                             }
                             if ui.button("载入到建模编辑器").clicked() {
                                 load_selected_native_feature = true;
