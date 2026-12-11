@@ -19,7 +19,7 @@ pub use modeling::{
 pub mod topology;
 
 pub use document::{
-    Body, CadDocument, CadDocumentError, CadLengthUnit, FeatureState, RecomputePlan,
+    Body, CadDocument, CadDocumentError, CadLengthUnit, FeatureState, RecomputePlan, RecomputeScopePlan,
 };
 pub use feature::{
     AxisReference, BodyId, BooleanOperation, FeatureDefinition, FeatureId, FeatureNode,
