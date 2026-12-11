@@ -1,4 +1,4 @@
-use super::request::{CircularPocketParameters, LengthUnit, ModelingIntent, ModelingRequest};
+use super::request::{CircularPocketParameters, LengthUnit, LoftSectionParameters, ModelingIntent, ModelingRequest};
 use crate::cad::{
     command::{CadCommand, CadPlan},
     feature::{ParameterUnit, ParameterValue, TopologyReference, TopologyReferenceKind},
@@ -24,7 +24,7 @@ impl std::fmt::Display for PlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::EmptyRequest => write!(f, "请输入建模需求。"),
-            Self::UnsupportedIntent => write!(f, "当前解析器支持长方体/圆柱拉伸、矩形/圆形/长圆孔 Pocket、圆孔阵列、沉孔，以及基于显式边选择的圆角/倒角。"),
+            Self::UnsupportedIntent => write!(f, "当前解析器支持长方体/圆柱拉伸、矩形/圆形/长圆孔 Pocket、孔阵列、沉孔、Loft，以及基于显式边选择的圆角/倒角。"),
             Self::MissingTopologySelection => write!(f, "请先在视口选择一个或多个原生实体边，再生成圆角/倒角计划；不允许自动猜测边。"),
             Self::MissingDimension(n) => write!(f, "缺少尺寸：{n}。请使用“宽=80mm 高=55mm 深=35mm”格式。"),
             Self::MissingUnit(n) => write!(f, "{n}未声明单位。请为每个尺寸写明 mm、cm 或 m；RAi 不会猜测单位。"),
@@ -49,6 +49,36 @@ pub fn plan_from_text_with_selection(
     let source = text.trim();
     if source.is_empty() { return Err(PlanError::EmptyRequest); }
     let lower = source.to_ascii_lowercase();
+    if lower.contains("放样") || lower.contains("loft") {
+        let sections = parse_loft_sections(source)?;
+        let ruled = lower.contains("直纹");
+        let mut volume = 0.0;
+        for pair in sections.windows(2) {
+            let area_a = pair[0].width_mm * pair[0].height_mm;
+            let area_b = pair[1].width_mm * pair[1].height_mm;
+            volume += (area_a + area_b) * 0.5 * (pair[1].z_mm - pair[0].z_mm);
+        }
+        let mut feature_steps = Vec::with_capacity(sections.len() + 2);
+        for (index, section) in sections.iter().enumerate() {
+            feature_steps.push(format!("截面 {}：{:.3} × {:.3} mm，Z={:.3} mm", index + 1, section.width_mm, section.height_mm, section.z_mm));
+        }
+        feature_steps.push(if ruled { "使用 OCCT 直纹 Loft 生成实体".into() } else { "使用 OCCT 平滑 Loft 生成实体".into() });
+        feature_steps.push("在隔离副本中校验 OCCT B-Rep；确认后提交原生 Loft Feature".into());
+        return Ok(FeaturePlan {
+            request: ModelingRequest {
+                source_text: source.to_string(),
+                intent: ModelingIntent::LoftedRectangularSections { sections: sections.clone(), ruled },
+                assumptions: vec![
+                    "每个截面均为以原点为中心的闭合矩形 Sketch，截面沿全局 +Z 按给定高度排列。".into(),
+                    "所有宽、高和 Z 坐标必须显式声明 mm、cm 或 m；不会猜测单位。".into(),
+                    "体积为相邻矩形截面间的梯形积分估算值，最终形状和有效性以 OCCT B-Rep 预览为准。".into(),
+                ],
+            },
+            feature_steps,
+            volume_mm3: volume,
+            selected_topology: Vec::new(),
+        });
+    }
     let selected_edges: Vec<TopologyReference> = selected_edges.iter()
         .filter(|reference| reference.kind == TopologyReferenceKind::Edge)
         .cloned().collect();
@@ -787,6 +817,58 @@ fn coordinate_mm(source: &str, labels: &[&str], global_unit: Option<LengthUnit>,
     Ok(Some(mm))
 }
 
+fn parse_loft_sections(source: &str) -> Result<Vec<LoftSectionParameters>, PlanError> {
+    let mut sections: std::collections::BTreeMap<usize, LoftSectionParameters> = std::collections::BTreeMap::new();
+    for token in source.split_whitespace() {
+        let Some((key, raw_value)) = token.split_once('=') else { continue; };
+        let key = key.trim_matches(|ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '截' | '面' | '宽' | '高' | 'Z' | 'z'));
+        let Some(rest) = key.strip_prefix("截面").or_else(|| key.strip_prefix("section")) else { continue; };
+        let digits: String = rest.chars().take_while(|ch| ch.is_ascii_digit()).collect();
+        let index = digits.parse::<usize>().map_err(|_| PlanError::InvalidNumber("截面序号"))?;
+        if index == 0 || index > 8 { return Err(PlanError::OutOfRange("截面序号（1 至 8）")); }
+        let property = &rest[digits.len()..];
+        let value = parse_loft_length(raw_value, property == "Z" || property == "z", property)?;
+        let section = sections.entry(index).or_insert(LoftSectionParameters { width_mm: 0.0, height_mm: 0.0, z_mm: f64::NAN });
+        match property {
+            "宽" | "width" => section.width_mm = value,
+            "高" | "height" => section.height_mm = value,
+            "Z" | "z" => section.z_mm = value,
+            _ => return Err(PlanError::UnsupportedIntent),
+        }
+    }
+    if sections.len() < 2 { return Err(PlanError::MissingDimension("至少两个截面（截面1宽/高/Z，截面2宽/高/Z）")); }
+    let mut result = Vec::with_capacity(sections.len());
+    for (expected, (index, section)) in sections.into_iter().enumerate() {
+        if index != expected + 1 { return Err(PlanError::MissingDimension("连续编号的 Loft 截面")); }
+        if !section.width_mm.is_finite() || section.width_mm <= 0.0 { return Err(PlanError::MissingDimension("截面宽")); }
+        if !section.height_mm.is_finite() || section.height_mm <= 0.0 { return Err(PlanError::MissingDimension("截面高")); }
+        if !section.z_mm.is_finite() { return Err(PlanError::MissingDimension("截面 Z 坐标")); }
+        if let Some(previous) = result.last() {
+            let previous: &LoftSectionParameters = previous;
+            if section.z_mm <= previous.z_mm { return Err(PlanError::OutOfRange("Loft 截面 Z 坐标必须严格递增")); }
+        }
+        result.push(section);
+    }
+    Ok(result)
+}
+
+fn parse_loft_length(raw: &str, allow_zero: bool, property: &str) -> Result<f64, PlanError> {
+    let raw = raw.trim().trim_end_matches([',', ';']);
+    let mut number_len = 0usize;
+    for (index, ch) in raw.char_indices() {
+        if ch.is_ascii_digit() || matches!(ch, '.' | '+' | '-' | 'e' | 'E') { number_len = index + ch.len_utf8(); }
+        else { break; }
+    }
+    if number_len == 0 { return Err(PlanError::InvalidNumber("Loft 尺寸")); }
+    let value = raw[..number_len].parse::<f64>().map_err(|_| PlanError::InvalidNumber("Loft 尺寸"))?;
+    if !value.is_finite() || value < 0.0 || (!allow_zero && value == 0.0) { return Err(PlanError::OutOfRange("Loft 尺寸")); }
+    let unit = LengthUnit::parse_suffix(raw[number_len..].trim()).ok_or(PlanError::MissingUnit("Loft 尺寸"))?;
+    let mm = unit.to_mm(value);
+    if !mm.is_finite() || mm > 1_000_000.0 { return Err(PlanError::OutOfRange("Loft 尺寸")); }
+    let _ = property;
+    Ok(mm)
+}
+
 fn dimension_mm(source: &str, labels: &[&str], global_unit: Option<LengthUnit>, name: &'static str) -> Result<f64, PlanError> {
     let lower = source.to_ascii_lowercase();
     let (index, label) = labels.iter()
@@ -1166,6 +1248,23 @@ impl FeaturePlan {
     /// Compile the reviewed intent into an ordered native command plan.
     pub fn to_plan(&self) -> CadPlan {
         let commands = match &self.request.intent {
+            ModelingIntent::LoftedRectangularSections { sections, ruled } => vec![
+                CadCommand::CreateLoft {
+                    sections: sections.iter().map(|section| SketchDefinition {
+                        plane: SketchPlane::GlobalXy,
+                        entities: vec![
+                            SketchEntity { id: "loft-p0".into(), geometry: SketchEntityGeometry::Line { start: [-section.width_mm * 0.5, -section.height_mm * 0.5], end: [section.width_mm * 0.5, -section.height_mm * 0.5] } },
+                            SketchEntity { id: "loft-p1".into(), geometry: SketchEntityGeometry::Line { start: [section.width_mm * 0.5, -section.height_mm * 0.5], end: [section.width_mm * 0.5, section.height_mm * 0.5] } },
+                            SketchEntity { id: "loft-p2".into(), geometry: SketchEntityGeometry::Line { start: [section.width_mm * 0.5, section.height_mm * 0.5], end: [-section.width_mm * 0.5, section.height_mm * 0.5] } },
+                            SketchEntity { id: "loft-p3".into(), geometry: SketchEntityGeometry::Line { start: [-section.width_mm * 0.5, section.height_mm * 0.5], end: [-section.width_mm * 0.5, -section.height_mm * 0.5] } },
+                        ],
+                        constraints: Vec::new(),
+                    }).collect(),
+                    offsets: sections.iter().map(|section| [0.0, 0.0, section.z_mm]).collect(),
+                    ruled: *ruled,
+                },
+            ],
+
             ModelingIntent::CircularExtrusion { radius_mm, depth_mm } => vec![
                 CadCommand::CreateSketchExtrusion {
                     sketch: SketchDefinition {
