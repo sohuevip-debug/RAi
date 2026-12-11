@@ -955,6 +955,12 @@ impl NativeModelingSession {
         if found.len() != unique.len() {
             return Err("原生边选择索引已失效，请重新选择实体边。".into());
         }
+        let mut persistent_names = HashSet::with_capacity(references.len());
+        if references.iter().any(|(_, reference)| {
+            !persistent_names.insert(reference.persistent_name.as_str())
+        }) {
+            return Err("所选边存在几何重合，无法生成唯一持久拓扑引用；请减少选择范围。".into());
+        }
         references.sort_by_key(|(index, _)| *index);
         Ok(references.into_iter().map(|(_, reference)| reference).collect())
     }
