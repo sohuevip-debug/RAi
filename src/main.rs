@@ -1400,6 +1400,55 @@ impl RaiApp {
         }
     }
 
+    /// Load the selected native feature's persisted parameters into its matching editor.
+    /// This is an editor hand-off only; the document and current OCCT solid are unchanged.
+    fn load_selected_native_feature_into_editor(&mut self) {
+        let Some(feature_id) = self.native_selected_feature_id.clone() else {
+            self.status = "请先在原生特征历史中选择一个特征".into();
+            return;
+        };
+        let result = match feature_id.as_str() {
+            "revolve-main" => (|| {
+                let profile = self.native_modeling.current_profile_text()?;
+                let (axis, angle) = self.native_modeling.current_revolve_parameters()?;
+                self.native_revolve_profile_text = profile;
+                self.native_revolve_axis_x = axis.origin[0];
+                self.native_revolve_axis_y = axis.origin[1];
+                self.native_revolve_direction_x = axis.direction[0];
+                self.native_revolve_direction_y = axis.direction[1];
+                self.native_revolve_angle = angle;
+                Ok("Revolve 参数已载入旋转编辑器")
+            })(),
+            "pocket-main" | "z-pocket-sketch" => (|| {
+                self.native_pocket_profile_text = self.native_modeling.current_pocket_profile_text()?;
+                self.native_pocket_depth = self.native_modeling.current_pocket_depth()?;
+                Ok("Pocket 草图与深度已载入 Pocket 编辑器")
+            })(),
+            "extrude-main" | "sketch-profile" => (|| {
+                self.native_profile_text = self.native_modeling.current_profile_text()?;
+                self.native_parameters.depth = self.native_modeling.current_extrusion_depth()?;
+                Ok("基础草图与拉伸深度已载入轮廓编辑器")
+            })(),
+            _ => match self.native_modeling.current_terminal_modifier() {
+                Ok(Some((id, is_fillet, value))) if id.0 == feature_id => {
+                    self.native_modifier_edit_feature_id = Some(id.0);
+                    self.native_modifier_edit_value = value;
+                    Ok(if is_fillet { "末端圆角参数已载入编辑器" } else { "末端倒角参数已载入编辑器" })
+                }
+                Ok(_) => Err("该特征当前没有独立编辑入口；中间圆角/倒角不能跳过依赖关系编辑".to_string()),
+                Err(error) => Err(error),
+            },
+        };
+        match result {
+            Ok(message) => {
+                self.show_native_modeler = true;
+                self.status = message.into();
+            }
+            Err(error) => self.status = format!("载入特征参数失败：{error}"),
+        }
+        self.log(self.status.clone());
+    }
+
     fn undo_native_modeling(&mut self) {
         match self.native_modeling.undo() {
             Ok(Some(solid)) => {
@@ -3952,6 +4001,7 @@ impl eframe::App for RaiApp {
             });
         }
 
+        let mut load_selected_native_feature = false;
         egui::Panel::left("model_tree")
             .default_size(185.0)
             .min_size(120.0)
@@ -4135,6 +4185,9 @@ impl eframe::App for RaiApp {
                                     format!("布尔操作：{operation:?}"),
                             };
                             ui.label(parameter_text);
+                            if ui.button("载入到建模编辑器").clicked() {
+                                load_selected_native_feature = true;
+                            }
                         } else {
                             self.native_selected_feature_id = None;
                         }
@@ -4154,6 +4207,10 @@ impl eframe::App for RaiApp {
                     ui.label(format!("可见实体：{} / {}", self.visible_model_count, self.models.len()));
                 });
             });
+
+        if load_selected_native_feature {
+            self.load_selected_native_feature_into_editor();
+        }
 
         egui::CentralPanel::default().show(ui, |ui| self.draw_viewport(ui));
     }
