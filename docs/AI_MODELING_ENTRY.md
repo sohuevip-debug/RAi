@@ -6,7 +6,7 @@ The complete platform architecture, including Feature Tree, sketch solver, unifi
 
 AI should help create editable CAD geometry from engineering intent, not merely produce a mesh or an image. The AI workflow must remain subordinate to the CAD document, geometry kernel, validation, and user approval.
 
-The current ribbon entry now has a plan-only vertical slice. A strict local parser accepts explicit rectangular-extrusion prompts, extracts dimensions with explicit units, normalizes to millimetres, validates ranges, and displays a declarative feature plan. No cloud/local LLM provider is connected. The user may hand reviewed parameters to the native modeling editor; geometry is still created only by the existing explicit CAD command.
+The current ribbon entry has a deterministic plan/preview/apply workflow. The local parser accepts explicit rectangular-extrusion prompts and selection-aware Fillet/Chamfer prompts. Modifier plans consume only persistent edge references already captured from the active native B-Rep selection; they reject missing selections and never infer topology from transient edge indices. Dimensions require explicit mm/cm/m units and are normalized to millimetres. The command plan previews on an isolated session clone and requires explicit user approval before applying. No cloud/local LLM provider is connected.
 
 ## User entry
 
@@ -18,7 +18,7 @@ The `AI建模` ribbon tab opens the AI Modeling Workspace. The eventual workspac
 4. **Preview** — isolated geometry preview with validation results and a clear diff against the active document.
 5. **Approval and history** — explicit Apply / Cancel, generated-operation history, and undo/redo integration.
 
-The prompt panel must never silently apply geometry. Missing units, ambiguous dimensions, invalid constraints, or unsupported operations must stop generation or request clarification.
+The prompt panel must never silently apply geometry. Missing units, ambiguous dimensions, missing topology selection, invalid constraints, or unsupported operations must stop generation or request clarification.
 
 ## RAi-side module boundaries
 
