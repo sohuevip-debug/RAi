@@ -49,6 +49,43 @@ pub fn plan_from_text_with_selection(
     let source = text.trim();
     if source.is_empty() { return Err(PlanError::EmptyRequest); }
     let lower = source.to_ascii_lowercase();
+    if lower.contains("贯穿孔") || lower.contains("through all") || lower.contains("through-all") {
+        let global_unit = parse_global_unit(&lower);
+        let width = dimension_mm(source, &["width", "length", "宽度", "宽"], global_unit, "宽度")?;
+        let height = dimension_mm(source, &["height", "高度", "高"], global_unit, "高度")?;
+        let depth = dimension_mm(source, &["depth", "thickness", "深度", "厚度", "深", "厚"], global_unit, "深度")?;
+        let radius = dimension_mm(source, &["孔半径", "半径", "hole_radius", "radius"], global_unit, "贯穿孔半径")?;
+        let center_x = coordinate_mm(source, &["孔中心x", "中心x", "hole_center_x"], global_unit, "孔中心 X")?.unwrap_or(0.0);
+        let center_y = coordinate_mm(source, &["孔中心y", "中心y", "hole_center_y"], global_unit, "孔中心 Y")?.unwrap_or(0.0);
+        if radius >= width.min(height) * 0.5
+            || center_x - radius < -width * 0.5 || center_x + radius > width * 0.5
+            || center_y - radius < -height * 0.5 || center_y + radius > height * 0.5 {
+            return Err(PlanError::OutOfRange("贯穿孔必须完整位于底座边界内"));
+        }
+        let volume = width * height * depth - std::f64::consts::PI * radius * radius * depth;
+        if !volume.is_finite() || volume <= 0.0 { return Err(PlanError::OutOfRange("贯穿切除后体积")); }
+        return Ok(FeaturePlan {
+            request: ModelingRequest {
+                source_text: source.to_string(),
+                intent: ModelingIntent::RectangularExtrusionWithThroughAllPocket {
+                    width_mm: width, height_mm: height, depth_mm: depth,
+                    hole_radius_mm: radius, hole_center_x_mm: center_x, hole_center_y_mm: center_y,
+                },
+                assumptions: vec![
+                    "先创建居中矩形 Sketch 并通过 OCCT 拉伸生成主体。".into(),
+                    "贯穿孔使用原生 ThroughAll Pocket；切穿长度由当前 OCCT 实体包围盒确定，不以猜测深度代替。".into(),
+                    "孔圆心和半径必须使圆完整位于主体 XY 边界内；最终结果以 OCCT B-Rep 预览为准。".into(),
+                ],
+            },
+            feature_steps: vec![
+                format!("创建 {:.3} × {:.3} × {:.3} mm 主体", width, height, depth),
+                format!("在 ({:.3}, {:.3}) mm 创建半径 {:.3} mm 圆形草图", center_x, center_y, radius),
+                "执行 OCCT ThroughAll Pocket，贯穿整个主体".into(),
+            ],
+            volume_mm3: volume,
+            selected_topology: Vec::new(),
+        });
+    }
     if lower.contains("放样") || lower.contains("loft") {
         let sections = parse_loft_sections(source)?;
         let ruled = lower.contains("直纹");
@@ -1386,6 +1423,28 @@ impl FeaturePlan {
                 },
             ],
 
+            ModelingIntent::RectangularExtrusionWithThroughAllPocket {
+                width_mm, height_mm, depth_mm, hole_radius_mm, hole_center_x_mm, hole_center_y_mm,
+            } => vec![
+                CadCommand::CreateRectangularExtrusion {
+                    parameters: crate::cad::modeling::RectExtrudeParameters {
+                        width: *width_mm, height: *height_mm, depth: *depth_mm,
+                    },
+                },
+                CadCommand::CreateThroughAllPocket {
+                    sketch: SketchDefinition {
+                        plane: SketchPlane::GlobalXy,
+                        entities: vec![SketchEntity {
+                            id: "ai-through-hole".into(),
+                            geometry: SketchEntityGeometry::Circle {
+                                center: [*hole_center_x_mm, *hole_center_y_mm],
+                                radius: ParameterValue::Scalar { value: *hole_radius_mm, unit: ParameterUnit::Millimeter },
+                            },
+                        }],
+                        constraints: Vec::new(),
+                    },
+                },
+            ],
             ModelingIntent::CircularExtrusion { radius_mm, depth_mm } => vec![
                 CadCommand::CreateSketchExtrusion {
                     sketch: SketchDefinition {
