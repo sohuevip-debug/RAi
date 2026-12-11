@@ -924,7 +924,7 @@ struct RaiApp {
     ai_prompt: String,
     ai_plan: Option<ai::FeaturePlan>,
     ai_plan_error: Option<String>,
-    ai_preview: Option<cad::command::CommandPreview>,
+    ai_preview: Option<cad::command::CadPlanPreview>,
     show_native_modeler: bool,
     native_modeling: NativeModelingSession,
     native_parameters: RectExtrudeParameters,
@@ -4188,14 +4188,21 @@ impl eframe::App for RaiApp {
                             if ui.button("执行隔离 B-Rep 预览").clicked() { preview_plan = true; }
                             if ui.add_enabled(self.ai_preview.is_some(), egui::Button::new("确认并应用到当前模型")).clicked() { apply_plan = true; }
                         });
-                        if let Some(preview) = self.ai_preview {
+                        if let Some(preview) = &self.ai_preview {
                             ui.separator();
                             ui.strong("隔离预览结果");
                             egui::Grid::new("rai_ai_preview_result").striped(true).show(ui, |ui| {
-                                ui.label("OCCT 实体体积"); ui.monospace(format!("{:.3} mm³", preview.volume_mm3)); ui.end_row();
-                                ui.label("包围盒最小点"); ui.monospace(format!("{:.3}, {:.3}, {:.3}", preview.bounds[0][0], preview.bounds[0][1], preview.bounds[0][2])); ui.end_row();
-                                ui.label("包围盒最大点"); ui.monospace(format!("{:.3}, {:.3}, {:.3}", preview.bounds[1][0], preview.bounds[1][1], preview.bounds[1][2])); ui.end_row();
+                                if let Some(step) = preview.steps.last() {
+                                    ui.label("最终 OCCT 实体体积"); ui.monospace(format!("{:.3} mm³", step.volume_mm3)); ui.end_row();
+                                    ui.label("包围盒最小点"); ui.monospace(format!("{:.3}, {:.3}, {:.3}", step.bounds[0][0], step.bounds[0][1], step.bounds[0][2])); ui.end_row();
+                                    ui.label("包围盒最大点"); ui.monospace(format!("{:.3}, {:.3}, {:.3}", step.bounds[1][0], step.bounds[1][1], step.bounds[1][2])); ui.end_row();
+                                }
+                                ui.label("步骤数"); ui.monospace(preview.steps.len().to_string()); ui.end_row();
                                 ui.label("文档版本"); ui.monospace(format!("{} → {}", preview.source_revision, preview.result_revision)); ui.end_row();
+                                for step in &preview.steps {
+                                    ui.label(format!("步骤 {} · {}", step.index, step.label));
+                                    ui.monospace(format!("{:.3} mm³", step.volume_mm3)); ui.end_row();
+                                }
                             });
                             ui.label(egui::RichText::new("应用前会再次检查文档版本；如果预览后文档发生变化，必须重新预览。").weak());
                         }
@@ -4204,24 +4211,24 @@ impl eframe::App for RaiApp {
                         ui.label("尚无计划。缺少尺寸、单位或不支持的意图都会明确报错，不会猜测。");
                     }
                     ui.separator();
-                    ui.label(egui::RichText::new("安全边界：AI 只编译为白名单 CadCommand；预览在克隆会话中运行；应用时重新执行同一命令，并沿用原生事务、B-Rep 校验及撤销/重做。").weak().size(11.0));
+                    ui.label(egui::RichText::new("安全边界：AI 只编译为白名单 CadPlan；完整计划在克隆会话中逐步预览；确认后在隔离副本中整批执行，全部成功才提交。").weak().size(11.0));
                 });
             if parse_plan {
                 match ai::plan_from_text(&self.ai_prompt) {
                     Ok(plan) => {
                         self.ai_plan = Some(plan); self.ai_plan_error = None; self.ai_preview = None;
-                        self.log("AI 计划解析完成：生成待预览的矩形拉伸 CadCommand。");
+                        self.log("AI 计划解析完成：生成待预览的原生 CadPlan。");
                     }
                     Err(error) => { self.ai_plan = None; self.ai_plan_error = Some(error.to_string()); self.ai_preview = None; }
                 }
             }
             if preview_plan {
                 if let Some(plan) = &self.ai_plan {
-                    match plan.to_command().preview(&self.native_modeling) {
+                    match plan.to_plan().preview(&self.native_modeling) {
                         Ok(preview) => {
                             self.ai_preview = Some(preview);
                             self.ai_plan_error = None;
-                            self.status = format!("AI 隔离预览通过：OCCT 体积 {:.3} mm³；活动文档未修改。", preview.volume_mm3);
+                            self.status = format!("AI 隔离预览通过：{} 个步骤，最终 OCCT 体积 {:.3} mm³；活动文档未修改。", preview.steps.len(), preview.steps.last().map_or(0.0, |step| step.volume_mm3));
                             self.log(self.status.clone());
                         }
                         Err(error) => { self.ai_preview = None; self.ai_plan_error = Some(format!("隔离预览失败：{error}")); }
@@ -4229,16 +4236,16 @@ impl eframe::App for RaiApp {
                 }
             }
             if apply_plan {
-                if let (Some(plan), Some(preview)) = (&self.ai_plan, self.ai_preview) {
+                if let (Some(plan), Some(preview)) = (&self.ai_plan, self.ai_preview.clone()) {
                     if preview.source_revision != self.native_modeling.document.revision {
                         self.ai_preview = None;
                         self.ai_plan_error = Some("预览已过期：原生文档版本发生变化，请重新执行隔离预览。".into());
                     } else {
-                        let command = plan.to_command();
-                        match command.execute(&mut self.native_modeling) {
+                        let command_plan = plan.to_plan();
+                        match command_plan.apply_preview(&mut self.native_modeling, &preview) {
                             Ok(solid) => {
                                 self.apply_native_solid(solid);
-                                self.status = "AI 建模计划已确认并应用：原生文档事务提交成功，可撤销。".into();
+                                self.status = format!("AI 建模计划已确认并应用：{} 个步骤全部成功，原生文档已提交。", preview.steps.len());
                                 self.log(self.status.clone());
                                 self.ai_preview = None;
                                 self.show_ai_workspace = false;
