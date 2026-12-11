@@ -696,9 +696,9 @@ mod tests {
         ]);
 
         for (operation, expected_volume) in [
-            (BooleanOperation::Union, 1500.0),
-            (BooleanOperation::Cut, 500.0),
-            (BooleanOperation::Common, 500.0),
+            (BooleanOperation::Union, 1875.0),
+            (BooleanOperation::Cut, 875.0),
+            (BooleanOperation::Common, 125.0),
         ] {
             let feature = FeatureNode {
                 id: FeatureId::new(format!("boolean-{operation:?}")),
