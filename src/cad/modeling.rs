@@ -1468,8 +1468,47 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         polygon_points(sketch)
     }
 
+    fn validate_boolean_document(&self) -> Result<(), String> {
+        self.document.validate().map_err(|error| error.to_string())?;
+        let boolean_nodes: Vec<_> = self.document.features.values().filter(|node| {
+            matches!(&node.definition, FeatureDefinition::Boolean { .. })
+        }).collect();
+        if boolean_nodes.len() != 1 {
+            return Err("当前 Boolean 建模闭环要求恰好一个 Boolean 特征。".into());
+        }
+        let boolean = boolean_nodes[0];
+        let FeatureDefinition::Boolean { target, tool, .. } = &boolean.definition else { unreachable!() };
+        let target_node = self.document.features.get(target).ok_or("Boolean 目标特征不存在")?;
+        let tool_node = self.document.features.get(tool).ok_or("Boolean 工具体征不存在")?;
+        if target_node.body != boolean.body || tool_node.body == boolean.body {
+            return Err("Boolean 目标必须属于主 Body，工具必须属于独立工具 Body。".into());
+        }
+        let target_body = self.document.bodies.get(&boolean.body).ok_or("Boolean 主 Body 不存在")?;
+        if target_body.tip.as_ref() != Some(&boolean.id) {
+            return Err("Boolean 必须是主 Body 的末端特征。".into());
+        }
+        let tool_body = self.document.bodies.get(&tool_node.body).ok_or("Boolean 工具 Body 不存在")?;
+        if tool_body.tip.is_some() {
+            return Err("Boolean 工具 Body 不应作为独立最终实体输出。".into());
+        }
+        for node in self.document.features.values() {
+            if node.suppressed {
+                return Err("当前 Boolean 闭环暂不支持抑制特征。".into());
+            }
+            if matches!(&node.definition, FeatureDefinition::Sweep { .. } | FeatureDefinition::Loft { .. }) {
+                return Err(format!("Boolean 闭环尚未注册 '{}' 的求值器。", node.id.0));
+            }
+        }
+        Ok(())
+    }
+
     fn validate_supported_document(&self) -> Result<(), String> {
         self.document.validate().map_err(|error| error.to_string())?;
+        if self.document.features.values().any(|node| matches!(
+            &node.definition, FeatureDefinition::Boolean { .. }
+        )) {
+            return self.validate_boolean_document();
+        };
         if self.document.features.is_empty() && self.document.bodies.is_empty() { return Ok(()); }
         if self.document.bodies.len() != 1 { return Err("当前建模闭环仅支持一个原生 Body。".into()); }
         let body = self.document.bodies.get(&BodyId::new(BODY_ID)).ok_or("原生文档缺少主体 Body")?;
