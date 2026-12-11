@@ -207,3 +207,11 @@ The cache is process-local and uses a versioned in-process fingerprint; it is no
 - Undo restores the pre-command document; failed validation or recompute restores the original document without adding an undo entry.
 - This first creation command intentionally targets an empty document and one Body. It does not silently append to or replace an existing solid chain. The current path contract remains connected straight segments on GlobalXY; curved spines, datum transforms, and adding Sweep into arbitrary existing Body histories remain future work.
 - Added a command-level regression test for preview isolation, apply, Body Tip, and undo. Tests have not been executed; no build or test was run.
+
+### Native Loft evaluator and command (OCCT-backed first slice)
+
+- Extended the serializable Loft feature with per-section 3D placement offsets and a ruled/smooth mode; old serialized Loft definitions deserialize with defaults and are rejected by validation until valid offsets are supplied.
+- Added a typed Loft evaluator. Each closed sketch profile is converted to transient OCCT edges, translated to its explicit section offset, and passed to cadrum's Solid::loft; RAi does not construct loft surfaces or B-Rep topology.
+- Added CadCommand::CreateLoft and a transactional NativeModelingSession::create_loft path. It creates one Body, N independent Sketch features, and one terminal Loft feature; preview remains isolated, apply commits only after valid OCCT output, and Undo restores the prior document.
+- The current first slice accepts GlobalXY closed profiles with explicit 3D offsets and requires at least two distinct adjacent section placements. Curved profile edges are supported only to the extent the existing profile builder supports them. Arbitrary datum-plane transforms and adding Loft into an existing Body history remain follow-up work.
+- Added kernel and command regression tests for a three-section tapered square loft, preview isolation, apply, Body Tip, and Undo. Tests have not been executed; no build or test was run.
