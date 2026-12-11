@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use super::feature::{FeatureId, TopologyReference, TopologyReferenceKind};
 
-const PREFIX: &str = "rai-edge-v1:";
+const PREFIX_V1: &str = "rai-edge-v1:";
+const PREFIX_V2: &str = "rai-edge-v2:";
 const SAMPLE_COUNT: usize = 9;
 const QUANTUM: f64 = 1.0e-6;
 /// Allow bounded approximation/quantization drift between equivalent OCCT edges.
@@ -22,6 +23,9 @@ struct EdgeFingerprint {
     /// Nine equally spaced points along the edge, quantized in model units.
     /// The sequence is canonicalized so reversed edge orientation is ignored.
     samples: [[i64; 3]; SAMPLE_COUNT],
+    /// Quantized total arc length; zero denotes a legacy v1 fingerprint.
+    #[serde(default)]
+    length_quanta: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,7 +61,7 @@ pub fn capture_edge_reference(
     Ok(TopologyReference {
         source_feature,
         kind: TopologyReferenceKind::Edge,
-        persistent_name: format!("{PREFIX}{encoded}"),
+        persistent_name: format!("{PREFIX_V2}{encoded}"),
     })
 }
 
@@ -75,9 +79,12 @@ pub fn resolve_edge_reference(
             "reference kind or source feature does not match the requested source".into(),
         ));
     }
-    let encoded = reference.persistent_name.strip_prefix(PREFIX).ok_or_else(|| {
-        TopologyResolutionError::InvalidReference("unknown persistent-name version".into())
-    })?;
+    let encoded = reference.persistent_name
+        .strip_prefix(PREFIX_V2)
+        .or_else(|| reference.persistent_name.strip_prefix(PREFIX_V1))
+        .ok_or_else(|| TopologyResolutionError::InvalidReference(
+            "unknown persistent-name version".into()
+        ))?;
     let expected: EdgeFingerprint = serde_json::from_str(encoded).map_err(|error| {
         TopologyResolutionError::InvalidReference(format!("malformed fingerprint: {error}"))
     })?;
@@ -131,11 +138,16 @@ pub fn resolve_edge_references(
 }
 
 fn fingerprints_match(actual: &EdgeFingerprint, expected: &EdgeFingerprint) -> bool {
-    actual.samples.iter().zip(expected.samples.iter()).all(|(left, right)| {
+    let samples_match = actual.samples.iter().zip(expected.samples.iter()).all(|(left, right)| {
         left.iter().zip(right.iter()).all(|(a, b)| {
             a.abs_diff(*b) <= MATCH_TOLERANCE_QUANTA as u64
         })
-    })
+    });
+    // Legacy v1 names had no independent length discriminator.
+    let length_matches = expected.length_quanta == 0
+        || actual.length_quanta.abs_diff(expected.length_quanta)
+            <= (MATCH_TOLERANCE_QUANTA * 5) as u64;
+    samples_match && length_matches
 }
 
 fn fingerprint(edge: &Edge) -> Result<EdgeFingerprint, TopologyResolutionError> {
@@ -173,6 +185,17 @@ fn fingerprint(edge: &Edge) -> Result<EdgeFingerprint, TopologyResolutionError> 
         ));
     }
 
+    let scaled_length = (total / QUANTUM).round();
+    if !scaled_length.is_finite()
+        || scaled_length < 0.0
+        || scaled_length > i64::MAX as f64
+    {
+        return Err(TopologyResolutionError::InvalidReference(
+            "edge length exceeds persistent fingerprint range".into(),
+        ));
+    }
+    let length_quanta = scaled_length as i64;
+
     let mut samples = [[0_i64; 3]; SAMPLE_COUNT];
     let mut segment_index = 0;
     for (sample_index, sample) in samples.iter_mut().enumerate() {
@@ -201,7 +224,7 @@ fn fingerprint(edge: &Edge) -> Result<EdgeFingerprint, TopologyResolutionError> 
     if reversed.as_slice() < samples.as_slice() {
         samples.reverse();
     }
-    Ok(EdgeFingerprint { samples })
+    Ok(EdgeFingerprint { samples, length_quanta })
 }
 
 #[cfg(test)]
@@ -223,6 +246,39 @@ mod tests {
         let resolved = resolve_edge_reference(&source, &cloned, &restored).unwrap();
         assert_eq!(fingerprint(edge).unwrap(), fingerprint(&resolved).unwrap());
         assert_ne!(edge.id(), resolved.id());
+    }
+
+    #[test]
+    fn edge_reference_v2_adds_length_discriminator_and_reads_legacy_v1() {
+        let solid = Solid::cube(DVec3::ZERO, DVec3::new(20.0, 30.0, 40.0));
+        let edge = solid.iter_edge().next().unwrap();
+        let source = FeatureId::new("extrude-main");
+        let current = capture_edge_reference(source.clone(), edge).unwrap();
+        assert!(current.persistent_name.starts_with(PREFIX_V2));
+
+        // Existing .rai documents with v1 names remain readable.
+        let encoded = current.persistent_name.strip_prefix(PREFIX_V2).unwrap();
+        let mut legacy: serde_json::Value = serde_json::from_str(encoded).unwrap();
+        legacy.as_object_mut().unwrap().remove("length_quanta");
+        let legacy_reference = TopologyReference {
+            source_feature: source.clone(),
+            kind: TopologyReferenceKind::Edge,
+            persistent_name: format!("{PREFIX_V1}{}", serde_json::to_string(&legacy).unwrap()),
+        };
+        assert!(resolve_edge_reference(&source, &solid, &legacy_reference).is_ok());
+
+        // A v2 reference is rejected when the candidate edge length changes,
+        // even if its sampled coordinates are close enough to pass point tolerance.
+        let mut wrong_length = current;
+        let mut fingerprint: serde_json::Value = serde_json::from_str(
+            wrong_length.persistent_name.strip_prefix(PREFIX_V2).unwrap()
+        ).unwrap();
+        fingerprint["length_quanta"] = serde_json::Value::from(1_i64);
+        wrong_length.persistent_name = format!("{PREFIX_V2}{}", serde_json::to_string(&fingerprint).unwrap());
+        assert!(matches!(
+            resolve_edge_reference(&source, &solid, &wrong_length),
+            Err(TopologyResolutionError::StaleReference(_))
+        ));
     }
 
     #[test]
