@@ -2903,13 +2903,13 @@ mod tests {
         let json = session.document.to_json().unwrap();
         let restored = CadDocument::from_json(&json).unwrap();
         assert!(matches!(
-            restored.features[&pocket.id].definition,
+            &restored.features[&pocket.id].definition,
             FeatureDefinition::Pocket { extent: PocketExtent::ThroughAll, .. }
         ));
-        session.undo().unwrap();
-        assert!((session.current_solid().unwrap().volume() - base.volume()).abs() < 1.0e-5);
-        session.redo().unwrap();
-        assert!((session.current_solid().unwrap().volume() - cut.volume()).abs() < 1.0e-5);
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - base.volume()).abs() < 1.0e-5);
+        let redone = session.redo().unwrap().unwrap();
+        assert!((redone.volume() - cut.volume()).abs() < 1.0e-5);
     }
 
     #[test]
