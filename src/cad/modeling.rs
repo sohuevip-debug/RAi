@@ -1783,17 +1783,25 @@ mod tests {
                 center: [30.0, 0.0], radius: ParameterValue::Scalar { value: 2.0, unit: ParameterUnit::Millimeter },
             },
         }], constraints: Vec::new() };
-        session.create_circular_pocket_pattern(circular_seed, 5.0, 4, [0.0, 0.0]).unwrap();
+        session.create_circular_pocket_pattern(circular_seed.clone(), 5.0, 4, [0.0, 0.0]).unwrap();
         let linear_seed = SketchDefinition { plane: SketchPlane::GlobalXy, entities: vec![SketchEntity {
             id: "linear-seed".into(), geometry: SketchEntityGeometry::Circle {
                 center: [-40.0, 40.0], radius: ParameterValue::Scalar { value: 2.0, unit: ParameterUnit::Millimeter },
             },
         }], constraints: Vec::new() };
-        let solid = session.create_linear_pocket_pattern(linear_seed, 5.0, 3, 15.0, [1.0, 0.0]).unwrap();
+        let solid = session.create_linear_pocket_pattern(linear_seed.clone(), 5.0, 3, 15.0, [1.0, 0.0]).unwrap();
         assert!(solid.is_valid());
         let graph = session.feature_dependency_graph().unwrap();
         assert!(graph.iter().any(|entry| entry.kind == "Circular Pattern"));
         assert!(graph.iter().any(|entry| entry.kind == "Linear Pattern" && entry.is_body_tip));
+
+        let mut reverse = NativeModelingSession::new();
+        reverse.create_rectangle_extrusion(RectExtrudeParameters { width: 120.0, height: 120.0, depth: 20.0 }).unwrap();
+        reverse.create_linear_pocket_pattern(linear_seed, 5.0, 3, 15.0, [1.0, 0.0]).unwrap();
+        let reverse_solid = reverse.create_circular_pocket_pattern(circular_seed, 5.0, 4, [0.0, 0.0]).unwrap();
+        assert!(reverse_solid.is_valid());
+        let reverse_graph = reverse.feature_dependency_graph().unwrap();
+        assert!(reverse_graph.iter().any(|entry| entry.kind == "Circular Pattern" && entry.is_body_tip));
     }
 
     #[test]
