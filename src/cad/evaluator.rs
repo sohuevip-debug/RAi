@@ -53,7 +53,7 @@ pub trait CadKernel {
         if !depth_mm.is_finite() || depth_mm <= 0.0 || depth_mm > 1.0e6 {
             return Err("Pocket 深度必须是有效的正毫米数值（0 < depth ≤ 1,000,000）。".into());
         }
-        let [minimum, maximum] = target.bounding_box();
+        let [_minimum, maximum] = target.bounding_box();
         let diagonal = (maximum.x - minimum.x).hypot(maximum.y - minimum.y).hypot(maximum.z - minimum.z);
         let tolerance = diagonal.abs().max(1.0) * 1.0e-8;
         if !diagonal.is_finite() || diagonal <= tolerance {
@@ -187,6 +187,7 @@ impl CadKernel for CadrumKernel {
         target: &Solid,
         sketch: &SketchDefinition,
         depth_mm: f64,
+        extent: PocketExtent,
     ) -> Result<Solid, String> {
         if !target.is_valid() {
             return Err("Pocket 目标不是有效的 OCCT B-Rep 实体。".into());
@@ -742,7 +743,7 @@ fn evaluate_circular_pocket_pattern(feature: &FeatureNode, inputs: &HashMap<Feat
     for index in 0..*count {
         let angle = std::f64::consts::TAU * index as f64 / *count as f64;
         let sketch = rotate_pattern_sketch(seed, *center, angle);
-        solid = kernel.pocket_sketch(&solid, &sketch, depth_mm).map_err(|error| format!("圆周阵列第 {} 个实例切除失败：{}", index + 1, error))?;
+        solid = kernel.pocket_sketch(&solid, &sketch, depth_mm, PocketExtent::Blind).map_err(|error| format!("圆周阵列第 {} 个实例切除失败：{}", index + 1, error))?;
     }
     Ok(FeatureOutput::Solid(solid))
 }
