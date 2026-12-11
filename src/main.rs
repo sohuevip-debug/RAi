@@ -4669,7 +4669,7 @@ impl eframe::App for RaiApp {
                                 ui.label(&plane.name);
                                 if let Some(attachment) = self.native_modeling.document.datum_plane_attachments.get(&plane.id) {
                                     ui.label(egui::RichText::new(format!(
-                                        "相对 {} · {:+.3} mm", attachment.parent_id, attachment.offset_mm
+                                        "相对 {} · {:+.3} mm · 角度 {:+.2}°", attachment.parent_id, attachment.offset_mm, attachment.rotation_degrees
                                     )).weak().size(10.0));
                                 } else {
                                     ui.label(egui::RichText::new("固定基准").weak().size(10.0));
