@@ -396,8 +396,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
             };
             if let FeatureOutput::Sketch(sketch) = &mut output {
                 if let SketchPlane::Datum(datum_id) = &sketch.plane {
-                    let datum = document.datum_planes.get(datum_id)
-                        .ok_or_else(|| format!("Sketch '{}' references missing Datum Plane '{}'.", feature_id.0, datum_id))?;
+                    let datum = document.resolved_datum_plane(datum_id)?;
                     sketch.plane = datum.sketch_plane();
                 }
             }
@@ -537,7 +536,7 @@ fn feature_fingerprint(
 ) -> Result<u64, String> {
     let datum_plane = match &feature.definition {
         FeatureDefinition::Sketch { sketch } => match &sketch.plane {
-            SketchPlane::Datum(id) => document.datum_planes.get(id),
+            SketchPlane::Datum(id) => Some(document.resolved_datum_plane(id)?),
             _ => None,
         },
         _ => None,
@@ -551,7 +550,7 @@ fn feature_fingerprint(
     )).map_err(|error| format!("无法生成特征缓存指纹：{error}"))?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     // Bump this whenever evaluator semantics or the OCCT adapter contract changes.
-    6u32.hash(&mut hasher);
+    7u32.hash(&mut hasher);
     definition.hash(&mut hasher);
     for dependency in feature.definition.dependencies() {
         dependency.hash(&mut hasher);
