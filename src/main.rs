@@ -898,6 +898,8 @@ struct RaiApp {
     edge_selection_mode: bool,
     face_selection_mode: bool,
     native_shell_thickness: f64,
+    native_shell_edit_feature_id: Option<String>,
+    native_shell_edit_thickness: f64,
     current_file: Option<PathBuf>,
     log: Vec<String>,
     status: String,
@@ -1011,6 +1013,8 @@ impl RaiApp {
             edge_selection_mode: false,
             face_selection_mode: false,
             native_shell_thickness: 2.0,
+            native_shell_edit_feature_id: None,
+            native_shell_edit_thickness: 2.0,
             current_file: None,
             log: vec!["RAi Rust CAD application started.".into()],
             status: "就绪".into(),
@@ -1533,6 +1537,7 @@ impl RaiApp {
         self.native_modifier_edit_feature_id = None;
         self.native_pocket_edit_feature_id = None;
         self.native_pattern_edit_feature_id = None;
+        self.native_shell_edit_feature_id = None;
         let selected_definition = self.native_modeling.document.features
             .get(&cad::FeatureId::new(feature_id.clone()))
             .map(|node| node.definition.clone());
@@ -1557,6 +1562,19 @@ impl RaiApp {
                             return;
                         }
                         Err(error) => { self.status = format!("载入线性阵列失败：{error}"); self.log(self.status.clone()); return; }
+                    }
+                }
+                cad::FeatureDefinition::Shell { .. } => {
+                    match self.native_modeling.shell_parameters(&cad::FeatureId::new(feature_id.clone())) {
+                        Ok((thickness, _faces)) => {
+                            self.native_shell_edit_thickness = thickness;
+                            self.native_shell_edit_feature_id = Some(feature_id.clone());
+                            self.show_native_modeler = true;
+                            self.status = "Shell 壁厚已载入；修改后将保留原始开口面引用并事务性重算下游特征".into();
+                            self.log(self.status.clone());
+                            return;
+                        }
+                        Err(error) => { self.status = format!("载入 Shell 参数失败：{error}"); self.log(self.status.clone()); return; }
                     }
                 }
                 cad::FeatureDefinition::CircularPocketPattern { .. } => {
@@ -4592,6 +4610,7 @@ impl eframe::App for RaiApp {
         let mut commit_native_feature_rename = false;
         let mut cancel_native_feature_rename = false;
         let mut commit_native_pattern_edit = false;
+        let mut commit_native_shell_edit = false;
         let mut cancel_native_pattern_edit = false;
         let mut delete_selected_native_terminal_feature = false;
         let mut commit_datum_plane_attachment: Option<String> = None;
@@ -4927,6 +4946,18 @@ impl eframe::App for RaiApp {
                             if ui.button("载入到建模编辑器").clicked() {
                                 load_selected_native_feature = true;
                             }
+                            if self.native_shell_edit_feature_id.as_deref() == Some(selected_id.as_str()) {
+                                ui.separator();
+                                ui.strong("Shell 抽壳参数编辑");
+                                ui.horizontal(|ui| {
+                                    ui.label("壁厚");
+                                    ui.add(egui::DragValue::new(&mut self.native_shell_edit_thickness)
+                                        .speed(0.1).range(-1.0e6..=1.0e6).suffix(" mm"));
+                                    if ui.button("更新并重算").clicked() { commit_native_shell_edit = true; }
+                                    if ui.button("取消").clicked() { self.native_shell_edit_feature_id = None; }
+                                });
+                                ui.label("正值外偏、负值内偏；开口面持久引用不变。若 OCCT 无法生成有效实体，整个修改会回滚。");
+                            }
                             let is_linear_pattern = matches!(&feature.definition, cad::FeatureDefinition::LinearPocketPattern { .. });
                             let is_circular_pattern = matches!(&feature.definition, cad::FeatureDefinition::CircularPocketPattern { .. });
                             if self.native_pattern_edit_feature_id.as_deref() == Some(selected_id.as_str()) && (is_linear_pattern || is_circular_pattern) {
@@ -5140,6 +5171,20 @@ impl eframe::App for RaiApp {
         }
         if commit_native_pattern_edit {
             self.commit_native_pattern_edit();
+        }
+        if commit_native_shell_edit {
+            if let Some(id) = self.native_shell_edit_feature_id.clone() {
+                match self.native_modeling.edit_shell_thickness(&cad::FeatureId::new(id.clone()), self.native_shell_edit_thickness) {
+                    Ok(solid) => {
+                        self.apply_native_solid(solid);
+                        self.current_file = None;
+                        self.native_selected_feature_id = Some(id);
+                        self.status = "Shell 壁厚已更新；下游特征完成事务性重算，可撤销恢复。".into();
+                    }
+                    Err(error) => self.status = format!("Shell 编辑失败，原模型保持不变：{error}"),
+                }
+                self.log(self.status.clone());
+            }
         }
         if cancel_native_pattern_edit {
             self.native_pattern_edit_feature_id = None;
