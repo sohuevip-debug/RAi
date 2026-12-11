@@ -259,8 +259,11 @@ impl NativeModelingSession {
         let target_id = self.document.bodies.get(&body_id)
             .and_then(|body| body.tip.clone()).ok_or("原生主体没有有效末端实体特征")?;
         let target_node = self.document.features.get(&target_id).ok_or("Pocket 目标特征不存在")?;
-        if !matches!(&target_node.definition, FeatureDefinition::Extrude { .. } | FeatureDefinition::Pocket { .. }) {
-            return Err("Pocket 只能串联在基础 Extrude 或前一个 Pocket 后；不能越过 Revolve/Fillet/Chamfer。".into());
+        if !matches!(&target_node.definition, FeatureDefinition::Extrude { .. } | FeatureDefinition::Pocket { .. })
+            || self.document.features.values().any(|node| matches!(
+                &node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. }
+            )) {
+            return Err("Pocket 只能串联在基础 Extrude 或前一个 Pocket 后；不能插入 Revolve/Fillet/Chamfer 修饰链。".into());
         }
         let before = self.document.clone();
         let result = (|| {
@@ -348,7 +351,9 @@ impl NativeModelingSession {
         let Some(tip) = self.document.bodies.get(&BodyId::new(BODY_ID)).and_then(|body| body.tip.as_ref()) else {
             return false;
         };
-        self.document.features.get(tip).is_some_and(|node| {
+        !self.document.features.values().any(|node| matches!(
+            &node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. }
+        )) && self.document.features.get(tip).is_some_and(|node| {
             matches!(&node.definition, FeatureDefinition::Extrude { .. } | FeatureDefinition::Pocket { .. })
         })
     }
