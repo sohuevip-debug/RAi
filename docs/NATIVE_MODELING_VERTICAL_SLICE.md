@@ -332,3 +332,13 @@ faces/edges, and fully associative reference geometry remain future work.
 - The desktop model-history panel displays a dedicated “构造几何” group and the number of Sketch consumers for each plane, including documents that contain construction planes before a solid Body exists.
 - Datum Plane create/update invalidation now targets only Sketches that reference the edited plane instead of marking every datum-based Sketch dirty. IDs and labels are bounded and reject control characters.
 - Datum Plane rows are currently read-only in the tree; selection, inline rename, attachment expressions, and topology-attached references remain follow-up work. No build or tests were run.
+
+
+### Parametric Datum Plane offsets and placed-plane Pocket
+
+- Added document-owned Datum Plane attachment records. An attached plane stores a parent Datum Plane ID and a signed offset in millimetres along the parent's positive normal; its in-plane axes are inherited from the parent.
+- Datum resolution is recursive, rejects missing parents, non-finite offsets, self-links, and cycles, and is persisted separately from the fixed-frame Datum Plane records. The new attachment collection is optional in JSON, preserving older document deserialization.
+- Parent edits invalidate Sketches on all attached descendants. Sketch cache fingerprints use the resolved world-space plane, so changes to any ancestor produce a cache miss and rebuild downstream OCCT geometry.
+- Added transactional create/update APIs for offset attachments. Attached planes cannot be edited as fixed world frames, and a parent cannot be deleted while another plane depends on it. The Feature Tree labels fixed versus offset planes and shows the parent and signed offset.
+- Pocket now builds its cutter from the Sketch plane's 3D frame and sends the cutter to OCCT for the Boolean cut. GlobalXY retains the previous top-face behavior; placed frames and Datum-backed Sketches cut inward along their negative normal, while canonical YZ/ZX planes cut along their positive normal.
+- Added regression tests for parent-driven attached-plane movement, offset editing, cycle rejection, JSON roundtrip, Undo/Redo, attached-plane Sketch extrusion, and placed-plane Pocket volume. These tests were added but not executed. No build was run.
