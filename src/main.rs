@@ -2205,7 +2205,7 @@ impl RaiApp {
 
     fn open_step(&mut self) {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("三维模型", &["step", "stp", "rvt", "rvm", "rwd", "nwd", "nwc", "vue", "glb", "ipt", "iam"])
+            .add_filter("三维模型", &["step", "stp", "rvt", "rvm", "rwd", "nwd", "nwc", "vue", "glb", "ipt", "iam", "sldprt", "sldasm"])
             .pick_file()
         else { return; };
         self.open_model_path(path);
@@ -2230,7 +2230,7 @@ impl RaiApp {
         }
         self.current_file = Some(path.clone());
         let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
-        if extension == "rvt" || extension == "rvm" || extension == "nwd" || extension == "nwc" || extension == "vue" || extension == "glb" || extension == "ipt" || extension == "iam" {
+        if extension == "rvt" || extension == "rvm" || extension == "nwd" || extension == "nwc" || extension == "vue" || extension == "glb" || extension == "ipt" || extension == "iam" || extension == "sldprt" || extension == "sldasm" {
             self.open_interchange(path);
             return;
         }
@@ -2401,6 +2401,9 @@ impl RaiApp {
                     } else if extension == "glb" || extension == "gltf" {
                         cad_ir::adapters::gltf::import_gltf_file(&worker_path)
                             .map_err(|error| format!("glTF/GLB 导入失败：{error}"))?
+                    } else if extension == "sldprt" || extension == "sldasm" {
+                        cad_ir::adapters::solidworks::import_solidworks_file(&worker_path)
+                            .map_err(|error| format!("SolidWorks 导入失败：{error}"))?
                     } else {
                         return Err(format!("暂不支持的交换格式：.{extension}"));
                     };
