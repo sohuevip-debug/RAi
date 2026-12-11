@@ -129,3 +129,11 @@ The original domain foundation has since been connected to the first native mode
 - AI workspace now provides plan generation → isolated OCCT B-Rep preview → explicit Apply. Preview shows actual kernel volume and bounding box, and does not mutate the active native document.
 - Apply checks the source document revision, re-executes through NativeModelingSession transaction, and updates the viewport only after success.
 - Focused command tests added; not run. No build/test/workflow run.
+
+
+## AI native circular extrusion extension (2026-12-11)
+
+- Added a generic typed `CreateSketchExtrusion` command that routes arbitrary supported SketchDefinition profiles through the existing native modeling transaction.
+- Added a first circular-extrusion AI intent: cylinder prompts accept explicit radius or diameter and extrusion depth, with mm/cm/m units or a declared global unit.
+- The planner builds an exact circle sketch and a native sketch-extrusion command; volume is analytically estimated, while actual acceptance still requires isolated OCCT B-Rep preview and explicit Apply.
+- Added focused parser/command-plan regression tests. They have not been executed; no build or test was run.
