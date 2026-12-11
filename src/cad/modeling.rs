@@ -1989,6 +1989,14 @@ mod tests {
         assert!(session.document.features[&pattern_id].suppressed);
         assert!(session.redo().unwrap().unwrap().is_valid());
         assert!(!session.document.features[&pattern_id].suppressed);
+
+        session.set_terminal_pattern_suppressed(true).unwrap();
+        let deletion = session.plan_feature_cascade_delete(&pattern_id).unwrap();
+        assert!(deletion.removal_order.contains(&pattern_id));
+        assert!(deletion.removal_order.contains(&FeatureId::new("linear-pattern-sketch")));
+        let remaining = session.delete_feature_cascade(&pattern_id).unwrap().unwrap();
+        assert!(remaining.is_valid());
+        assert!(!session.document.features.contains_key(&pattern_id));
     }
 
     #[test]
