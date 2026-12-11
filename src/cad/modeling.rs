@@ -719,7 +719,7 @@ impl NativeModelingSession {
             visited_modifiers += 1;
         }
         let modifier_count = self.document.features.values().filter(|node| {
-            matches!(node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. })
+            matches!(&node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. })
         }).count();
         if visited_modifiers != modifier_count {
             return Err("Fillet/Chamfer 必须依次引用前一个实体特征，不能形成断链或分叉。".into());
@@ -1371,6 +1371,19 @@ mod tests {
 
         std::fs::remove_file(rai_path).unwrap();
         std::fs::remove_file(step_path).unwrap();
+    }
+
+    #[test]
+    fn native_modifier_feature_ids_allow_repeated_fillet_and_chamfer() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        session.create_fillet(&[0], 2.0).unwrap();
+        assert_eq!(session.next_modifier_feature_id(FILLET_ID).0, "fillet-main-2");
+        session.create_chamfer(&[0], 1.0).unwrap();
+        assert_eq!(session.next_modifier_feature_id(CHAMFER_ID).0, "chamfer-main-2");
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref().unwrap().0, CHAMFER_ID);
+        assert_eq!(session.document.features.len(), 4);
+        session.validate_supported_document().unwrap();
     }
 
     #[test]
