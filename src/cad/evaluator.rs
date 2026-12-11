@@ -811,6 +811,25 @@ mod tests {
 
 
     #[test]
+    fn loft_kernel_builds_valid_solid_from_positioned_sketch_sections() {
+        let square = |half: f64| SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![
+                SketchEntity { id: "p0".into(), geometry: SketchEntityGeometry::Line { start: [-half, -half], end: [half, -half] } },
+                SketchEntity { id: "p1".into(), geometry: SketchEntityGeometry::Line { start: [half, -half], end: [half, half] } },
+                SketchEntity { id: "p2".into(), geometry: SketchEntityGeometry::Line { start: [half, half], end: [-half, half] } },
+                SketchEntity { id: "p3".into(), geometry: SketchEntityGeometry::Line { start: [-half, half], end: [-half, -half] } },
+            ],
+            constraints: Vec::new(),
+        };
+        let sections = vec![square(5.0), square(3.0), square(1.5)];
+        let offsets = vec![[0.0, 0.0, 0.0], [0.0, 0.0, 5.0], [0.0, 0.0, 10.0]];
+        let solid = CadrumKernel.loft_sketches(&sections, &offsets, false).unwrap();
+        assert!(solid.is_valid());
+        assert!(solid.volume().is_finite() && solid.volume() > 0.0);
+    }
+
+    #[test]
     fn sweep_kernel_builds_valid_solid_from_closed_profile_and_ordered_polyline() {
         let profile = SketchDefinition {
             plane: SketchPlane::GlobalXy,
