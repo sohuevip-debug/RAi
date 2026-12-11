@@ -1040,8 +1040,8 @@ mod tests {
         assert!(solid.is_valid());
         assert!((solid.volume() - 960.0).abs() < 1.0e-6);
         let [minimum, maximum] = solid.bounding_box();
-        assert!(minimum.x < 10.0 && maximum.x > 10.0);
-        assert!(minimum.y < 20.0 && maximum.y > 20.0);
+        assert!(minimum.x <= 10.0 + 1.0e-6 && maximum.x > 16.0);
+        assert!(minimum.y <= 20.0 + 1.0e-6 && maximum.y > 26.0);
         assert!(minimum.z >= 30.0 - 1.0e-6 && maximum.z >= 38.0 - 1.0e-6);
     }
 
