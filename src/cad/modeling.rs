@@ -880,7 +880,8 @@ impl NativeModelingSession {
                 | FeatureDefinition::Pocket { .. }
                 | FeatureDefinition::Boolean { .. }
                 | FeatureDefinition::Fillet { .. }
-                | FeatureDefinition::Chamfer { .. }) {
+                | FeatureDefinition::Chamfer { .. }
+                | FeatureDefinition::Shell { .. }) {
             return Err("Pocket 必须串联在当前主 Body 的有效实体特征之后。".into());
         }
         let before = self.document.clone();
@@ -1242,6 +1243,22 @@ impl NativeModelingSession {
         }
     }
 
+    pub fn create_shell_from_references(&mut self, faces: &[TopologyReference], thickness_mm: f64) -> Result<Solid, String> {
+        if !thickness_mm.is_finite() || thickness_mm.abs() <= 1.0e-9 || thickness_mm.abs() > 1.0e6 { return Err("Shell 壁厚必须是非零有限毫米数值。".into()); }
+        self.validate_supported_document()?; self.validate_modifier_face_references(faces)?;
+        let before = self.document.clone();
+        let result = (|| {
+            let body_id = BodyId::new(BODY_ID);
+            let source = self.document.bodies.get(&body_id).and_then(|body| body.tip.clone()).ok_or("原生主体没有末端实体特征")?;
+            let id = self.next_modifier_feature_id("shell-main");
+            self.document.features.insert(id.clone(), FeatureNode { id: id.clone(), body: body_id.clone(), name: format!("抽壳（{thickness_mm:.3} mm）"), definition: FeatureDefinition::Shell { source, thickness: ParameterValue::Scalar { value: thickness_mm, unit: ParameterUnit::Millimeter }, faces: faces.to_vec() }, suppressed: false, state: FeatureState::Dirty, last_error: None });
+            self.document.bodies.get_mut(&body_id).ok_or("原生文档缺少主体 Body")?.tip = Some(id);
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|e| e.to_string())?; self.validate_supported_document()?; self.rebuild_current_solid()
+        })();
+        match result { Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }, Err(error) => { self.document = before; Err(error) } }
+    }
+
     /// Edit one feature through the shared multi-feature transaction path.
     pub fn edit_feature_definition(
         &mut self,
@@ -1538,7 +1555,8 @@ impl NativeModelingSession {
                 FeatureDefinition::LinearPocketPattern { target, .. }
                 | FeatureDefinition::CircularPocketPattern { target, .. } => Some(target.clone()),
                 FeatureDefinition::Fillet { source, .. }
-                | FeatureDefinition::Chamfer { source, .. } => Some(source.clone()),
+                | FeatureDefinition::Chamfer { source, .. }
+                | FeatureDefinition::Shell { source, .. } => Some(source.clone()),
                 _ => None,
             }
         };
@@ -1789,6 +1807,16 @@ impl NativeModelingSession {
             FeatureDefinition::Loft { .. } => "Loft",
             FeatureDefinition::Boolean { .. } => "Boolean",
         }
+    }
+
+fn validate_modifier_face_references(&self, faces: &[TopologyReference]) -> Result<(), String> {
+        use std::collections::HashSet;
+        if faces.is_empty() { return Err("请至少选择一个原生实体面作为 Shell 开口。".into()); }
+        let body = self.document.bodies.get(&BodyId::new(BODY_ID)).ok_or("原生文档缺少主体 Body")?;
+        let tip = body.tip.as_ref().ok_or("原生主体没有末端实体特征")?;
+        let mut unique = HashSet::with_capacity(faces.len());
+        for face in faces { if face.kind != TopologyReferenceKind::Face || &face.source_feature != tip { return Err("面引用类型或来源特征与当前 Body 末端不匹配。".into()); } if !unique.insert(face.persistent_name.as_str()) { return Err("Shell 面选择包含重复引用。".into()); } }
+        Ok(())
     }
 
 fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Result<(), String> {
@@ -2280,6 +2308,13 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
                         _ => return Err("Fillet 半径必须是有效的正毫米数值。".into()),
                     }
                 }
+                FeatureDefinition::Shell { source, thickness, faces } => {
+                    if self.document.features.get(source).is_none_or(|node| node.body != primary_body.id) { return Err("Shell 必须引用主 Body 的前一步实体。".into()); }
+                    if faces.is_empty() { return Err("Shell 至少需要一个开口面。".into()); }
+                    let mut unique = std::collections::HashSet::new();
+                    if faces.iter().any(|face| face.kind != TopologyReferenceKind::Face || &face.source_feature != source || !unique.insert(face.persistent_name.as_str())) { return Err("Shell 面引用必须唯一且来自其直接上游实体。".into()); }
+                    match thickness { ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && value.abs() > 1.0e-9 => {}, _ => return Err("Shell 壁厚必须是非零毫米数值。".into()) }
+                }
                 FeatureDefinition::Chamfer { source, distance, edges } => {
                     if self.document.features.get(source).is_none_or(|node| node.body != primary_body.id) {
                         return Err("Chamfer 必须引用主 Body 的前一步实体。".into());
@@ -2328,9 +2363,10 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
             &node.definition, FeatureDefinition::Pocket { .. }
         ));
         let has_modifier = self.document.features.values().any(|node| matches!(
-            &node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. }
+            &node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. }
         ));
-        if has_boolean || (has_pocket && has_modifier) {
+        let has_shell = self.document.features.values().any(|node| matches!(&node.definition, FeatureDefinition::Shell { .. }));
+        if has_boolean || (has_pocket && has_modifier) || has_shell {
             return self.validate_boolean_document();
         }
         if self.document.features.is_empty() && self.document.bodies.is_empty() { return Ok(()); }
