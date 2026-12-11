@@ -1,0 +1,33 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LengthUnit { Millimeter, Centimeter, Meter }
+
+impl LengthUnit {
+    pub fn to_mm(self, value: f64) -> f64 {
+        match self { Self::Millimeter => value, Self::Centimeter => value * 10.0, Self::Meter => value * 1000.0 }
+    }
+    pub fn symbol(self) -> &'static str {
+        match self { Self::Millimeter => "mm", Self::Centimeter => "cm", Self::Meter => "m" }
+    }
+    pub(crate) fn parse_suffix(value: &str) -> Option<Self> {
+        let value = value.trim_start().to_ascii_lowercase();
+        if value.starts_with("mm") || value.starts_with("毫米") { Some(Self::Millimeter) }
+        else if value.starts_with("cm") || value.starts_with("厘米") { Some(Self::Centimeter) }
+        else if value.starts_with('m') || value.starts_with("米") { Some(Self::Meter) }
+        else { None }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ModelingIntent {
+    RectangularExtrusion { width_mm: f64, height_mm: f64, depth_mm: f64 },
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelingRequest {
+    pub source_text: String,
+    pub intent: ModelingIntent,
+    pub assumptions: Vec<String>,
+}

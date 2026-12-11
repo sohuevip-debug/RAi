@@ -1,5 +1,6 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+pub mod ai;
 pub mod cad;
 use cad::modeling::{NativeModelingSession, RectExtrudeParameters};
 use cad::feature::TopologyReference;
@@ -920,6 +921,9 @@ struct RaiApp {
     walk_mode: bool,
     walk_speed: f32,
     show_ai_workspace: bool,
+    ai_prompt: String,
+    ai_plan: Option<ai::FeaturePlan>,
+    ai_plan_error: Option<String>,
     show_native_modeler: bool,
     native_modeling: NativeModelingSession,
     native_parameters: RectExtrudeParameters,
@@ -1005,6 +1009,9 @@ impl RaiApp {
             walk_mode: false,
             walk_speed: 1800.0,
             show_ai_workspace: false,
+            ai_prompt: String::new(),
+            ai_plan: None,
+            ai_plan_error: None,
             show_native_modeler: false,
             native_modeling: NativeModelingSession::new(),
             native_parameters: RectExtrudeParameters::default(),
@@ -4136,34 +4143,71 @@ impl eframe::App for RaiApp {
         }
 
         if self.show_ai_workspace {
-            egui::Window::new("AI 建模工作台 · 规划预览")
+            let mut parse_plan = false;
+            let mut load_plan = false;
+            egui::Window::new("AI 建模工作台 · 计划预览")
                 .open(&mut self.show_ai_workspace)
-                .default_size([560.0, 430.0])
+                .default_size([650.0, 560.0])
                 .resizable(true)
                 .show(ui.ctx(), |ui| {
-                    ui.heading("从自然语言到可验证的 CAD 几何");
-                    ui.label(egui::RichText::new("当前为入口与交互规划预览，尚未连接模型服务，不会修改当前模型。").weak());
-                    ui.separator();
-                    ui.strong("建议的工作流程");
-                    for (step, title, detail) in [
-                        ("01", "描述需求", "输入零件用途、关键尺寸、约束、材料与设计标准。"),
-                        ("02", "生成建模计划", "AI 将需求拆解为参数、特征树和可检查的建模步骤。"),
-                        ("03", "预览与校验", "先生成独立预览，检查尺寸、约束、实体有效性与单位。"),
-                        ("04", "确认后写入", "用户确认后才将特征和几何加入当前 CAD 文档，支持撤销。"),
-                    ] {
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(step).monospace().strong().color(Color32::from_rgb(112, 177, 235)));
-                            ui.vertical(|ui| { ui.strong(title); ui.label(detail); });
-                        });
-                        ui.add_space(5.0);
+                    ui.heading("自然语言需求 → 类型化 CAD 特征计划");
+                    ui.label(egui::RichText::new("当前启用本地、确定性的计划解析器；尚未连接云端/本地大模型。解析结果不会自动修改模型。").weak());
+                    ui.label("支持范围：矩形拉伸 / 长方体。请明确写出每个尺寸及单位。");
+                    ui.add(egui::TextEdit::multiline(&mut self.ai_prompt)
+                        .hint_text("例如：长方体 宽=80mm 高=55mm 深=35mm\n或：box width=8cm height=55mm depth=0.035m")
+                        .desired_rows(4).desired_width(f32::INFINITY));
+                    ui.horizontal(|ui| {
+                        if ui.button("解析并生成计划").clicked() { parse_plan = true; }
+                        if ui.button("清空").clicked() {
+                            self.ai_prompt.clear(); self.ai_plan = None; self.ai_plan_error = None;
+                        }
+                    });
+                    if let Some(error) = &self.ai_plan_error {
+                        ui.colored_label(Color32::from_rgb(230, 120, 105), error);
+                    }
+                    if let Some(plan) = &self.ai_plan {
+                        ui.separator();
+                        ui.strong("计划摘要");
+                        match &plan.request.intent {
+                            ai::ModelingIntent::RectangularExtrusion { width_mm, height_mm, depth_mm } => {
+                                egui::Grid::new("rai_ai_plan_dimensions").striped(true).show(ui, |ui| {
+                                    ui.label("宽度"); ui.monospace(format!("{width_mm:.3} mm")); ui.end_row();
+                                    ui.label("高度"); ui.monospace(format!("{height_mm:.3} mm")); ui.end_row();
+                                    ui.label("拉伸深度"); ui.monospace(format!("{depth_mm:.3} mm")); ui.end_row();
+                                    ui.label("理论体积"); ui.monospace(format!("{:.3} mm³", plan.volume_mm3)); ui.end_row();
+                                });
+                            }
+                        }
+                        ui.strong("拟执行特征步骤");
+                        for (index, step) in plan.feature_steps.iter().enumerate() { ui.label(format!("{}. {step}", index + 1)); }
+                        ui.strong("显式假设与边界");
+                        for assumption in &plan.request.assumptions { ui.label(format!("• {assumption}")); }
+                        if ui.button("载入参数到原生建模器（仍需手动创建）").clicked() { load_plan = true; }
+                    } else {
+                        ui.separator();
+                        ui.label("尚无计划。缺少尺寸、单位或不支持的意图都会明确报错，不会猜测。");
                     }
                     ui.separator();
-                    ui.strong("系统边界");
-                    ui.label("AI 负责意图理解、参数提取与特征计划；CAD 几何内核负责精确建模、拓扑检查和几何运算。AI 不直接改写 OCCT 内部对象。");
-                    ui.label("模型服务、提示词、工具调用、生成历史与权限确认均由 RAi 独立模块管理，不放入 cad-IR 或 cadrum。");
-                    ui.add_space(8.0);
-                    ui.label(egui::RichText::new("状态：规划阶段 · 未启用生成服务").color(Color32::from_rgb(210, 170, 100)));
+                    ui.label(egui::RichText::new("安全边界：解析器只生成声明式计划；不执行生成代码、不访问 OCCT 指针、不直接写入活动文档。后续几何创建仍走 RAi 原生建模命令及其校验/撤销流程。").weak().size(11.0));
                 });
+            if parse_plan {
+                match ai::plan_from_text(&self.ai_prompt) {
+                    Ok(plan) => { self.ai_plan = Some(plan); self.ai_plan_error = None; self.log("AI 计划解析完成：生成一个待确认的矩形拉伸计划。"); }
+                    Err(error) => { self.ai_plan = None; self.ai_plan_error = Some(error.to_string()); }
+                }
+            }
+            if load_plan {
+                if let Some(plan) = &self.ai_plan {
+                    match &plan.request.intent {
+                        ai::ModelingIntent::RectangularExtrusion { width_mm, height_mm, depth_mm } => {
+                            self.native_parameters = RectExtrudeParameters { width: *width_mm, height: *height_mm, depth: *depth_mm };
+                            self.show_native_modeler = true;
+                            self.show_ai_workspace = false;
+                            self.status = "AI 计划参数已载入原生建模器；请检查后手动创建。".into();
+                        }
+                    }
+                }
+            }
         }
         if self.show_console {
             egui::Panel::bottom("console").default_size(118.0).resizable(true).show(ui, |ui| {                ui.horizontal(|ui| {

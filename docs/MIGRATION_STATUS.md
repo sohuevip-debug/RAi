@@ -110,3 +110,13 @@ The original domain foundation has since been connected to the first native mode
 - Added native STEP export through cadrum's STEP writer and a Part 21 header regression test (not executed).
 - Made undo/redo transactional: candidate feature snapshots are rebuilt before the active document or history stacks are mutated. Added failure-path tests (not executed).
 - Build and tests remain intentionally unrun; no workflow was created.
+
+
+## AI plan-only vertical slice (2026-12-11)
+
+- Added RAi-side src/ai/request.rs typed request and explicit length-unit contracts.
+- Added src/ai/planner.rs strict local parser for rectangular-extrusion prompts in Chinese/English; dimensions require explicit mm/cm/m units and are normalized to millimetres.
+- Added typed RectangularExtrusion intent, declarative feature steps, volume estimate, and explicit assumptions.
+- Replaced the static AI workspace placeholder with prompt entry, plan generation, dimensions/steps/assumptions review, validation errors, and a non-mutating parameter handoff to the native modeling editor.
+- No model provider, generated-code execution, OCCT direct access, or automatic model mutation was introduced. The user must still review and invoke the native CAD command.
+- Added focused parser tests; not run. No build/test/workflow was run.

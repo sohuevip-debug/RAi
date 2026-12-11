@@ -6,7 +6,7 @@ The complete platform architecture, including Feature Tree, sketch solver, unifi
 
 AI should help create editable CAD geometry from engineering intent, not merely produce a mesh or an image. The AI workflow must remain subordinate to the CAD document, geometry kernel, validation, and user approval.
 
-The current ribbon entry and desktop window are a planning preview only. There is no connected model provider, prompt submission, model generation, or automatic document modification.
+The current ribbon entry now has a plan-only vertical slice. A strict local parser accepts explicit rectangular-extrusion prompts, extracts dimensions with explicit units, normalizes to millimetres, validates ranges, and displays a declarative feature plan. No cloud/local LLM provider is connected. The user may hand reviewed parameters to the native modeling editor; geometry is still created only by the existing explicit CAD command.
 
 ## User entry
 
@@ -51,8 +51,8 @@ This is a proposed boundary, not a commitment to create all files immediately.
 
 ## MVP sequence
 
-1. **Entry shell** — complete the ribbon/window shell and establish the request/context/plan/preview layout. Current status: planning preview only.
-2. **Plan-only mode** — accept a user request and return a typed plan without creating geometry. Add schema validation and visible assumptions.
+1. **Entry shell** — complete the ribbon/window shell and establish the request/context/plan/preview layout. Complete.
+2. **Plan-only mode** — typed request and deterministic local prompt grammar for rectangular extrusion; explicit units, range validation, visible assumptions, and parameter handoff to the native modeling editor. Implemented as a narrow MVP; no LLM provider is connected.
 3. **Deterministic primitive operations** — implement only operations whose cadrum/OCCT support and validation have been verified. Start with simple solids and explicit dimensions.
 4. **Feature operations** — add sketch/extrusion/revolution and Boolean workflows only after their parameter and topology semantics are defined.
 5. **Transactional apply** — add preview diff, explicit approval, rollback, and undo/history.
