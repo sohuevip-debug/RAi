@@ -39,6 +39,9 @@ pub struct CadDocument {
     pub name: String,
     pub revision: u64,
     pub length_unit: CadLengthUnit,
+    /// Named parameter expressions, evaluated in dependency order during recompute.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parameters: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub datum_planes: BTreeMap<String, DatumPlane>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -88,6 +91,7 @@ impl CadDocument {
             name: name.into(),
             revision: 0,
             length_unit,
+            parameters: BTreeMap::new(),
             datum_planes: BTreeMap::new(),
             datum_plane_attachments: BTreeMap::new(),
             bodies: BTreeMap::new(),
@@ -114,6 +118,29 @@ impl CadDocument {
         })?;
         document.validate()?;
         Ok(document)
+    }
+
+    /// Evaluate named parameters in dependency order. Forward references are
+    /// supported; unresolved references and cycles fail deterministically.
+    pub fn resolved_parameters(&self) -> Result<BTreeMap<String, f64>, String> {
+        let mut pending = self.parameters.clone();
+        let mut resolved = BTreeMap::new();
+        while !pending.is_empty() {
+            let before = pending.len();
+            let keys: Vec<String> = pending.keys().cloned().collect();
+            for key in keys {
+                let source = pending.get(&key).expect("key collected from map");
+                if let Ok(value) = super::expression::evaluate(source, &resolved) {
+                    resolved.insert(key.clone(), value);
+                    pending.remove(&key);
+                }
+            }
+            if pending.len() == before {
+                let names = pending.keys().cloned().collect::<Vec<_>>().join(", ");
+                return Err(format!("参数表达式存在未知引用或循环依赖：{names}"));
+            }
+        }
+        Ok(resolved)
     }
 
     /// Resolve a Datum Plane through its attachment chain into a world-space frame.
@@ -175,6 +202,15 @@ impl CadDocument {
         if self.id.trim().is_empty() || self.name.trim().is_empty() {
             return Err(fail("DOCUMENT_IDENTITY_INVALID", "Document ID and name must not be empty.".into()));
         }
+        for (name, expression) in &self.parameters {
+            if name.trim().is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return Err(fail("PARAMETER_NAME_INVALID", format!("Invalid parameter name '{}'.", name)));
+            }
+            if expression.trim().is_empty() {
+                return Err(fail("PARAMETER_EXPRESSION_EMPTY", format!("Parameter '{}' has an empty expression.", name)));
+            }
+        }
+        self.resolved_parameters().map_err(|message| fail("PARAMETER_EXPRESSION_INVALID", message))?;
         for (id, plane) in &self.datum_planes {
             if id != &plane.id {
                 return Err(fail("DATUM_PLANE_ID_MISMATCH", format!("Datum Plane map key '{}' does not match its ID '{}'.", id, plane.id)));
