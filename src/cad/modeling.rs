@@ -1387,6 +1387,53 @@ mod tests {
     }
 
     #[test]
+    fn validator_accepts_serial_same_kind_modifiers_and_rejects_branches() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        session.create_fillet(&[0], 2.0).unwrap();
+
+        let first = session.document.features[&FeatureId::new(FILLET_ID)].clone();
+        let FeatureDefinition::Fillet { radius, mut edges, .. } = first.definition else {
+            panic!("expected first Fillet feature");
+        };
+        for reference in &mut edges {
+            reference.source_feature = first.id.clone();
+        }
+        let second_id = FeatureId::new("fillet-main-2");
+        session.document.features.insert(second_id.clone(), FeatureNode {
+            id: second_id.clone(),
+            body: first.body.clone(),
+            name: "第二个圆角".into(),
+            definition: FeatureDefinition::Fillet {
+                source: first.id.clone(),
+                radius,
+                edges: edges.clone(),
+            },
+            suppressed: false,
+            state: FeatureState::UpToDate,
+            last_error: None,
+        });
+        session.document.bodies.get_mut(&BodyId::new(BODY_ID)).unwrap().tip = Some(second_id);
+        session.validate_supported_document().unwrap();
+
+        let branch_id = FeatureId::new("fillet-branch");
+        session.document.features.insert(branch_id.clone(), FeatureNode {
+            id: branch_id.clone(),
+            body: first.body,
+            name: "非法分支圆角".into(),
+            definition: FeatureDefinition::Fillet {
+                source: first.id,
+                radius,
+                edges,
+            },
+            suppressed: false,
+            state: FeatureState::UpToDate,
+            last_error: None,
+        });
+        assert!(session.validate_supported_document().is_err());
+    }
+
+    #[test]
     fn native_fillet_rejects_invalid_selection_and_rolls_back() {
         let mut session = NativeModelingSession::new();
         session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
