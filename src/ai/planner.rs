@@ -927,6 +927,20 @@ mod tests {
     }
 
     #[test]
+    fn loft_parser_converts_units_and_supports_signed_global_z_offsets() {
+        let plan = plan_from_text("Loft 直纹 section1width=4cm section1height=3cm section1z=-1cm section2width=2cm section2height=1cm section2z=2cm").unwrap();
+        let ModelingIntent::LoftedRectangularSections { sections, ruled } = plan.request.intent else { panic!("expected Loft intent"); };
+        assert!(ruled);
+        assert_eq!(sections[0].width_mm, 40.0);
+        assert_eq!(sections[0].z_mm, -10.0);
+        assert_eq!(sections[1].z_mm, 20.0);
+        assert!(matches!(
+            plan_from_text("放样 截面1宽=40mm 截面1宽=45mm 截面1高=30mm 截面1Z=0mm 截面2宽=25mm 截面2高=20mm 截面2Z=30mm"),
+            Err(PlanError::UnsupportedIntent)
+        ));
+    }
+
+    #[test]
     fn parses_linear_hole_pattern_into_one_native_pattern_feature() {
         let plan = plan_from_text("长方体 宽=100mm 高=80mm 深=30mm 线性孔阵列 数量=4 间距=20mm 方向=X 起点X=-30mm 起点Y=0mm 孔半径=4mm 孔深=12mm").unwrap();
         let ModelingIntent::RectangularExtrusionWithMultiplePockets { pockets, .. } = &plan.request.intent else { panic!("expected typed linear pattern parameters"); };
