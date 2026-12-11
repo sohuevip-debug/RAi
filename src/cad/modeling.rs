@@ -504,12 +504,10 @@ impl NativeModelingSession {
         validate_depth(tool_depth_mm)?;
         evaluate_profile(&tool_sketch)?;
         self.validate_supported_document()?;
-        if self.document.bodies.len() != 1
-            || self.document.features.values().any(|node| matches!(
-                &node.definition, FeatureDefinition::Boolean { .. }
-            ))
+        if self.document.bodies.is_empty()
+            || !self.document.bodies.contains_key(&BodyId::new(BODY_ID))
         {
-            return Err("当前 Boolean 创建命令要求一个尚未包含 Boolean 的主 Body。".into());
+            return Err("Boolean 创建命令需要已有的主 Body。".into());
         }
 
         let before = self.document.clone();
@@ -1821,35 +1819,75 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
 
     fn validate_boolean_document(&self) -> Result<(), String> {
         self.document.validate().map_err(|error| error.to_string())?;
-        let boolean_nodes: Vec<_> = self.document.features.values().filter(|node| {
+        let primary_body = self.document.bodies.get(&BodyId::new(BODY_ID))
+            .ok_or("Boolean 主 Body 不存在")?;
+        let mut boolean_nodes: Vec<_> = self.document.features.values().filter(|node| {
             matches!(&node.definition, FeatureDefinition::Boolean { .. })
         }).collect();
-        if boolean_nodes.len() != 1 {
-            return Err("当前 Boolean 建模闭环要求恰好一个 Boolean 特征。".into());
+        if boolean_nodes.is_empty() {
+            return Err("Boolean 文档至少需要一个 Boolean 特征。".into());
         }
-        let boolean = boolean_nodes[0];
-        let FeatureDefinition::Boolean { target, tool, .. } = &boolean.definition else { unreachable!() };
-        let target_node = self.document.features.get(target).ok_or("Boolean 目标特征不存在")?;
-        let tool_node = self.document.features.get(tool).ok_or("Boolean 工具体征不存在")?;
-        if target_node.body != boolean.body || tool_node.body == boolean.body {
-            return Err("Boolean 目标必须属于主 Body，工具必须属于独立工具 Body。".into());
+        if self.document.bodies.len() != boolean_nodes.len() + 1 {
+            return Err("每个 Boolean 操作必须对应一个独立工具 Body，且只能有一个主 Body。".into());
         }
-        let target_body = self.document.bodies.get(&boolean.body).ok_or("Boolean 主 Body 不存在")?;
-        if target_body.tip.as_ref() != Some(&boolean.id) {
-            return Err("Boolean 必须是主 Body 的末端特征。".into());
+
+        // Follow the primary body's target chain rather than relying on HashMap order.
+        let mut chain_tip = match &boolean_nodes[0].definition {
+            FeatureDefinition::Boolean { target, .. } => target.clone(),
+            _ => unreachable!(),
+        };
+        let mut visited = std::collections::HashSet::new();
+        let mut used_tools = std::collections::HashSet::new();
+        loop {
+            let next: Vec<_> = boolean_nodes.iter().copied().filter(|node| {
+                matches!(&node.definition, FeatureDefinition::Boolean { target, .. } if target == &chain_tip)
+            }).collect();
+            if next.len() > 1 {
+                return Err("Boolean 历史不能分叉；每次操作必须作用于上一个 Boolean 结果。".into());
+            }
+            let Some(boolean) = next.first().copied() else { break; };
+            if !visited.insert(boolean.id.clone()) {
+                return Err("Boolean 历史存在循环依赖。".into());
+            }
+            let FeatureDefinition::Boolean { target, tool, .. } = &boolean.definition else { unreachable!() };
+            let target_node = self.document.features.get(target).ok_or("Boolean 目标特征不存在")?;
+            let tool_node = self.document.features.get(tool).ok_or("Boolean 工具体征不存在")?;
+            if boolean.body != primary_body.id || target_node.body != primary_body.id
+                || tool_node.body == primary_body.id || !used_tools.insert(tool_node.body.clone())
+            {
+                return Err("Boolean 目标必须属于主 Body；每个工具必须属于独立且唯一的工具 Body。".into());
+            }
+            let tool_body = self.document.bodies.get(&tool_node.body).ok_or("Boolean 工具 Body 不存在")?;
+            if tool_body.tip.is_some() {
+                return Err("Boolean 工具 Body 不应作为独立最终实体输出。".into());
+            }
+            if !matches!(&tool_node.definition, FeatureDefinition::Extrude { .. }) {
+                return Err("Boolean 工具体必须由原生 Extrude 特征生成。".into());
+            }
+            let FeatureDefinition::Extrude { profile, .. } = &tool_node.definition else { unreachable!() };
+            let profile_node = self.document.features.get(profile).ok_or("Boolean 工具草图不存在")?;
+            if profile_node.body != tool_body.id
+                || !matches!(&profile_node.definition, FeatureDefinition::Sketch { .. })
+            {
+                return Err("Boolean 工具体必须引用同一工具 Body 内的 Sketch。".into());
+            }
+            if boolean.suppressed || tool_node.suppressed || profile_node.suppressed {
+                return Err("当前 Boolean 历史暂不支持抑制特征。".into());
+            }
+            chain_tip = boolean.id.clone();
         }
-        let tool_body = self.document.bodies.get(&tool_node.body).ok_or("Boolean 工具 Body 不存在")?;
-        if tool_body.tip.is_some() {
-            return Err("Boolean 工具 Body 不应作为独立最终实体输出。".into());
+        if visited.len() != boolean_nodes.len() {
+            return Err("所有 Boolean 特征必须形成从主实体末端开始的连续单链。".into());
+        }
+        if primary_body.tip.as_ref() != Some(&chain_tip) {
+            return Err("主 Body 的末端必须是最后一个 Boolean 结果。".into());
         }
         for node in self.document.features.values() {
-            if node.suppressed {
-                return Err("当前 Boolean 闭环暂不支持抑制特征。".into());
-            }
             if matches!(&node.definition, FeatureDefinition::Sweep { .. } | FeatureDefinition::Loft { .. }) {
                 return Err(format!("Boolean 闭环尚未注册 '{}' 的求值器。", node.id.0));
             }
         }
+        boolean_nodes.clear();
         Ok(())
     }
 
