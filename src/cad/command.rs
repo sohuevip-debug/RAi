@@ -4,7 +4,7 @@
 //! A plan preview runs against a cloned session; applying it replays the exact
 //! reviewed command list on another clone and swaps the session only on success.
 use super::{
-    feature::{AxisReference, FeatureDefinition, FeatureId, TopologyReference},
+    feature::{AxisReference, BooleanOperation, FeatureDefinition, FeatureId, TopologyReference},
     modeling::{NativeModelingSession, RectExtrudeParameters},
     sketch::SketchDefinition,
 };
@@ -20,6 +20,7 @@ pub enum CadCommand {
     CreateCircularPocketPattern { sketch: SketchDefinition, depth_mm: f64, count: u32, center: [f64; 2] },
     CreateFillet { edges: Vec<TopologyReference>, radius_mm: f64 },
     CreateChamfer { edges: Vec<TopologyReference>, distance_mm: f64 },
+    CreateBooleanFromSketch { tool_sketch: SketchDefinition, tool_depth_mm: f64, operation: BooleanOperation },
     EditFeatureDefinition { feature_id: FeatureId, definition: FeatureDefinition },
     EditFeatureDefinitions { changes: Vec<(FeatureId, FeatureDefinition)> },
     RenameFeature { feature_id: FeatureId, name: String },
@@ -36,6 +37,7 @@ impl CadCommand {
             Self::CreateCircularPocketPattern { .. } => "圆周 Pocket 阵列",
             Self::CreateFillet { .. } => "圆角",
             Self::CreateChamfer { .. } => "倒角",
+            Self::CreateBooleanFromSketch { .. } => "布尔运算",
             Self::EditFeatureDefinition { .. } | Self::EditFeatureDefinitions { .. } => "编辑原生特征",
             Self::RenameFeature { .. } => "重命名特征",
         }
@@ -60,6 +62,8 @@ impl CadCommand {
                 session.create_fillet_from_references(edges, *radius_mm),
             Self::CreateChamfer { edges, distance_mm } =>
                 session.create_chamfer_from_references(edges, *distance_mm),
+            Self::CreateBooleanFromSketch { tool_sketch, tool_depth_mm, operation } =>
+                session.create_boolean_from_sketch(tool_sketch.clone(), *tool_depth_mm, *operation),
             Self::EditFeatureDefinition { feature_id, definition } =>
                 session.edit_feature_definition(feature_id, definition.clone()),
             Self::EditFeatureDefinitions { changes } =>
