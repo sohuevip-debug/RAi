@@ -2044,7 +2044,7 @@ impl RaiApp {
                     for (index, solid) in solids.iter().enumerate() {
                         let mesh = Solid::mesh(std::iter::once(solid), cadrum::Tessellation { deflection_linear: 0.0008, deflection_angular: 0.15, relative_linear: true })
                             .map_err(|e| format!("实体 {} 网格生成失败：{e:?}", index + 1))?;
-                        let vertices = Self::build_model_vertices(&mesh, index, Some(0), &[], None, None, &[], None);
+                        let vertices = Self::build_model_vertices(&mesh, index, Some(0), &[], None);
                         batch_meshes.push(mesh);
                         batch_vertices.push(vertices);
                         if batch_meshes.len() >= BATCH_SIZE {
