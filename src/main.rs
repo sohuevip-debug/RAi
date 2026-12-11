@@ -1456,6 +1456,40 @@ impl RaiApp {
         self.log(self.status.clone());
     }
 
+    fn set_selected_native_modifier_suppressed(&mut self, suppressed: bool) {
+        let Some(selected_id) = self.native_selected_feature_id.clone() else {
+            self.status = "请先选择原生圆角/倒角特征".into();
+            return;
+        };
+        let is_modifier = self.native_modeling.document.features
+            .get(&cad::FeatureId::new(selected_id.clone()))
+            .is_some_and(|node| matches!(
+                &node.definition,
+                cad::FeatureDefinition::Fillet { .. } | cad::FeatureDefinition::Chamfer { .. }
+            ));
+        if !is_modifier {
+            self.status = "只有末端 Fillet/Chamfer 支持抑制与恢复".into();
+            return;
+        }
+        match self.native_modeling.set_terminal_modifier_suppressed(suppressed) {
+            Ok(solid) => {
+                self.apply_native_solid(solid);
+                self.native_selected_feature_id = Some(selected_id);
+                self.current_file = None;
+                self.status = if suppressed {
+                    "末端修饰特征已抑制；历史保留，主体回退到上一个有效实体".into()
+                } else {
+                    "末端修饰特征已恢复；持久边引用重新解析并完成实体重算".into()
+                };
+            }
+            Err(error) => {
+                self.status = format!("{}失败，原模型保持不变：{error}",
+                    if suppressed { "抑制修饰特征" } else { "恢复修饰特征" });
+            }
+        }
+        self.log(self.status.clone());
+    }
+
     fn delete_selected_native_terminal_feature(&mut self) {
         let Some(selected_id) = self.native_selected_feature_id.clone() else {
             self.status = "请先选择原生特征".into();
@@ -4083,6 +4117,7 @@ impl eframe::App for RaiApp {
 
         let mut load_selected_native_feature = false;
         let mut delete_selected_native_terminal_feature = false;
+        let mut set_native_modifier_suppression: Option<(bool, String)> = None;
         let mut preview_cascade_delete_target: Option<String> = None;
         let mut confirm_cascade_delete_target: Option<String> = None;
         egui::Panel::left("model_tree")
@@ -4309,6 +4344,22 @@ impl eframe::App for RaiApp {
                             ).on_hover_text("只删除当前 Body 末端；Pocket 会同时删除其专属草图").clicked() {
                                 delete_selected_native_terminal_feature = true;
                             }
+                            let is_modifier = matches!(
+                                &feature.definition,
+                                cad::FeatureDefinition::Fillet { .. } | cad::FeatureDefinition::Chamfer { .. }
+                            );
+                            let modifier_suppressed = feature.suppressed;
+                            let modifier_can_toggle = is_modifier && self.native_modeling
+                                .feature_dependency_graph().ok().is_some_and(|graph| {
+                                    graph.iter().find(|entry| entry.id.0 == selected_id)
+                                        .is_some_and(|entry| entry.downstream.is_empty())
+                                });
+                            if ui.add_enabled(
+                                modifier_can_toggle,
+                                egui::Button::new(if modifier_suppressed { "恢复末端修饰特征" } else { "抑制末端修饰特征" })
+                            ).on_hover_text("保留特征历史；抑制时回退到上一个有效实体，恢复时重新解析持久边引用").clicked() {
+                                set_native_modifier_suppression = Some((!modifier_suppressed, selected_id.clone()));
+                            }
                             if ui.button("预览级联删除影响").clicked() {
                                 preview_cascade_delete_target = Some(selected_id.clone());
                             }
@@ -4360,6 +4411,10 @@ impl eframe::App for RaiApp {
         }
         if delete_selected_native_terminal_feature {
             self.delete_selected_native_terminal_feature();
+        }
+        if let Some((suppressed, feature_id)) = set_native_modifier_suppression {
+            self.native_selected_feature_id = Some(feature_id);
+            self.set_selected_native_modifier_suppressed(suppressed);
         }
         if let Some(target) = preview_cascade_delete_target {
             self.native_cascade_delete_preview = if target.is_empty() { None } else { Some(target) };
