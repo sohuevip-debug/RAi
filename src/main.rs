@@ -936,6 +936,7 @@ struct RaiApp {
     native_chamfer_distance: f64,
     native_modifier_edit_value: f64,
     native_modifier_edit_feature_id: Option<String>,
+    native_selected_feature_id: Option<String>,
 }
 
 impl RaiApp {
@@ -1019,6 +1020,7 @@ impl RaiApp {
             native_chamfer_distance: 1.0,
             native_modifier_edit_value: 1.0,
             native_modifier_edit_feature_id: None,
+            native_selected_feature_id: None,
         };
         startup_log("GPU pipelines initialized; empty CAD workspace is ready.");
         app.status = "就绪：请打开模型文件".into();
@@ -4080,22 +4082,61 @@ impl eframe::App for RaiApp {
                     if let Ok(plan) = self.native_modeling.document.recompute_plan() {
                         for feature_id in plan.ordered_features {
                             if let Some(feature) = self.native_modeling.document.features.get(&feature_id) {
-                                ui.horizontal(|ui| {
-                                    let glyph = match &feature.definition {
-                                        cad::FeatureDefinition::Sketch { .. } => "▧",
-                                        cad::FeatureDefinition::Pocket { .. } => "⌑",
-                                        cad::FeatureDefinition::Revolve { .. } => "⟳",
-                                        cad::FeatureDefinition::Fillet { .. } => "◜",
-                                        cad::FeatureDefinition::Chamfer { .. } => "◢",
-                                        _ => "↥",
-                                    };
-                                    ui.label(glyph);
-                                    ui.label(&feature.name);
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        ui.label(egui::RichText::new(format!("{:?}", feature.state)).weak().size(9.0));
-                                    });
-                                });
+                                let glyph = match &feature.definition {
+                                    cad::FeatureDefinition::Sketch { .. } => "▧",
+                                    cad::FeatureDefinition::Pocket { .. } => "⌑",
+                                    cad::FeatureDefinition::Revolve { .. } => "⟳",
+                                    cad::FeatureDefinition::Fillet { .. } => "◜",
+                                    cad::FeatureDefinition::Chamfer { .. } => "◢",
+                                    _ => "↥",
+                                };
+                                let selected = self.native_selected_feature_id.as_deref() == Some(feature_id.0.as_str());
+                                let label = format!("{glyph} {}", feature.name);
+                                if ui.selectable_label(selected, label).clicked() {
+                                    self.native_selected_feature_id = Some(feature_id.0.clone());
+                                }
                             }
+                        }
+                    }
+                    if let Some(selected_id) = self.native_selected_feature_id.clone() {
+                        if let Some(feature) = self.native_modeling.document.features.get(
+                            &cad::feature::FeatureId::new(selected_id.clone())
+                        ) {
+                            ui.separator();
+                            ui.strong(format!("特征属性 · {}", feature.name));
+                            ui.label(format!("ID：{}", feature.id.0));
+                            ui.label(format!("Body：{}", feature.body.0));
+                            ui.label(format!("状态：{:?}{}", feature.state,
+                                if feature.suppressed { " · 已抑制" } else { "" }));
+                            let dependencies = feature.definition.dependencies().iter()
+                                .map(|id| self.native_modeling.document.features.get(id)
+                                    .map(|node| node.name.clone()).unwrap_or_else(|| id.0.clone()))
+                                .collect::<Vec<_>>();
+                            ui.label(format!("依赖：{}", if dependencies.is_empty() {
+                                "无".to_string()
+                            } else { dependencies.join("、") }));
+                            let parameter_text = match &feature.definition {
+                                cad::FeatureDefinition::Extrude { distance, .. } =>
+                                    format!("拉伸距离：{distance:?}"),
+                                cad::FeatureDefinition::Revolve { angle, axis, .. } =>
+                                    format!("旋转角度：{angle:?} · 轴原点 {:?} · 方向 {:?}", axis.origin, axis.direction),
+                                cad::FeatureDefinition::Pocket { depth, .. } =>
+                                    format!("切除深度：{depth:?}"),
+                                cad::FeatureDefinition::Fillet { radius, edges, .. } =>
+                                    format!("圆角半径：{radius:?} · 持久边引用：{} 条", edges.len()),
+                                cad::FeatureDefinition::Chamfer { distance, edges, .. } =>
+                                    format!("倒角距离：{distance:?} · 持久边引用：{} 条", edges.len()),
+                                cad::FeatureDefinition::Sketch { sketch } =>
+                                    format!("草图实体：{} · 约束：{}", sketch.entities.len(), sketch.constraints.len()),
+                                cad::FeatureDefinition::Sweep { .. } => "扫掠特征".to_string(),
+                                cad::FeatureDefinition::Loft { profiles } =>
+                                    format!("放样截面：{} 个", profiles.len()),
+                                cad::FeatureDefinition::Boolean { operation, .. } =>
+                                    format!("布尔操作：{operation:?}"),
+                            };
+                            ui.label(parameter_text);
+                        } else {
+                            self.native_selected_feature_id = None;
                         }
                     }
                 }
