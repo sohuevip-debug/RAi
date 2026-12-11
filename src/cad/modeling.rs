@@ -1775,6 +1775,28 @@ mod tests {
     }
 
     #[test]
+    fn mixed_linear_and_circular_patterns_can_be_chained_in_either_order() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters { width: 120.0, height: 120.0, depth: 20.0 }).unwrap();
+        let circular_seed = SketchDefinition { plane: SketchPlane::GlobalXy, entities: vec![SketchEntity {
+            id: "circular-seed".into(), geometry: SketchEntityGeometry::Circle {
+                center: [30.0, 0.0], radius: ParameterValue::Scalar { value: 2.0, unit: ParameterUnit::Millimeter },
+            },
+        }], constraints: Vec::new() };
+        session.create_circular_pocket_pattern(circular_seed, 5.0, 4, [0.0, 0.0]).unwrap();
+        let linear_seed = SketchDefinition { plane: SketchPlane::GlobalXy, entities: vec![SketchEntity {
+            id: "linear-seed".into(), geometry: SketchEntityGeometry::Circle {
+                center: [-40.0, 40.0], radius: ParameterValue::Scalar { value: 2.0, unit: ParameterUnit::Millimeter },
+            },
+        }], constraints: Vec::new() };
+        let solid = session.create_linear_pocket_pattern(linear_seed, 5.0, 3, 15.0, [1.0, 0.0]).unwrap();
+        assert!(solid.is_valid());
+        let graph = session.feature_dependency_graph().unwrap();
+        assert!(graph.iter().any(|entry| entry.kind == "Circular Pattern"));
+        assert!(graph.iter().any(|entry| entry.kind == "Linear Pattern" && entry.is_body_tip));
+    }
+
+    #[test]
     fn circular_pattern_edit_recomputes_and_undoes_transactionally() {
         let mut session = NativeModelingSession::new();
         session.create_rectangle_extrusion(RectExtrudeParameters { width: 120.0, height: 120.0, depth: 25.0 }).unwrap();
