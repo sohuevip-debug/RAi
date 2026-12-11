@@ -4329,6 +4329,15 @@ impl eframe::App for RaiApp {
                                     ui.label("估算体积"); ui.monospace(format!("{:.3} mm³（估算）", plan.volume_mm3)); ui.end_row();
                                 });
                             }
+                            ai::ModelingIntent::RectangularExtrusionWithThroughAllPocket { width_mm, height_mm, depth_mm, hole_radius_mm, hole_center_x_mm, hole_center_y_mm } => {
+                                egui::Grid::new("rai_ai_plan_dimensions").striped(true).show(ui, |ui| {
+                                    ui.label("主体尺寸"); ui.monospace(format!("{width_mm:.3} × {height_mm:.3} × {depth_mm:.3} mm")); ui.end_row();
+                                    ui.label("贯穿孔半径"); ui.monospace(format!("{hole_radius_mm:.3} mm")); ui.end_row();
+                                    ui.label("孔中心"); ui.monospace(format!("({hole_center_x_mm:.3}, {hole_center_y_mm:.3}) mm")); ui.end_row();
+                                    ui.label("切除方式"); ui.monospace("OCCT ThroughAll Pocket"); ui.end_row();
+                                    ui.label("估算剩余体积"); ui.monospace(format!("{:.3} mm³（估算）", plan.volume_mm3)); ui.end_row();
+                                });
+                            }
                             ai::ModelingIntent::RectangularExtrusion { width_mm, height_mm, depth_mm } => {
                                 egui::Grid::new("rai_ai_plan_dimensions").striped(true).show(ui, |ui| {
                                     ui.label("宽度"); ui.monospace(format!("{width_mm:.3} mm")); ui.end_row();
@@ -4412,6 +4421,7 @@ impl eframe::App for RaiApp {
                             ai::ModelingIntent::ChamferSelectedEdges { distance_mm } => { ui.label(format!("倒角距离：{distance_mm:.3} mm")); ui.label(format!("持久边引用：{} 条", plan.selected_topology.len())); }
                             ai::ModelingIntent::RectangularExtrusion { .. }
                             | ai::ModelingIntent::RectangularExtrusionWithCircularPocket { .. }
+                            | ai::ModelingIntent::RectangularExtrusionWithThroughAllPocket { .. }
                             | ai::ModelingIntent::RectangularExtrusionWithMultiplePockets { .. }
                             | ai::ModelingIntent::RectangularExtrusionWithSlotPocket { .. }
                             | ai::ModelingIntent::RectangularExtrusionWithCounterborePocket { .. }
