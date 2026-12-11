@@ -4395,7 +4395,7 @@ impl eframe::App for RaiApp {
         if self.show_native_modeler {
             let mut parameters = self.native_parameters;
             let mut action = 0u8;
-            egui::Window::new("原生参数化建模 · Sketch / Extrude / Revolve / Pocket")
+            egui::Window::new("原生参数化建模 · Sketch / Extrude / Revolve / Sweep / Loft / Pocket")
                 .open(&mut self.show_native_modeler)
                 .default_size([470.0, 520.0])
                 .resizable(true)
@@ -4666,7 +4666,7 @@ impl eframe::App for RaiApp {
                 .show(ui.ctx(), |ui| {
                     ui.heading("自然语言需求 → 类型化 CAD 命令 → 隔离 B-Rep 预览");
                     ui.label(egui::RichText::new("本地确定性解析器；尚未连接大模型。预览在独立 NativeModelingSession 副本中执行，不修改当前文档。").weak());
-                    ui.label("当前支持：长方体/圆柱拉伸、Pocket 与孔阵列、OCCT Boolean、Loft，以及对视口已选原生边执行圆角/倒角。长度单位必须明确声明 mm、cm 或 m。");
+                    ui.label("当前支持：多 Body、OCCT Boolean、Extrude / Revolve / Sweep / Loft / Pocket、孔阵列、Fillet / Chamfer / Shell；特征历史按 Body 管理。长度单位必须明确声明 mm、cm 或 m。");
                     ui.label(format!("当前捕获的原生边选择：{} 条。圆角/倒角不会猜测边；请先在视口选择实体边。", self.native_selected_edge_references.len()));
                     let response = ui.add(egui::TextEdit::multiline(&mut self.ai_prompt)
                         .hint_text("例如：长方体 宽=80mm 高=60mm 深=20mm 开孔半径=8mm 孔深=12mm 孔中心X=15mm 孔中心Y=-10mm\n多孔示例：孔1X=-20mm 孔1Y=0mm 孔1半径=5mm 孔1深度=10mm 孔2X=20mm 孔2Y=0mm 孔2半径=5mm 孔2深度=15mm\n线性阵列：线性孔阵列 数量=4 间距=20mm 方向=X 起点X=-30mm 起点Y=0mm 孔半径=4mm 孔深=12mm\n圆周阵列：圆周孔阵列 数量=6 分布半径=35mm 起始角=30deg 孔半径=4mm 孔深=10mm\n长圆孔：长圆孔长度=40mm 长圆孔宽度=10mm 槽深=12mm 槽中心X=5mm 槽中心Y=0mm 槽方向角=30deg\n放样：截面1宽=40mm 截面1高=30mm 截面1Z=0mm 截面2宽=25mm 截面2高=20mm 截面2Z=30mm 截面3宽=12mm 截面3高=10mm 截面3Z=60mm（直纹可加“直纹”）\n布尔切除：长方体 宽=80mm 高=55mm 深=35mm 布尔切除 工具宽=20mm 工具高=15mm 工具深=25mm 工具中心x=5mm 工具中心y=0mm（也支持布尔合并/布尔交集）\n选中实体边后：圆角 半径=2mm\n选中实体边后：倒角 距离=1.5mm")
