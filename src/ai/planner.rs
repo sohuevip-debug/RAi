@@ -24,7 +24,7 @@ impl std::fmt::Display for PlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::EmptyRequest => write!(f, "请输入建模需求。"),
-            Self::UnsupportedIntent => write!(f, "当前解析器支持长方体/圆柱拉伸、矩形/圆形/长圆孔 Pocket、孔阵列、沉孔、Loft，以及基于显式边选择的圆角/倒角。"),
+            Self::UnsupportedIntent => write!(f, "当前解析器支持长方体/圆柱拉伸、Pocket、孔阵列、沉孔、OCCT Boolean、Loft，以及基于显式边选择的圆角/倒角。"),
             Self::MissingTopologySelection => write!(f, "请先在视口选择一个或多个原生实体边，再生成圆角/倒角计划；不允许自动猜测边。"),
             Self::MissingDimension(n) => write!(f, "缺少尺寸：{n}。请使用“宽=80mm 高=55mm 深=35mm”格式。"),
             Self::MissingUnit(n) => write!(f, "{n}未声明单位。请为每个尺寸写明 mm、cm 或 m；RAi 不会猜测单位。"),
@@ -183,7 +183,7 @@ pub fn plan_from_text_with_selection(
     if let Some(operation) = operation {
         let tool_width = dimension_mm(source, &["工具宽", "tool_width"], global_unit, "布尔工具宽度")?;
         let tool_height = dimension_mm(source, &["工具高", "工具长", "tool_height"], global_unit, "布尔工具高度")?;
-        let tool_depth = dimension_mm(source, &["工具深", "工具深度", "tool_depth"], global_unit, "布尔工具深度")?;
+        let tool_depth = dimension_mm(source, &["工具深度", "工具深", "tool_depth"], global_unit, "布尔工具深度")?;
         let center_x = coordinate_mm(source, &["工具中心x", "tool_center_x"], global_unit, "工具中心 X")?.unwrap_or(0.0);
         let center_y = coordinate_mm(source, &["工具中心y", "tool_center_y"], global_unit, "工具中心 Y")?.unwrap_or(0.0);
         let min_x = center_x - tool_width * 0.5; let max_x = center_x + tool_width * 0.5;
@@ -943,7 +943,6 @@ mod tests {
     use super::*;
     use crate::cad::modeling::NativeModelingSession;
     #[test]
-    #[test]
     fn plans_boolean_cut_as_base_extrusion_then_occt_boolean_command() {
         let plan = plan_from_text("长方体 宽=80mm 高=55mm 深=35mm 布尔切除 工具宽=20mm 工具高=15mm 工具深=25mm 工具中心x=5mm 工具中心y=0mm").unwrap();
         let ModelingIntent::RectangularExtrusionWithBooleanTool { operation, tool_width_mm, tool_center_x_mm, .. } = &plan.request.intent else { panic!("expected Boolean intent"); };
@@ -960,6 +959,7 @@ mod tests {
         assert!(matches!(plan_from_text("长方体 宽=80mm 高=55mm 深=35mm 布尔切除 工具宽=20mm 工具高=15mm 工具深=25mm 工具中心x=40mm 工具中心y=0mm"), Err(PlanError::OutOfRange(_))));
     }
 
+    #[test]
     fn parses_dimensioned_loft_sections_into_native_occt_command() {
         let plan = plan_from_text("放样 截面1宽=40mm 截面1高=30mm 截面1Z=0mm 截面2宽=25mm 截面2高=20mm 截面2Z=30mm 截面3宽=12mm 截面3高=10mm 截面3Z=60mm").unwrap();
         let ModelingIntent::LoftedRectangularSections { sections, ruled } = &plan.request.intent else { panic!("expected typed Loft intent"); };
