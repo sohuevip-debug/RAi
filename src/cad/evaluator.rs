@@ -12,7 +12,7 @@ use cadrum::{DVec3, Edge, Solid};
 
 use super::{
     document::CadDocument,
-    feature::{FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue},
+    feature::{BooleanOperation, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue},
     profile::{build_profile_edges, evaluate_profile},
     sketch::{SketchDefinition, SketchEntityGeometry},
     topology::resolve_edge_references,
@@ -50,6 +50,8 @@ pub trait CadKernel {
     fn fillet_edges(&self, source: &Solid, edges: &[Edge], radius_mm: f64) -> Result<Solid, String>;
 
     fn chamfer_edges(&self, source: &Solid, edges: &[Edge], distance_mm: f64) -> Result<Solid, String>;
+
+    fn boolean_solids(&self, target: &Solid, tool: &Solid, operation: BooleanOperation) -> Result<Solid, String>;
 }
 
 /// Current local OCCT adapter, implemented through RAi's cadrum dependency.
@@ -187,6 +189,21 @@ impl CadKernel for CadrumKernel {
         }
         Ok(result)
     }
+
+    fn boolean_solids(&self, target: &Solid, tool: &Solid, operation: BooleanOperation) -> Result<Solid, String> {
+        if !target.is_valid() || !tool.is_valid() {
+            return Err("Boolean 输入必须是有效的 OCCT B-Rep 实体。".into());
+        }
+        let result = match operation {
+            BooleanOperation::Union => (target + tool).build(),
+            BooleanOperation::Cut => (target - tool).build(),
+            BooleanOperation::Common => (target * tool).build(),
+        }.map_err(|error| format!("OCCT Boolean {operation:?} 失败：{error:?}"))?;
+        if !result.is_valid() || !result.volume().is_finite() || result.volume() <= 0.0 {
+            return Err(format!("OCCT Boolean {operation:?} 未产生有效的正体积实体。"));
+        }
+        Ok(result)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -199,6 +216,7 @@ enum FeatureEvaluatorKind {
     CircularPocketPattern,
     Fillet,
     Chamfer,
+    Boolean,
 }
 
 type Evaluator = fn(
@@ -230,6 +248,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
         registry.register(FeatureEvaluatorKind::CircularPocketPattern, evaluate_circular_pocket_pattern);
         registry.register(FeatureEvaluatorKind::Fillet, evaluate_fillet);
         registry.register(FeatureEvaluatorKind::Chamfer, evaluate_chamfer);
+        registry.register(FeatureEvaluatorKind::Boolean, evaluate_boolean);
         registry
     }
 
@@ -262,6 +281,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                 FeatureDefinition::CircularPocketPattern { .. } => FeatureEvaluatorKind::CircularPocketPattern,
                 FeatureDefinition::Fillet { .. } => FeatureEvaluatorKind::Fillet,
                 FeatureDefinition::Chamfer { .. } => FeatureEvaluatorKind::Chamfer,
+                FeatureDefinition::Boolean { .. } => FeatureEvaluatorKind::Boolean,
                 _ => return Err(format!(
                     "Feature '{}' has no registered native evaluator yet.", feature.id.0
                 )),
@@ -420,7 +440,7 @@ fn feature_fingerprint(
     )).map_err(|error| format!("无法生成特征缓存指纹：{error}"))?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     // Bump this whenever evaluator semantics or the OCCT adapter contract changes.
-    2u32.hash(&mut hasher);
+    3u32.hash(&mut hasher);
     definition.hash(&mut hasher);
     for dependency in feature.definition.dependencies() {
         dependency.hash(&mut hasher);
@@ -578,6 +598,27 @@ fn rotate_pattern_sketch(source: &SketchDefinition, center: [f64; 2], angle: f64
         }
     }
     sketch
+}
+
+fn evaluate_boolean(
+    feature: &FeatureNode,
+    inputs: &HashMap<FeatureId, FeatureOutput>,
+    kernel: &dyn CadKernel,
+) -> Result<FeatureOutput, String> {
+    let FeatureDefinition::Boolean { target, tool, operation } = &feature.definition else {
+        return Err(format!("Feature '{}' is not a Boolean.", feature.id.0));
+    };
+    let target_solid = match inputs.get(target) {
+        Some(FeatureOutput::Solid(solid)) => solid,
+        Some(FeatureOutput::Sketch(_)) => return Err("Boolean target must be a solid.".into()),
+        None => return Err(format!("Boolean target '{}' has not been evaluated.", target.0)),
+    };
+    let tool_solid = match inputs.get(tool) {
+        Some(FeatureOutput::Solid(solid)) => solid,
+        Some(FeatureOutput::Sketch(_)) => return Err("Boolean tool must be a solid.".into()),
+        None => return Err(format!("Boolean tool '{}' has not been evaluated.", tool.0)),
+    };
+    Ok(FeatureOutput::Solid(kernel.boolean_solids(target_solid, tool_solid, *operation)?))
 }
 
 fn evaluate_fillet(
