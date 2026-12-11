@@ -1456,7 +1456,7 @@ impl RaiApp {
             return;
         };
         let current_tip = self.native_modeling.document.bodies
-            .get(&cad::document::BodyId::new("body-main"))
+            .get(&cad::BodyId::new("body-main"))
             .and_then(|body| body.tip.as_ref())
             .map(|id| id.0.as_str());
         if current_tip != Some(selected_id.as_str()) {
@@ -4220,7 +4220,7 @@ impl eframe::App for RaiApp {
                                 load_selected_native_feature = true;
                             }
                             let is_body_tip = self.native_modeling.document.bodies
-                                .get(&cad::document::BodyId::new("body-main"))
+                                .get(&cad::BodyId::new("body-main"))
                                 .and_then(|body| body.tip.as_ref())
                                 .is_some_and(|tip| tip.0 == selected_id);
                             let is_deletable_terminal = is_body_tip && matches!(
