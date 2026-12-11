@@ -321,20 +321,32 @@ impl NativeModelingSession {
 
     /// Append a native OCCT Fillet to the current Body tip using transient edge indices.
     /// The indices are immediately converted to persistent RAi geometric references.
+    /// Append a native OCCT Fillet from transient explorer indices.
+    /// Indices are converted immediately; feature history stores only persistent references.
     pub fn create_fillet(&mut self, edge_indices: &[usize], radius_mm: f64) -> Result<Solid, String> {
+        let references = self.capture_current_edge_references(edge_indices)?;
+        self.create_fillet_from_references(&references, radius_mm)
+    }
+
+    /// Append a native Fillet using references already captured by the viewport.
+    pub fn create_fillet_from_references(
+        &mut self,
+        edges: &[TopologyReference],
+        radius_mm: f64,
+    ) -> Result<Solid, String> {
         validate_depth(radius_mm)?;
         self.validate_supported_document()?;
+        self.validate_modifier_edge_references(edges)?;
         let before = self.document.clone();
         let result = (|| {
             let body_id = BodyId::new(BODY_ID);
             let source = self.document.bodies.get(&body_id)
                 .and_then(|body| body.tip.clone()).ok_or("原生主体没有末端实体特征")?;
-            let edges = self.capture_current_edge_references(edge_indices)?;
             let id = self.next_modifier_feature_id(FILLET_ID);
             self.document.features.insert(id.clone(), FeatureNode {
                 id: id.clone(), body: body_id.clone(), name: format!("圆角（R {radius_mm:.3} mm）"),
                 definition: FeatureDefinition::Fillet {
-                    source, radius: ParameterValue::Scalar { value: radius_mm, unit: ParameterUnit::Millimeter }, edges,
+                    source, radius: ParameterValue::Scalar { value: radius_mm, unit: ParameterUnit::Millimeter }, edges: edges.to_vec(),
                 },
                 suppressed: false, state: FeatureState::UpToDate, last_error: None,
             });
@@ -350,21 +362,31 @@ impl NativeModelingSession {
         }
     }
 
-    /// Append a native OCCT Chamfer to the current Body tip.
+    /// Append a native OCCT Chamfer from transient explorer indices.
     pub fn create_chamfer(&mut self, edge_indices: &[usize], distance_mm: f64) -> Result<Solid, String> {
+        let references = self.capture_current_edge_references(edge_indices)?;
+        self.create_chamfer_from_references(&references, distance_mm)
+    }
+
+    /// Append a native Chamfer using references already captured by the viewport.
+    pub fn create_chamfer_from_references(
+        &mut self,
+        edges: &[TopologyReference],
+        distance_mm: f64,
+    ) -> Result<Solid, String> {
         validate_depth(distance_mm)?;
         self.validate_supported_document()?;
+        self.validate_modifier_edge_references(edges)?;
         let before = self.document.clone();
         let result = (|| {
             let body_id = BodyId::new(BODY_ID);
             let source = self.document.bodies.get(&body_id)
                 .and_then(|body| body.tip.clone()).ok_or("原生主体没有末端实体特征")?;
-            let edges = self.capture_current_edge_references(edge_indices)?;
             let id = self.next_modifier_feature_id(CHAMFER_ID);
             self.document.features.insert(id.clone(), FeatureNode {
                 id: id.clone(), body: body_id.clone(), name: format!("倒角（{distance_mm:.3} mm）"),
                 definition: FeatureDefinition::Chamfer {
-                    source, distance: ParameterValue::Scalar { value: distance_mm, unit: ParameterUnit::Millimeter }, edges,
+                    source, distance: ParameterValue::Scalar { value: distance_mm, unit: ParameterUnit::Millimeter }, edges: edges.to_vec(),
                 },
                 suppressed: false, state: FeatureState::UpToDate, last_error: None,
             });
@@ -378,6 +400,26 @@ impl NativeModelingSession {
             Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
             Err(error) => { self.document = before; Err(error) }
         }
+    }
+
+    fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Result<(), String> {
+        use std::collections::HashSet;
+        if edges.is_empty() {
+            return Err("请至少选择一条原生实体边。".into());
+        }
+        let body = self.document.bodies.get(&BodyId::new(BODY_ID))
+            .ok_or("原生文档缺少主体 Body")?;
+        let current_tip = body.tip.as_ref().ok_or("原生主体没有末端实体特征")?;
+        let mut unique = HashSet::with_capacity(edges.len());
+        for edge in edges {
+            if edge.kind != TopologyReferenceKind::Edge || &edge.source_feature != current_tip {
+                return Err("边引用类型或来源特征与当前 Body 末端不匹配，请重新选择边。".into());
+            }
+            if !unique.insert(edge.persistent_name.as_str()) {
+                return Err("边选择包含重复的持久拓扑引用。".into());
+            }
+        }
+        Ok(())
     }
 
     fn next_modifier_feature_id(&self, base_id: &str) -> FeatureId {
