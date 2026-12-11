@@ -952,6 +952,8 @@ struct RaiApp {
     native_modifier_edit_value: f64,
     native_modifier_edit_feature_id: Option<String>,
     native_selected_feature_id: Option<String>,
+    native_feature_rename_id: Option<String>,
+    native_feature_rename_text: String,
     native_cascade_delete_preview: Option<String>,
 }
 
@@ -1051,6 +1053,8 @@ impl RaiApp {
             native_modifier_edit_value: 1.0,
             native_modifier_edit_feature_id: None,
             native_selected_feature_id: None,
+            native_feature_rename_id: None,
+            native_feature_rename_text: String::new(),
             native_cascade_delete_preview: None,
         };
         startup_log("GPU pipelines initialized; empty CAD workspace is ready.");
@@ -4464,6 +4468,8 @@ impl eframe::App for RaiApp {
         }
 
         let mut load_selected_native_feature = false;
+        let mut commit_native_feature_rename = false;
+        let mut cancel_native_feature_rename = false;
         let mut commit_native_pattern_edit = false;
         let mut cancel_native_pattern_edit = false;
         let mut delete_selected_native_terminal_feature = false;
@@ -4637,6 +4643,20 @@ impl eframe::App for RaiApp {
                             ui.separator();
                             ui.strong(format!("特征属性 · {}", feature.name));
                             ui.label(format!("ID：{}", feature.id.0));
+                            if self.native_feature_rename_id.as_deref() == Some(selected_id.as_str()) {
+                                ui.horizontal(|ui| {
+                                    ui.label("新名称");
+                                    ui.text_edit_singleline(&mut self.native_feature_rename_text);
+                                });
+                                ui.horizontal(|ui| {
+                                    if ui.button("确认重命名").clicked() { commit_native_feature_rename = true; }
+                                    if ui.button("取消").clicked() { cancel_native_feature_rename = true; }
+                                });
+                            } else if ui.button("重命名特征").clicked() {
+                                self.native_feature_rename_id = Some(selected_id.clone());
+                                self.native_feature_rename_text = feature.name.clone();
+                            }
+
                             ui.label(format!("Body：{}", feature.body.0));
                             ui.label(format!("状态：{:?}{}", feature.state,
                                 if feature.suppressed { " · 已抑制" } else { "" }));
@@ -4824,6 +4844,23 @@ impl eframe::App for RaiApp {
                 });
             });
 
+        if commit_native_feature_rename {
+            if let Some(id) = self.native_feature_rename_id.clone() {
+                match self.native_modeling.rename_feature(&cad::FeatureId::new(id.clone()), &self.native_feature_rename_text) {
+                    Ok(()) => {
+                        self.native_selected_feature_id = Some(id);
+                        self.status = "特征名称已保存到原生文档；可通过撤销恢复旧名称".into();
+                    }
+                    Err(error) => self.status = format!("特征重命名失败：{error}"),
+                }
+                self.native_feature_rename_id = None;
+                self.log(self.status.clone());
+            }
+        }
+        if cancel_native_feature_rename {
+            self.native_feature_rename_id = None;
+            self.status = "已取消特征重命名".into();
+        }
         if load_selected_native_feature {
             self.load_selected_native_feature_into_editor();
         }
