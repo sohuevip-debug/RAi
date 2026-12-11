@@ -581,6 +581,27 @@ mod tests {
     }
 
     #[test]
+    fn named_parameters_resolve_forward_references_and_units() {
+        let mut document = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
+        document.parameters.insert("wall".into(), "2 cm".into());
+        document.parameters.insert("depth".into(), "wall / 2".into());
+        let values = document.resolved_parameters().unwrap();
+        assert_eq!(values["wall"], 20.0);
+        assert_eq!(values["depth"], 10.0);
+        assert!(document.validate().is_ok());
+    }
+
+    #[test]
+    fn named_parameters_reject_unknown_references_and_cycles() {
+        let mut document = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
+        document.parameters.insert("a".into(), "b + 1".into());
+        document.parameters.insert("b".into(), "a + 1".into());
+        assert!(document.resolved_parameters().unwrap_err().contains("循环依赖"));
+        document.parameters.insert("b".into(), "missing + 1".into());
+        assert!(document.validate().is_err());
+    }
+
+    #[test]
     fn document_rejects_sketch_or_suppressed_body_tip() {
         let mut document = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
         let body = add_body(&mut document, "body-a", "sketch-a");
