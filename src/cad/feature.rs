@@ -315,6 +315,33 @@ mod tests {
     }
 
     #[test]
+    fn up_to_face_pocket_requires_a_persistent_face_on_its_target() {
+        let target = FeatureId::new("base");
+        let depth = ParameterValue::Scalar { value: 1.0, unit: ParameterUnit::Millimeter };
+        let face = TopologyReference {
+            source_feature: target.clone(),
+            kind: TopologyReferenceKind::Face,
+            persistent_name: "rai-face-v1:{\\"center\\":[0,0,0],\\"area_quanta\\":1}".into(),
+        };
+        let valid = FeatureDefinition::Pocket {
+            target: target.clone(), profile: FeatureId::new("sketch"), depth: depth.clone(),
+            extent: PocketExtent::UpToFace, termination_face: Some(face.clone()),
+        };
+        assert!(valid.validate().is_ok());
+        let missing = FeatureDefinition::Pocket {
+            target: target.clone(), profile: FeatureId::new("sketch"), depth: depth.clone(),
+            extent: PocketExtent::UpToFace, termination_face: None,
+        };
+        assert!(missing.validate().is_err());
+        let foreign = FeatureDefinition::Pocket {
+            target, profile: FeatureId::new("sketch"), depth,
+            extent: PocketExtent::UpToFace,
+            termination_face: Some(TopologyReference { source_feature: FeatureId::new("other"), ..face }),
+        };
+        assert!(foreign.validate().is_err());
+    }
+
+    #[test]
     fn through_all_pocket_extent_roundtrips() {
         let definition = FeatureDefinition::Pocket {
             target: FeatureId::new("base"),
