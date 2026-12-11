@@ -22,7 +22,7 @@ pub use document::{
     Body, CadDocument, CadDocumentError, CadLengthUnit, FeatureState, RecomputePlan, RecomputeScopePlan,
 };
 pub use feature::{
-    AxisReference, BodyId, BooleanOperation, FeatureDefinition, FeatureId, FeatureNode,
+    AxisReference, SketchLocalAxis, BodyId, BooleanOperation, FeatureDefinition, FeatureId, FeatureNode,
     ParameterUnit, ParameterValue, PocketExtent, TopologyReference, TopologyReferenceKind,
 };
 pub use profile::{parse_profile_text, profile_to_text};
