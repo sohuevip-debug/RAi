@@ -4857,39 +4857,55 @@ impl eframe::App for RaiApp {
                     section_header(ui, "原生特征历史", |ui| {
                         ui.label(egui::RichText::new(format!("Rev {}", self.native_modeling.document.revision)).weak().size(10.0));
                     });
-                    if let Ok(snapshot) = self.native_modeling.feature_tree_snapshot() {
-                        for entry in snapshot.entries {
-                            if let Some(feature) = self.native_modeling.document.features.get(&entry.id) {
-                                let glyph = match &feature.definition {
-                                    cad::FeatureDefinition::Sketch { .. } => "▧",
-                                    cad::FeatureDefinition::Pocket { .. } => "⌑",
-                                    cad::FeatureDefinition::LinearPocketPattern { .. } => "▦",
-                                    cad::FeatureDefinition::CircularPocketPattern { .. } => "◉",
-                                    cad::FeatureDefinition::Revolve { .. } => "⟳",
-                                    cad::FeatureDefinition::Fillet { .. } => "◜",
-                                    cad::FeatureDefinition::Chamfer { .. } => "◢",
-                                    cad::FeatureDefinition::Shell { .. } => "▱",
-                                    _ => "↥",
-                                };
-                                let selected = self.native_selected_feature_id.as_deref() == Some(entry.id.0.as_str());
-                                let state_glyph = match entry.state {
-                                    cad::FeatureState::Dirty => " ◷",
-                                    cad::FeatureState::UpToDate => "",
-                                    cad::FeatureState::Suppressed => "",
-                                    cad::FeatureState::Failed => " ⚠",
-                                };
-                                let label = format!(
-                                    "{}{glyph} {}{}{}",
-                                    "  ".repeat(entry.depth),
-                                    if entry.is_suppressed { "⏸ " } else { "" },
-                                    feature.name,
-                                    state_glyph,
-                                );
-                                if ui.selectable_label(selected, label).clicked() {
-                                    self.native_selected_feature_id = Some(entry.id.0.clone());
+                    for body in self.native_modeling.body_tree_entries() {
+                        ui.collapsing(format!("▣ {} · {} 特征", body.name, body.feature_count), |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(format!("Body ID：{}", body.id.0)).weak().size(10.0));
+                                if ui.selectable_label(body.is_active, "设为当前 Body").clicked() {
+                                    if let Err(error) = self.native_modeling.activate_body(&body.id) {
+                                        self.status = error;
+                                    }
+                                }
+                                if let Some(tip) = &body.tip {
+                                    ui.label(egui::RichText::new(format!("Tip：{}", tip.0)).weak().size(10.0));
+                                }
+                            });
+                            if let Ok(snapshot) = self.native_modeling.feature_tree_snapshot_for_body(&body.id) {
+                                for entry in snapshot.entries {
+                                    if let Some(feature) = self.native_modeling.document.features.get(&entry.id) {
+                                        let glyph = match &feature.definition {
+                                            cad::FeatureDefinition::Sketch { .. } => "▧",
+                                            cad::FeatureDefinition::Pocket { .. } => "⌑",
+                                            cad::FeatureDefinition::LinearPocketPattern { .. } => "▦",
+                                            cad::FeatureDefinition::CircularPocketPattern { .. } => "◉",
+                                            cad::FeatureDefinition::Revolve { .. } => "⟳",
+                                            cad::FeatureDefinition::Fillet { .. } => "◜",
+                                            cad::FeatureDefinition::Chamfer { .. } => "◢",
+                                            cad::FeatureDefinition::Shell { .. } => "▱",
+                                            _ => "↥",
+                                        };
+                                        let selected = self.native_selected_feature_id.as_deref() == Some(entry.id.0.as_str());
+                                        let state_glyph = match entry.state {
+                                            cad::FeatureState::Dirty => " ◷",
+                                            cad::FeatureState::UpToDate => "",
+                                            cad::FeatureState::Suppressed => "",
+                                            cad::FeatureState::Failed => " ⚠",
+                                        };
+                                        let label = format!(
+                                            "{}{glyph} {}{}{}",
+                                            "  ".repeat(entry.depth),
+                                            if entry.is_suppressed { "⏸ " } else { "" },
+                                            feature.name,
+                                            state_glyph,
+                                        );
+                                        if ui.selectable_label(selected, label).clicked() {
+                                            self.native_selected_feature_id = Some(entry.id.0.clone());
+                                            let _ = self.native_modeling.activate_body(&body.id);
+                                        }
+                                    }
                                 }
                             }
-                        }
+                        });
                     }
                     let construction_planes = self.native_modeling.datum_plane_tree_entries();
                     if !construction_planes.is_empty() {
