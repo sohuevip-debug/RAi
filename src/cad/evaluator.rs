@@ -1020,6 +1020,32 @@ mod tests {
     }
 
     #[test]
+    fn oblique_placed_sketch_extrudes_as_an_occt_solid_in_its_local_frame() {
+        let inv_sqrt2 = std::f64::consts::FRAC_1_SQRT_2;
+        let sketch = SketchDefinition {
+            plane: SketchPlane::Placed {
+                origin: [10.0, 20.0, 30.0],
+                u_axis: [inv_sqrt2, inv_sqrt2, 0.0],
+                v_axis: [0.0, 0.0, 1.0],
+            },
+            entities: vec![
+                SketchEntity { id: "a".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 0.0], end: [10.0, 0.0] } },
+                SketchEntity { id: "b".into(), geometry: SketchEntityGeometry::Line { start: [10.0, 0.0], end: [10.0, 8.0] } },
+                SketchEntity { id: "c".into(), geometry: SketchEntityGeometry::Line { start: [10.0, 8.0], end: [0.0, 8.0] } },
+                SketchEntity { id: "d".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 8.0], end: [0.0, 0.0] } },
+            ],
+            constraints: Vec::new(),
+        };
+        let solid = CadrumKernel.extrude_sketch(&sketch, 12.0).unwrap();
+        assert!(solid.is_valid());
+        assert!((solid.volume() - 960.0).abs() < 1.0e-6);
+        let [minimum, maximum] = solid.bounding_box();
+        assert!(minimum.x < 10.0 && maximum.x > 10.0);
+        assert!(minimum.y < 20.0 && maximum.y > 20.0);
+        assert!(minimum.z >= 30.0 - 1.0e-6 && maximum.z >= 38.0 - 1.0e-6);
+    }
+
+    #[test]
     fn axis_aligned_datum_plane_extrusions_are_native_occt_solids() {
         for (plane, expected_axis) in [
             (SketchPlane::GlobalXy, DVec3::new(0.0, 0.0, 1.0)),
