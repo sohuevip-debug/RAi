@@ -144,6 +144,7 @@ Any active Fillet/Chamfer in the serial modifier chain can be edited by feature 
 ## Native Feature Tree and transactional edit core
 
 - Added persistent feature renaming through `NativeModelingSession::rename_feature`. Names are trimmed and validated, stable FeatureIds and geometry remain unchanged, the document revision advances, and rename participates in Undo/Redo. The desktop Feature Tree inspector now has an inline rename editor; the name is stored in the native document. Subsequent parameter edits preserve user-defined labels.
+- Strengthened persisted document invariants: a Body tip must resolve to a non-suppressed solid-producing feature, and feature labels must be non-empty, control-character-free, and at most 128 characters. Invalid serialized documents are rejected before evaluation.
 - Added `CadCommand::RenameFeature` so rename operations can also pass through isolated command preview and apply.
 
 - Added a revision-stamped `FeatureTreeSnapshot` projection from the validated native dependency graph. Each entry exposes stable feature ID, kind/name, deterministic recompute ordinal, dependency depth, direct upstream/downstream edges, Body-tip status, suppression state, recompute state, and last error.
@@ -153,7 +154,7 @@ Any active Fillet/Chamfer in the serial modifier chain can be edited by feature 
 - Routed the existing Sketch/Extrude, Revolve, Pocket, Linear/Circular Pattern, and Fillet/Chamfer parameter-edit session methods through the shared transaction path. The UI's existing parameter editors therefore use the same invalidation/recompute/rollback semantics rather than maintaining independent edit transactions.
 - Added `CadCommand::EditFeatureDefinition` and `EditFeatureDefinitions`, so single-node and compound native parameter edits can be previewed on an isolated session and applied through the same command-plan boundary used by creation commands.
 - Corrected suppressed terminal Pocket Pattern validation so its seed Sketch remains in the active graph while the suppressed pattern remains in history and Body.tip rolls back to the input solid. Suppressed nodes are now included in cascade-delete planning, and their persisted FeatureState is `Suppressed`.
-- Regression tests were added for single-feature edit, compound multi-feature edit, edit-command preview/apply, Feature Tree projection, typed dependency validation, cross-Body rejection/Boolean tool allowance, suppressed-pattern state, and cascade deletion of a suppressed pattern. Tests have not been executed; no build or test was run.
+- Regression tests were added for single-feature edit, compound multi-feature edit, edit-command preview/apply, Feature Tree projection, typed dependency validation, Body-tip/feature-label invariants, cross-Body rejection/Boolean tool allowance, suppressed-pattern state, and cascade deletion of a suppressed pattern. Tests have not been executed; no build or test was run.
 
 ## Native circular extrusion intent
 
