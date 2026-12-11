@@ -12,7 +12,7 @@ use cadrum::{DVec3, Edge, Frame, Solid};
 
 use super::{
     document::CadDocument,
-    feature::{BooleanOperation, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue},
+    feature::{BooleanOperation, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, PocketExtent},
     profile::{build_profile_edges, build_profile_edges_on_plane, evaluate_profile},
     sketch::{SketchDefinition, SketchEntityGeometry, SketchPlane},
     topology::resolve_edge_references,
@@ -45,6 +45,7 @@ pub trait CadKernel {
         target: &Solid,
         sketch: &SketchDefinition,
         depth_mm: f64,
+        extent: PocketExtent,
     ) -> Result<Solid, String> {
         if !target.is_valid() {
             return Err("Pocket 目标不是有效的 OCCT B-Rep 实体。".into());
@@ -55,9 +56,18 @@ pub trait CadKernel {
         let [minimum, maximum] = target.bounding_box();
         let diagonal = (maximum.x - minimum.x).hypot(maximum.y - minimum.y).hypot(maximum.z - minimum.z);
         let tolerance = diagonal.abs().max(1.0) * 1.0e-8;
-        if !diagonal.is_finite() || diagonal <= tolerance || depth_mm > diagonal + tolerance {
+        if !diagonal.is_finite() || diagonal <= tolerance {
+            return Err("Pocket 目标实体包围盒无效。".into());
+        }
+        if extent == PocketExtent::Blind && depth_mm > diagonal + tolerance {
             return Err(format!("Pocket 深度 {:.6} mm 超出目标实体包围盒对角线 {:.6} mm。", depth_mm, diagonal));
         }
+        // A through-all cutter extends beyond the complete target bounds so
+        // the OCCT Boolean operation cannot leave a residual skin.
+        let effective_depth = match extent {
+            PocketExtent::Blind => depth_mm,
+            PocketExtent::ThroughAll => diagonal + diagonal.max(1.0) * 1.0e-6,
+        };
 
         let profile = evaluate_profile(sketch)?;
         let edges = build_profile_edges_on_plane(&profile, &sketch.plane)?;
@@ -72,7 +82,7 @@ pub trait CadKernel {
         ) {
             direction = -direction;
         }
-        let cutter = Solid::extrude(&edges, direction * depth_mm)
+        let cutter = Solid::extrude(&edges, direction * effective_depth)
             .map_err(|error| format!("OCCT Pocket 切除体生成失败：{error:?}"))?;
         let tool = if legacy_xy {
             cutter.translate(DVec3::Z * maximum.z)
@@ -662,7 +672,7 @@ fn evaluate_pocket(
     inputs: &HashMap<FeatureId, FeatureOutput>,
     kernel: &dyn CadKernel,
 ) -> Result<FeatureOutput, String> {
-    let FeatureDefinition::Pocket { target, profile, depth } = &feature.definition else {
+    let FeatureDefinition::Pocket { target, profile, depth, extent } = &feature.definition else {
         return Err(format!("Feature '{}' is not a Pocket.", feature.id.0));
     };
     let depth_mm = match depth {
@@ -682,7 +692,7 @@ fn evaluate_pocket(
         Some(FeatureOutput::Solid(_)) => return Err("Pocket 轮廓输入必须是草图。".into()),
         None => return Err(format!("Pocket 草图 '{}' 尚未求值。", profile.0)),
     };
-    Ok(FeatureOutput::Solid(kernel.pocket_sketch(target_solid, sketch, depth_mm)?))
+    Ok(FeatureOutput::Solid(kernel.pocket_sketch(target_solid, sketch, depth_mm, *extent)?))
 }
 
 
@@ -700,7 +710,7 @@ fn evaluate_linear_pocket_pattern(feature: &FeatureNode, inputs: &HashMap<Featur
     for index in 0..*count {
         let offset = [direction[0] * spacing_mm * index as f64, direction[1] * spacing_mm * index as f64];
         let sketch = translate_pattern_sketch(seed, offset);
-        solid = kernel.pocket_sketch(&solid, &sketch, depth_mm).map_err(|error| format!("线性阵列第 {} 个实例切除失败：{}", index + 1, error))?;
+        solid = kernel.pocket_sketch(&solid, &sketch, depth_mm, PocketExtent::Blind).map_err(|error| format!("线性阵列第 {} 个实例切除失败：{}", index + 1, error))?;
     }
     Ok(FeatureOutput::Solid(solid))
 }
