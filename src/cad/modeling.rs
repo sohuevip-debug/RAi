@@ -2936,7 +2936,7 @@ mod tests {
         let before_failed_edit = session.document.clone();
         assert!(session.edit_revolve(
             crate::cad::parse_profile_text(
-                "L,10,0,30,0\\nL,30,0,30,20\\nL,30,20,10,20\\nL,10,20,10,0"
+                "L,10,0,30,0\nL,30,0,30,20\nL,30,20,10,20\nL,10,20,10,0"
             ).map(|mut sketch| { sketch.plane = SketchPlane::Datum("revolve-datum".into()); sketch }).unwrap(),
             invalid_axis, 180.0,
         ).is_err());
