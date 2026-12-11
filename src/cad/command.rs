@@ -21,6 +21,7 @@ pub enum CadCommand {
     CreateFillet { edges: Vec<TopologyReference>, radius_mm: f64 },
     CreateChamfer { edges: Vec<TopologyReference>, distance_mm: f64 },
     CreateBooleanFromSketch { tool_sketch: SketchDefinition, tool_depth_mm: f64, operation: BooleanOperation },
+    CreateSweep { profile: SketchDefinition, path: SketchDefinition },
     EditFeatureDefinition { feature_id: FeatureId, definition: FeatureDefinition },
     EditFeatureDefinitions { changes: Vec<(FeatureId, FeatureDefinition)> },
     RenameFeature { feature_id: FeatureId, name: String },
@@ -38,6 +39,7 @@ impl CadCommand {
             Self::CreateFillet { .. } => "圆角",
             Self::CreateChamfer { .. } => "倒角",
             Self::CreateBooleanFromSketch { .. } => "布尔运算",
+            Self::CreateSweep { .. } => "扫掠",
             Self::EditFeatureDefinition { .. } | Self::EditFeatureDefinitions { .. } => "编辑原生特征",
             Self::RenameFeature { .. } => "重命名特征",
         }
@@ -64,6 +66,8 @@ impl CadCommand {
                 session.create_chamfer_from_references(edges, *distance_mm),
             Self::CreateBooleanFromSketch { tool_sketch, tool_depth_mm, operation } =>
                 session.create_boolean_from_sketch(tool_sketch.clone(), *tool_depth_mm, *operation),
+            Self::CreateSweep { profile, path } =>
+                session.create_sweep(profile.clone(), path.clone()),
             Self::EditFeatureDefinition { feature_id, definition } =>
                 session.edit_feature_definition(feature_id, definition.clone()),
             Self::EditFeatureDefinitions { changes } =>
