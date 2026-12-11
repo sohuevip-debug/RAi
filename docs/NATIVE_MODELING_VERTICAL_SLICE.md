@@ -271,3 +271,14 @@ references, invalid units, and a Body tip that does not match the final operatio
 This does not replace OCCT topology or introduce a second geometry kernel. Edge
 selection indices remain transient viewport coordinates and are converted to
 persistent topology references before the feature is committed.
+
+## Axis-Aligned Datum Sketch Planes
+
+Native Sketch profiles now retain local 2D coordinates and can be evaluated on
+GlobalXY, GlobalYZ, and GlobalZX. The OCCT extrusion adapter maps those local
+coordinates into the corresponding world plane and extrudes along its positive
+normal; the resulting B-Rep remains an ordinary OCCT Solid in the same feature
+history. Pocket, Revolve, Sweep, and Loft keep their explicit GlobalXY guards
+until their own placement/direction semantics are implemented. A serialized
+`Datum(String)` reference is not silently interpreted: unresolved arbitrary
+Datum planes are rejected rather than assigned a guessed transform.
