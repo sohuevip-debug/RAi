@@ -2427,6 +2427,38 @@ mod tests {
     }
 
     #[test]
+    fn multi_feature_edit_is_one_atomic_recompute_and_one_undo_step() {
+        let mut session = NativeModelingSession::new();
+        let initial = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 15.0, depth: 10.0,
+        }).unwrap();
+        let mut extrusion = session.document.features[&FeatureId::new(EXTRUDE_ID)]
+            .definition.clone();
+        let FeatureDefinition::Extrude { distance, .. } = &mut extrusion else {
+            panic!("base feature must be an extrusion");
+        };
+        *distance = ParameterValue::Scalar {
+            value: 25.0, unit: ParameterUnit::Millimeter,
+        };
+        let revision = session.document.revision;
+
+        let edited = session.edit_feature_definitions(vec![
+            (
+                FeatureId::new(SKETCH_ID),
+                FeatureDefinition::Sketch { sketch: rectangle_sketch(30.0, 15.0) },
+            ),
+            (FeatureId::new(EXTRUDE_ID), extrusion),
+        ]).unwrap();
+
+        assert!(edited.is_valid());
+        assert!((edited.volume() - 30.0 * 15.0 * 25.0).abs() < 1.0e-6);
+        assert_eq!(session.document.revision, revision + 1);
+        assert_eq!(session.undo.len(), 1);
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - initial.volume()).abs() < 1.0e-6);
+    }
+
+    #[test]
     fn generic_feature_definition_edit_rejects_kind_changes_without_mutation() {
         let mut session = NativeModelingSession::new();
         session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
