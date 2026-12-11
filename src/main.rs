@@ -4158,7 +4158,7 @@ impl eframe::App for RaiApp {
                     ui.label("当前支持：长方体 / 矩形拉伸；以及对视口已选原生边执行圆角、倒角。所有尺寸必须明确声明 mm、cm 或 m。");
                     ui.label(format!("当前捕获的原生边选择：{} 条。圆角/倒角不会猜测边；请先在视口选择实体边。", self.native_selected_edge_references.len()));
                     let response = ui.add(egui::TextEdit::multiline(&mut self.ai_prompt)
-                        .hint_text("例如：长方体 宽=80mm 高=55mm 深=35mm\n选中实体边后：圆角 半径=2mm\n选中实体边后：倒角 距离=1.5mm")
+                        .hint_text("例如：长方体 宽=80mm 高=60mm 深=20mm 开孔半径=8mm 孔深=12mm\n选中实体边后：圆角 半径=2mm\n选中实体边后：倒角 距离=1.5mm")
                         .desired_rows(4).desired_width(f32::INFINITY));
                     if response.changed() { self.ai_preview = None; }
                     ui.horizontal(|ui| {
@@ -4173,18 +4173,23 @@ impl eframe::App for RaiApp {
                     if let Some(plan) = &self.ai_plan {
                         ui.separator();
                         ui.strong("计划摘要");
-                        if let ai::ModelingIntent::RectangularExtrusion { width_mm, height_mm, depth_mm } = &plan.request.intent {
-                            egui::Grid::new("rai_ai_plan_dimensions").striped(true).show(ui, |ui| {
-                                ui.label("宽度"); ui.monospace(format!("{width_mm:.3} mm")); ui.end_row();
-                                ui.label("高度"); ui.monospace(format!("{height_mm:.3} mm")); ui.end_row();
-                                ui.label("拉伸深度"); ui.monospace(format!("{depth_mm:.3} mm")); ui.end_row();
-                                ui.label("理论体积"); ui.monospace(format!("{:.3} mm³", plan.volume_mm3)); ui.end_row();
-                            });
+                        match &plan.request.intent {
+                            ai::ModelingIntent::RectangularExtrusion { width_mm, height_mm, depth_mm }
+                            | ai::ModelingIntent::RectangularExtrusionWithCircularPocket { width_mm, height_mm, depth_mm, .. } => {
+                                egui::Grid::new("rai_ai_plan_dimensions").striped(true).show(ui, |ui| {
+                                    ui.label("宽度"); ui.monospace(format!("{width_mm:.3} mm")); ui.end_row();
+                                    ui.label("高度"); ui.monospace(format!("{height_mm:.3} mm")); ui.end_row();
+                                    ui.label("拉伸深度"); ui.monospace(format!("{depth_mm:.3} mm")); ui.end_row();
+                                    ui.label("理论体积"); ui.monospace(format!("{:.3} mm³", plan.volume_mm3)); ui.end_row();
+                                });
+                            }
+                            ai::ModelingIntent::FilletSelectedEdges { .. } | ai::ModelingIntent::ChamferSelectedEdges { .. } => {}
                         }
                         match &plan.request.intent {
                             ai::ModelingIntent::FilletSelectedEdges { radius_mm } => { ui.label(format!("圆角半径：{radius_mm:.3} mm")); ui.label(format!("持久边引用：{} 条", plan.selected_topology.len())); }
                             ai::ModelingIntent::ChamferSelectedEdges { distance_mm } => { ui.label(format!("倒角距离：{distance_mm:.3} mm")); ui.label(format!("持久边引用：{} 条", plan.selected_topology.len())); }
-                            ai::ModelingIntent::RectangularExtrusion { .. } => {}
+                            ai::ModelingIntent::RectangularExtrusion { .. }
+                            | ai::ModelingIntent::RectangularExtrusionWithCircularPocket { .. } => {}
                         }
                         ui.strong("拟执行特征步骤");
                         for (index, step) in plan.feature_steps.iter().enumerate() { ui.label(format!("{}. {step}", index + 1)); }
