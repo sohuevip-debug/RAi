@@ -192,6 +192,7 @@ enum FeatureEvaluatorKind {
     Revolve,
     Pocket,
     LinearPocketPattern,
+    CircularPocketPattern,
     Fillet,
     Chamfer,
 }
@@ -222,6 +223,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
         registry.register(FeatureEvaluatorKind::Revolve, evaluate_revolve);
         registry.register(FeatureEvaluatorKind::Pocket, evaluate_pocket);
         registry.register(FeatureEvaluatorKind::LinearPocketPattern, evaluate_linear_pocket_pattern);
+        registry.register(FeatureEvaluatorKind::CircularPocketPattern, evaluate_circular_pocket_pattern);
         registry.register(FeatureEvaluatorKind::Fillet, evaluate_fillet);
         registry.register(FeatureEvaluatorKind::Chamfer, evaluate_chamfer);
         registry
@@ -244,6 +246,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                 FeatureDefinition::Revolve { .. } => FeatureEvaluatorKind::Revolve,
                 FeatureDefinition::Pocket { .. } => FeatureEvaluatorKind::Pocket,
                 FeatureDefinition::LinearPocketPattern { .. } => FeatureEvaluatorKind::LinearPocketPattern,
+                FeatureDefinition::CircularPocketPattern { .. } => FeatureEvaluatorKind::CircularPocketPattern,
                 FeatureDefinition::Fillet { .. } => FeatureEvaluatorKind::Fillet,
                 FeatureDefinition::Chamfer { .. } => FeatureEvaluatorKind::Chamfer,
                 _ => return Err(format!(
@@ -424,6 +427,47 @@ fn translate_pattern_sketch(source: &SketchDefinition, offset: [f64; 2]) -> Sket
     }
     // Preserve entity and constraint IDs: constraints refer to the seed sketch's
     // stable local entity IDs, and a translated transient copy must keep them.
+    sketch
+}
+
+fn evaluate_circular_pocket_pattern(feature: &FeatureNode, inputs: &HashMap<FeatureId, FeatureOutput>, kernel: &dyn CadKernel) -> Result<FeatureOutput, String> {
+    let FeatureDefinition::CircularPocketPattern { target, profile, depth, count, center } = &feature.definition else {
+        return Err(format!("Feature '{}' is not a Circular Pocket Pattern.", feature.id.0));
+    };
+    let depth_mm = match depth { ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => *value, _ => return Err("圆周阵列 Pocket 深度必须是正的毫米数值。".into()) };
+    if !(2..=128).contains(count) || center.iter().any(|value| !value.is_finite()) {
+        return Err("圆周阵列参数无效：数量须为 2–128，中心坐标必须有限。".into());
+    }
+    let mut solid = match inputs.get(target) { Some(FeatureOutput::Solid(s)) => s.clone(), Some(FeatureOutput::Sketch(_)) => return Err("圆周阵列目标必须是实体。".into()), None => return Err(format!("圆周阵列目标 '{}' 尚未求值。", target.0)) };
+    let seed = match inputs.get(profile) { Some(FeatureOutput::Sketch(s)) => s, Some(FeatureOutput::Solid(_)) => return Err("圆周阵列轮廓必须是草图。".into()), None => return Err(format!("圆周阵列草图 '{}' 尚未求值。", profile.0)) };
+    for index in 0..*count {
+        let angle = std::f64::consts::TAU * index as f64 / *count as f64;
+        let sketch = rotate_pattern_sketch(seed, *center, angle);
+        solid = kernel.pocket_sketch(&solid, &sketch, depth_mm).map_err(|error| format!("圆周阵列第 {} 个实例切除失败：{}", index + 1, error))?;
+    }
+    Ok(FeatureOutput::Solid(solid))
+}
+
+fn rotate_pattern_sketch(source: &SketchDefinition, center: [f64; 2], angle: f64) -> SketchDefinition {
+    let mut sketch = source.clone();
+    let (sin, cos) = angle.sin_cos();
+    let rotate = |point: &mut [f64; 2]| {
+        let x = point[0] - center[0]; let y = point[1] - center[1];
+        point[0] = center[0] + x * cos - y * sin;
+        point[1] = center[1] + x * sin + y * cos;
+    };
+    for entity in &mut sketch.entities {
+        match &mut entity.geometry {
+            SketchEntityGeometry::Point { position } => rotate(position),
+            SketchEntityGeometry::Line { start, end } => { rotate(start); rotate(end); }
+            SketchEntityGeometry::Circle { center: point, .. } | SketchEntityGeometry::Arc { center: point, .. } => {
+                rotate(point);
+                if let SketchEntityGeometry::Arc { start_angle, end_angle, .. } = &mut entity.geometry {
+                    *start_angle += angle; *end_angle += angle;
+                }
+            }
+        }
+    }
     sketch
 }
 
