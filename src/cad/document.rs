@@ -293,7 +293,8 @@ impl CadDocument {
                     } else { None }
                 }
                 FeatureDefinition::Fillet { source, .. }
-                | FeatureDefinition::Chamfer { source, .. } => {
+                | FeatureDefinition::Chamfer { source, .. }
+                | FeatureDefinition::Shell { source, .. } => {
                     (!is_solid(source)).then(|| format!("modifier source '{}' must reference a solid-producing feature", source.0))
                 }
             };
