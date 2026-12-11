@@ -35,7 +35,7 @@ A mixed line/arc example can define a semicircular crown by connecting line endp
 
 ## Implemented topology and geometry
 
-- The current base creation path produces one native Body, one Sketch and one Extrude feature. The evaluator supports Revolve, one top-face Pocket, Fillet and Chamfer. Revolve and Pocket have native session/UI commands. Fillet and Chamfer now also have session commands and viewport multi-edge selection, with transactional OCCT recompute.
+- The current base creation path produces one native Body, one Sketch and one Extrude feature. The evaluator supports Revolve, placed-frame Pocket, serial Fillet and Chamfer modifiers. Revolve and Pocket have native session/UI commands. Fillet and Chamfer now also have session commands and viewport multi-edge selection, with transactional OCCT recompute.
 - Multiple disconnected closed wires in one sketch, with automatic endpoint-based loop assembly.
 - Mixed straight-line and circular-arc loops; standalone full-circle loops.
 - One outer material boundary plus multiple direct inner holes.
@@ -61,11 +61,11 @@ A mixed line/arc example can define a semicircular crown by connecting line endp
 
 - The native modeling window now exposes a separate Pocket profile editor and cut-depth parameter.
 - A Pocket is persisted as its own typed `FeatureDefinition::Pocket`, referencing the base solid feature and an independent Sketch feature. It does not overwrite the base Sketch or mutate imported cad-IR data.
-- The current kernel adapter builds an exact OCCT cutter from the Pocket sketch, positions it at the target solid's maximum Z plane, extrudes it along -Z, and applies a Boolean difference. The result must be a valid B-Rep with a strictly reduced positive volume.
-- The current scope is deliberately limited to one Pocket on the existing single-body Sketch → Extrude base, with a global-XY profile and a depth no greater than the body's Z thickness.
+- The kernel adapter builds an exact OCCT cutter from the Pocket sketch on its resolved plane and applies a Boolean difference. GlobalXY preserves the established top-face / -Z behavior; canonical YZ and ZX planes cut along their positive normal, while explicit Placed and Datum frames cut along their negative normal. The result must be a valid B-Rep with a strictly reduced positive volume.
+- The current scope is one Pocket on the supported single-body feature chain. GlobalXY, canonical YZ/ZX, explicit Placed frames, and document-owned Datum Plane sketches are supported; depth is finite, positive, and bounded against the target body's bounding-box diagonal.
 - Pocket parameter edits retain any serial downstream Fillet/Chamfer features and recompute the complete chain. Persistent edge references are re-resolved against the edited upstream result; stale or ambiguous references cause an atomic rollback rather than silently dropping or bypassing downstream features.
 - Editing the base Sketch/Extrude inputs also recomputes the full supported Pocket and modifier chain. Existing downstream nodes are retained; topology-dependent operations must still resolve their persistent references or the upstream edit is rolled back.
-- The UI command changes to **创建 / 更新 Pocket** when the base extrusion exists or a Pocket is already present. Updating replaces only the Pocket sketch/depth inputs and recomputes the Boolean result; it does not rewrite the source extrusion sketch. Selecting arbitrary support faces, sketch-plane offsets/rotations, through-all/up-to-face modes, repeated Pocket chains, and multi-body targets are not implemented.
+- The UI command changes to **创建 / 更新 Pocket** when the base extrusion exists or a Pocket is already present. Updating replaces only the Pocket sketch/depth inputs and recomputes the Boolean result; it does not rewrite the source extrusion sketch. Selecting persistent OCCT support faces, through-all/up-to-face termination modes, repeated Pocket chains, and multi-body targets are not implemented.
 - Pocket creation and parameter editing are transactional: failed validation or Boolean recompute restores the accepted document and does not change undo/redo history. Successful Pocket features participate in `.rai` save/open, full recompute, STEP export, undo and redo.
 - Regression tests have been authored for material removal, JSON and `.rai` save/open rebuild, parameter editing, undo/redo, and rejection of a non-intersecting cutter. They have not been executed.
 
@@ -278,8 +278,9 @@ Native Sketch profiles now retain local 2D coordinates and can be evaluated on
 GlobalXY, GlobalYZ, and GlobalZX. The OCCT extrusion adapter maps those local
 coordinates into the corresponding world plane and extrudes along its positive
 normal; the resulting B-Rep remains an ordinary OCCT Solid in the same feature
-history. Pocket, Revolve, Sweep, and Loft keep their explicit GlobalXY guards
-until their own placement/direction semantics are implemented. A serialized
+history. Pocket now resolves its own cutting direction from the sketch frame; Revolve,
+Sweep, and Loft keep their explicit GlobalXY guards until their placement and
+axis semantics are implemented. A serialized
 `Datum(String)` reference is not silently interpreted: unresolved arbitrary
 Datum planes are rejected rather than assigned a guessed transform.
 
@@ -296,10 +297,9 @@ retain their previous representation.
 
 The profile-to-OCCT boundary maps every line, arc, and circle from local 2D
 coordinates through the same frame, and Extrude follows its derived positive
-normal. This is an explicit placed frame, not yet a document-owned Datum Plane
-feature: named datum references still require a persistent datum object,
-dependency edges, edit propagation, and lifecycle support. Pocket, Revolve,
-Sweep, and Loft retain their existing supported-placement guards.
+normal. This explicit frame can be used by Extrude and Pocket. Named Datum references
+are resolved through document-owned construction planes with dependency-aware
+edit propagation; Revolve, Sweep, and Loft retain their existing placement guards.
 
 
 ## Document-owned Datum Planes
