@@ -600,18 +600,19 @@ impl NativeModelingSession {
         validate_depth(depth)?;
         evaluate_profile(&sketch)?;
         self.validate_supported_document()?;
-        if self.document.bodies.len() != 1 {
-            return Err("Pocket 需要唯一的原生 Body。".into());
+        if !self.document.bodies.contains_key(&BodyId::new(BODY_ID)) {
+            return Err("Pocket 需要已有的主 Body。".into());
         }
         let body_id = BodyId::new(BODY_ID);
         let target_id = self.document.bodies.get(&body_id)
             .and_then(|body| body.tip.clone()).ok_or("原生主体没有有效末端实体特征")?;
         let target_node = self.document.features.get(&target_id).ok_or("Pocket 目标特征不存在")?;
-        if !matches!(&target_node.definition, FeatureDefinition::Extrude { .. } | FeatureDefinition::Pocket { .. })
+        if !matches!(&target_node.definition,
+            FeatureDefinition::Extrude { .. } | FeatureDefinition::Pocket { .. } | FeatureDefinition::Boolean { .. })
             || self.document.features.values().any(|node| matches!(
                 &node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. }
             )) {
-            return Err("Pocket 只能串联在基础 Extrude 或前一个 Pocket 后；不能插入 Revolve/Fillet/Chamfer 修饰链。".into());
+            return Err("Pocket 只能串联在 Extrude、Pocket 或 Boolean 后；不能插入 Revolve/Fillet/Chamfer 修饰链。".into());
         }
         let before = self.document.clone();
         let result = (|| {
@@ -1831,66 +1832,86 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
             return Err("每个 Boolean 操作必须对应一个独立工具 Body，且只能有一个主 Body。".into());
         }
 
-        // Find the first operation by locating the target that is not another Boolean result.
-        let boolean_ids: std::collections::HashSet<_> =
-            boolean_nodes.iter().map(|node| node.id.clone()).collect();
-        let mut roots = boolean_nodes.iter().filter_map(|node| match &node.definition {
-            FeatureDefinition::Boolean { target, .. } if !boolean_ids.contains(target) => Some(target.clone()),
+        let operation_nodes: Vec<_> = self.document.features.values().filter(|node| {
+            matches!(&node.definition, FeatureDefinition::Boolean { .. } | FeatureDefinition::Pocket { .. })
+        }).collect();
+        let operation_ids: std::collections::HashSet<_> =
+            operation_nodes.iter().map(|node| node.id.clone()).collect();
+        let mut roots = operation_nodes.iter().filter_map(|node| match &node.definition {
+            FeatureDefinition::Boolean { target, .. } | FeatureDefinition::Pocket { target, .. }
+                if !operation_ids.contains(target) => Some(target.clone()),
             _ => None,
         });
-        let mut chain_tip = roots.next().ok_or("Boolean 历史缺少主实体起点。")?;
+        let mut chain_tip = roots.next().ok_or("加工历史缺少主实体起点。")?;
         if roots.next().is_some() {
-            return Err("Boolean 历史存在多个起点，不能形成单一特征链。".into());
+            return Err("加工历史存在多个起点，不能形成单一特征链。".into());
         }
         let mut visited = std::collections::HashSet::new();
         let mut used_tools = std::collections::HashSet::new();
         loop {
-            let next: Vec<_> = boolean_nodes.iter().copied().filter(|node| {
-                matches!(&node.definition, FeatureDefinition::Boolean { target, .. } if target == &chain_tip)
+            let next: Vec<_> = operation_nodes.iter().copied().filter(|node| match &node.definition {
+                FeatureDefinition::Boolean { target, .. } | FeatureDefinition::Pocket { target, .. } => target == &chain_tip,
+                _ => false,
             }).collect();
             if next.len() > 1 {
-                return Err("Boolean 历史不能分叉；每次操作必须作用于上一个 Boolean 结果。".into());
+                return Err("Pocket/Boolean 历史不能分叉；每次加工必须作用于上一步结果。".into());
             }
-            let Some(boolean) = next.first().copied() else { break; };
-            if !visited.insert(boolean.id.clone()) {
-                return Err("Boolean 历史存在循环依赖。".into());
+            let Some(operation) = next.first().copied() else { break; };
+            if !visited.insert(operation.id.clone()) {
+                return Err("Pocket/Boolean 历史存在循环依赖。".into());
             }
-            let FeatureDefinition::Boolean { target, tool, .. } = &boolean.definition else { unreachable!() };
-            let target_node = self.document.features.get(target).ok_or("Boolean 目标特征不存在")?;
-            let tool_node = self.document.features.get(tool).ok_or("Boolean 工具体征不存在")?;
-            if boolean.body != primary_body.id || target_node.body != primary_body.id
-                || tool_node.body == primary_body.id || !used_tools.insert(tool_node.body.clone())
-            {
-                return Err("Boolean 目标必须属于主 Body；每个工具必须属于独立且唯一的工具 Body。".into());
+            if operation.body != primary_body.id || operation.suppressed {
+                return Err("Pocket/Boolean 特征必须属于主 Body 且不能被抑制。".into());
             }
-            let tool_body = self.document.bodies.get(&tool_node.body).ok_or("Boolean 工具 Body 不存在")?;
-            if tool_body.tip.is_some() {
-                return Err("Boolean 工具 Body 不应作为独立最终实体输出。".into());
+            match &operation.definition {
+                FeatureDefinition::Pocket { target, profile, depth } => {
+                    let target_node = self.document.features.get(target).ok_or("Pocket 目标不存在")?;
+                    let profile_node = self.document.features.get(profile).ok_or("Pocket 草图不存在")?;
+                    if target_node.body != primary_body.id || profile_node.body != primary_body.id
+                        || !matches!(&profile_node.definition, FeatureDefinition::Sketch { .. })
+                        || profile_node.suppressed {
+                        return Err("Pocket 必须引用主 Body 中前一步实体和独立草图。".into());
+                    }
+                    let FeatureDefinition::Sketch { sketch } = &profile_node.definition else { unreachable!() };
+                    evaluate_profile(sketch)?;
+                    match depth {
+                        ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => {}
+                        _ => return Err("Pocket 深度必须是有效的正毫米数值。".into()),
+                    }
+                }
+                FeatureDefinition::Boolean { target, tool, .. } => {
+                    let target_node = self.document.features.get(target).ok_or("Boolean 目标特征不存在")?;
+                    let tool_node = self.document.features.get(tool).ok_or("Boolean 工具体征不存在")?;
+                    if target_node.body != primary_body.id || tool_node.body == primary_body.id
+                        || !used_tools.insert(tool_node.body.clone()) {
+                        return Err("Boolean 目标必须属于主 Body；每个工具必须属于独立且唯一的工具 Body。".into());
+                    }
+                    let tool_body = self.document.bodies.get(&tool_node.body).ok_or("Boolean 工具 Body 不存在")?;
+                    if tool_body.tip.is_some() || tool_node.suppressed {
+                        return Err("Boolean 工具 Body 必须是未抑制的临时工具 Body。".into());
+                    }
+                    let FeatureDefinition::Extrude { profile, .. } = &tool_node.definition else {
+                        return Err("Boolean 工具体必须由原生 Extrude 特征生成。".into());
+                    };
+                    let profile_node = self.document.features.get(profile).ok_or("Boolean 工具草图不存在")?;
+                    if profile_node.body != tool_body.id || profile_node.suppressed
+                        || !matches!(&profile_node.definition, FeatureDefinition::Sketch { .. }) {
+                        return Err("Boolean 工具体必须引用同一工具 Body 内未抑制的 Sketch。".into());
+                    }
+                }
+                _ => unreachable!(),
             }
-            if !matches!(&tool_node.definition, FeatureDefinition::Extrude { .. }) {
-                return Err("Boolean 工具体必须由原生 Extrude 特征生成。".into());
-            }
-            let FeatureDefinition::Extrude { profile, .. } = &tool_node.definition else { unreachable!() };
-            let profile_node = self.document.features.get(profile).ok_or("Boolean 工具草图不存在")?;
-            if profile_node.body != tool_body.id
-                || !matches!(&profile_node.definition, FeatureDefinition::Sketch { .. })
-            {
-                return Err("Boolean 工具体必须引用同一工具 Body 内的 Sketch。".into());
-            }
-            if boolean.suppressed || tool_node.suppressed || profile_node.suppressed {
-                return Err("当前 Boolean 历史暂不支持抑制特征。".into());
-            }
-            chain_tip = boolean.id.clone();
+            chain_tip = operation.id.clone();
         }
-        if visited.len() != boolean_nodes.len() {
-            return Err("所有 Boolean 特征必须形成从主实体末端开始的连续单链。".into());
+        if visited.len() != operation_nodes.len() {
+            return Err("所有 Pocket/Boolean 特征必须形成从主实体起点开始的连续单链。".into());
         }
         if primary_body.tip.as_ref() != Some(&chain_tip) {
-            return Err("主 Body 的末端必须是最后一个 Boolean 结果。".into());
+            return Err("主 Body 的末端必须是最后一个 Pocket/Boolean 结果。".into());
         }
         for node in self.document.features.values() {
             if matches!(&node.definition, FeatureDefinition::Sweep { .. } | FeatureDefinition::Loft { .. }) {
-                return Err(format!("Boolean 闭环尚未注册 '{}' 的求值器。", node.id.0));
+                return Err(format!("当前混合加工链尚未注册 '{}' 的求值器。", node.id.0));
             }
         }
         Ok(())
