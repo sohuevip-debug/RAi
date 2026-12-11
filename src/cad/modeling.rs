@@ -398,6 +398,76 @@ impl NativeModelingSession {
         }
     }
 
+    pub fn create_circular_pocket_pattern(&mut self, sketch: SketchDefinition, depth_mm: f64, count: u32, center: [f64; 2]) -> Result<Solid, String> {
+        validate_depth(depth_mm)?;
+        evaluate_profile(&sketch)?;
+        if !(2..=128).contains(&count) || center.iter().any(|value| !value.is_finite()) { return Err("圆周孔阵列数量须为 2–128，中心坐标必须有限。".into()); }
+        self.validate_supported_document()?;
+        let body_id = BodyId::new(BODY_ID);
+        let target_id = self.document.bodies.get(&body_id).and_then(|body| body.tip.clone()).ok_or("原生主体没有有效末端实体特征")?;
+        if self.document.features.values().any(|node| matches!(&node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. })) {
+            return Err("圆周孔阵列必须添加在 Fillet/Chamfer 修饰链之前。".into());
+        }
+        let before = self.document.clone();
+        let result = (|| {
+            let sketch_id = self.next_pocket_feature_id("circular-pattern-sketch");
+            let pattern_id = self.next_modifier_feature_id("circular-pocket-pattern");
+            self.document.features.insert(sketch_id.clone(), FeatureNode { id: sketch_id.clone(), body: body_id.clone(), name: format!("圆周阵列种子草图（{} 个曲线实体）", sketch.entities.len()), definition: FeatureDefinition::Sketch { sketch }, suppressed: false, state: FeatureState::UpToDate, last_error: None });
+            self.document.features.insert(pattern_id.clone(), FeatureNode {
+                id: pattern_id.clone(), body: body_id.clone(), name: format!("圆周 Pocket 阵列（{} 个）", count),
+                definition: FeatureDefinition::CircularPocketPattern {
+                    target: target_id, profile: sketch_id,
+                    depth: ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter }, count, center,
+                }, suppressed: false, state: FeatureState::UpToDate, last_error: None,
+            });
+            self.document.bodies.get_mut(&body_id).ok_or("原生文档缺少主体 Body")?.tip = Some(pattern_id);
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|e| e.to_string())?;
+            self.validate_supported_document()?;
+            self.rebuild_current_solid()
+        })();
+        match result { Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }, Err(error) => { self.document = before; Err(error) } }
+    }
+
+    pub fn circular_pocket_pattern_parameters(&self, pattern_id: &FeatureId) -> Result<(SketchDefinition, f64, u32, [f64; 2]), String> {
+        self.validate_supported_document()?;
+        let node = self.document.features.get(pattern_id).ok_or("找不到指定圆周阵列特征")?;
+        let FeatureDefinition::CircularPocketPattern { profile, depth, count, center, .. } = &node.definition else { return Err("指定特征不是圆周 Pocket 阵列".into()); };
+        let sketch_node = self.document.features.get(profile).ok_or("圆周阵列种子草图不存在")?;
+        let FeatureDefinition::Sketch { sketch } = &sketch_node.definition else { return Err("圆周阵列轮廓不是草图".into()); };
+        let depth_mm = match depth { ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => *value, _ => return Err("圆周阵列深度必须是正毫米数值".into()) };
+        Ok((sketch.clone(), depth_mm, *count, *center))
+    }
+
+    pub fn edit_circular_pocket_pattern(&mut self, pattern_id: &FeatureId, sketch: SketchDefinition, depth_mm: f64, count: u32, center: [f64; 2]) -> Result<Solid, String> {
+        validate_depth(depth_mm)?;
+        evaluate_profile(&sketch)?;
+        if !(2..=128).contains(&count) || center.iter().any(|value| !value.is_finite()) { return Err("圆周孔阵列数量须为 2–128，中心坐标必须有限。".into()); }
+        self.validate_supported_document()?;
+        let node = self.document.features.get(pattern_id).ok_or("找不到指定圆周阵列特征")?;
+        let FeatureDefinition::CircularPocketPattern { profile, .. } = &node.definition else { return Err("指定特征不是圆周 Pocket 阵列".into()); };
+        let profile_id = profile.clone();
+        let before = self.document.clone();
+        let result = (|| {
+            self.document.features.get_mut(&profile_id).ok_or("圆周阵列种子草图不存在")?.definition = FeatureDefinition::Sketch { sketch };
+            let pattern_node = self.document.features.get_mut(pattern_id).ok_or("圆周阵列特征不存在")?;
+            let FeatureDefinition::CircularPocketPattern { depth, count: stored_count, center: stored_center, .. } = &mut pattern_node.definition else { return Err("指定特征不是圆周 Pocket 阵列".into()); };
+            *depth = ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter };
+            *stored_count = count; *stored_center = center;
+            pattern_node.name = format!("圆周 Pocket 阵列（{} 个）", count);
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.mark_dirty_from(&profile_id).map_err(|e| e.to_string())?;
+            self.document.validate().map_err(|e| e.to_string())?;
+            self.validate_supported_document()?;
+            let solid = self.rebuild_current_solid()?;
+            for node in self.document.features.values_mut() {
+                if node.state == FeatureState::Dirty { node.state = FeatureState::UpToDate; node.last_error = None; }
+            }
+            Ok(solid)
+        })();
+        match result { Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }, Err(error) => { self.document = before; Err(error) } }
+    }
+
     /// Create several serial Pockets as one failure-atomic native transaction.
     /// Undo history still records each accepted feature, matching ordinary modeling.
     pub fn create_pockets(&mut self, pockets: Vec<(SketchDefinition, f64)>) -> Result<Solid, String> {
@@ -612,6 +682,7 @@ impl NativeModelingSession {
                 FeatureDefinition::Revolve { .. } => "Revolve",
                 FeatureDefinition::Pocket { .. } => "Pocket",
                 FeatureDefinition::LinearPocketPattern { .. } => "Linear Pattern",
+                FeatureDefinition::CircularPocketPattern { .. } => "Circular Pattern",
                 FeatureDefinition::Fillet { .. } => "Fillet",
                 FeatureDefinition::Chamfer { .. } => "Chamfer",
                 FeatureDefinition::Sweep { .. } => "Sweep",
@@ -646,7 +717,7 @@ impl NativeModelingSession {
         }
         let pocket_profiles: Vec<_> = impacted.iter().filter_map(|id| {
             self.document.features.get(id).and_then(|node| match &node.definition {
-                FeatureDefinition::Pocket { profile, .. } | FeatureDefinition::LinearPocketPattern { profile, .. } => Some(profile.clone()),
+                FeatureDefinition::Pocket { profile, .. } | FeatureDefinition::LinearPocketPattern { profile, .. } | FeatureDefinition::CircularPocketPattern { profile, .. } => Some(profile.clone()),
                 _ => None,
             })
         }).collect();
@@ -902,13 +973,16 @@ impl NativeModelingSession {
             FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. }
         );
         let is_pocket = matches!(definition, FeatureDefinition::Pocket { .. });
-        let is_pattern = matches!(definition, FeatureDefinition::LinearPocketPattern { .. });
+        let is_pattern = matches!(definition, FeatureDefinition::LinearPocketPattern { .. } | FeatureDefinition::CircularPocketPattern { .. });
         if is_modifier {
             return self.delete_terminal_modifier();
         }
         if is_pattern {
-            let FeatureDefinition::LinearPocketPattern { target, profile, .. } = definition else { unreachable!() };
-            let target = target.clone(); let profile = profile.clone();
+            let (target, profile) = match definition {
+                FeatureDefinition::LinearPocketPattern { target, profile, .. }
+                | FeatureDefinition::CircularPocketPattern { target, profile, .. } => (target.clone(), profile.clone()),
+                _ => unreachable!(),
+            };
             let before = self.document.clone();
             let result = (|| {
                 self.document.features.remove(&tip);
@@ -1371,6 +1445,26 @@ impl NativeModelingSession {
         }
         let pattern_count = self.document.features.values().filter(|node| matches!(&node.definition, FeatureDefinition::LinearPocketPattern { .. })).count();
         if visited_patterns != pattern_count || pattern_profiles.len() != visited_patterns { return Err("线性阵列必须形成连续单链，且每个阵列拥有独立草图。".into()); }
+        let mut visited_circular_patterns = 0usize;
+        let mut circular_pattern_profiles = std::collections::HashSet::new();
+        loop {
+            let next_patterns: Vec<_> = self.document.features.values().filter(|node| matches!(&node.definition, FeatureDefinition::CircularPocketPattern { target, .. } if target == &chain_tip)).collect();
+            if next_patterns.len() > 1 { return Err("同一实体特征不能分叉添加多个圆周阵列。".into()); }
+            let Some(pattern_node) = next_patterns.first().copied() else { break; };
+            if has_revolve || pattern_node.body != body.id || pattern_node.suppressed { return Err("圆周阵列仅支持当前唯一 Body 的未抑制 Extrude/Pocket/Pattern 链。".into()); }
+            let FeatureDefinition::CircularPocketPattern { target, profile, depth, count, center } = &pattern_node.definition else { unreachable!() };
+            if target != &chain_tip || !circular_pattern_profiles.insert(profile.clone()) { return Err("圆周阵列必须引用前一实体特征和独立种子草图。".into()); }
+            let profile_node = self.document.features.get(profile).ok_or("圆周阵列种子草图不存在")?;
+            if profile_node.body != body.id { return Err("圆周阵列草图的 Body 归属不匹配".into()); }
+            let FeatureDefinition::Sketch { sketch } = &profile_node.definition else { return Err("圆周阵列轮廓特征类型不匹配".into()); };
+            evaluate_profile(sketch)?;
+            match depth { ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && *value > 0.0 => {}, _ => return Err("圆周阵列 Pocket 深度必须是有效毫米数值".into()) }
+            if !(2..=128).contains(count) || center.iter().any(|value| !value.is_finite()) { return Err("圆周阵列数量或中心坐标无效".into()); }
+            expected_order.push(profile.clone()); expected_order.push(pattern_node.id.clone());
+            chain_tip = pattern_node.id.clone(); visited_circular_patterns += 1;
+        }
+        let circular_pattern_count = self.document.features.values().filter(|node| matches!(&node.definition, FeatureDefinition::CircularPocketPattern { .. })).count();
+        if visited_circular_patterns != circular_pattern_count || circular_pattern_profiles.len() != visited_circular_patterns { return Err("圆周阵列必须形成连续单链，且每个阵列拥有独立草图。".into()); }
         let base_tip = chain_tip.clone();
         let mut active_tip = base_tip.clone();
         let mut visited_modifiers = 0usize;
