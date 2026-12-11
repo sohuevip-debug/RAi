@@ -1644,6 +1644,9 @@ impl RaiApp {
                     let extent = self.native_modeling.pocket_extent(&pocket_id)?;
                     self.native_pocket_through_all = extent == cad::PocketExtent::ThroughAll;
                     self.native_pocket_up_to_face = extent == cad::PocketExtent::UpToFace;
+                    self.native_selected_face_references = self.native_modeling
+                        .pocket_termination_face(&pocket_id)?.into_iter().collect();
+                    self.native_selected_face_indices.clear();
                     self.native_pocket_edit_feature_id = Some(pocket_id.0);
                     Ok("选中 Pocket 的草图与深度已载入编辑器")
                 })(),
@@ -4316,7 +4319,8 @@ impl eframe::App for RaiApp {
                         if self.native_pocket_up_to_face {
                             ui.horizontal(|ui| {
                                 ui.label(format!("终止面：{} 个已选", self.native_selected_face_references.len()));
-                                if ui.button("重新选择面").clicked() {
+                                if ui.add_enabled(self.native_pocket_edit_feature_id.is_none(),
+                                    egui::Button::new("重新选择面")).clicked() {
                                     self.face_selection_mode = true;
                                     self.edge_selection_mode = false;
                                     self.native_selected_face_indices.clear();
