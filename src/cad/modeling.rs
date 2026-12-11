@@ -3345,6 +3345,11 @@ mod tests {
         assert_eq!(session.document.resolved_datum_plane("datum-offset").unwrap().origin, moved.origin);
         assert!(session.redo().unwrap().is_none());
         assert_eq!(session.document.resolved_datum_plane("datum-offset").unwrap().origin, adjusted.origin);
+        session.delete_datum_plane("datum-offset").unwrap();
+        assert!(!session.document.datum_planes.contains_key("datum-offset"));
+        assert!(!session.document.datum_plane_attachments.contains_key("datum-offset"));
+        assert!(session.undo().unwrap().is_none());
+        assert!(session.document.datum_plane_attachments.contains_key("datum-offset"));
     }
 
     #[test]
