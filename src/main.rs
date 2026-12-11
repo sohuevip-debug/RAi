@@ -2606,7 +2606,11 @@ impl RaiApp {
     }
 
     fn is_native_model_active(&self) -> bool {
-        !self.native_modeling.document.features.is_empty()
+        let displayed_native_body = self.selected_model
+            .and_then(|index| self.models.get(index))
+            .is_some_and(|model| model.hierarchy_keys.iter().any(|key| key == "rai-native-document"));
+        displayed_native_body
+            && !self.native_modeling.document.features.is_empty()
             && self.ir_document.is_none()
             && self.source_brep.is_none()
     }
