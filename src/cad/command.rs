@@ -4,7 +4,7 @@
 //! A plan preview runs against a cloned session; applying it replays the exact
 //! reviewed command list on another clone and swaps the session only on success.
 use super::{
-    feature::{AxisReference, TopologyReference},
+    feature::{AxisReference, FeatureDefinition, FeatureId, TopologyReference},
     modeling::{NativeModelingSession, RectExtrudeParameters},
     sketch::SketchDefinition,
 };
@@ -20,6 +20,7 @@ pub enum CadCommand {
     CreateCircularPocketPattern { sketch: SketchDefinition, depth_mm: f64, count: u32, center: [f64; 2] },
     CreateFillet { edges: Vec<TopologyReference>, radius_mm: f64 },
     CreateChamfer { edges: Vec<TopologyReference>, distance_mm: f64 },
+    EditFeatureDefinition { feature_id: FeatureId, definition: FeatureDefinition },
 }
 
 impl CadCommand {
@@ -33,6 +34,7 @@ impl CadCommand {
             Self::CreateCircularPocketPattern { .. } => "圆周 Pocket 阵列",
             Self::CreateFillet { .. } => "圆角",
             Self::CreateChamfer { .. } => "倒角",
+            Self::EditFeatureDefinition { .. } => "编辑原生特征",
         }
     }
 
@@ -55,6 +57,8 @@ impl CadCommand {
                 session.create_fillet_from_references(edges, *radius_mm),
             Self::CreateChamfer { edges, distance_mm } =>
                 session.create_chamfer_from_references(edges, *distance_mm),
+            Self::EditFeatureDefinition { feature_id, definition } =>
+                session.edit_feature_definition(feature_id, definition.clone()),
         }
     }
 }
@@ -266,6 +270,36 @@ mod tests {
         assert!(solid.is_valid());
         assert_eq!(session.document.features.len(), 2);
         assert!(session.undo().unwrap().is_none());
+    }
+
+    #[test]
+    fn feature_edit_command_previews_without_mutation_and_applies_transactionally() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 15.0, depth: 10.0,
+        }).unwrap();
+        let before = session.document.clone();
+        let feature_id = FeatureId::new("extrude-main");
+        let mut definition = session.document.features[&feature_id].definition.clone();
+        let FeatureDefinition::Extrude { distance, .. } = &mut definition else {
+            panic!("base feature must be an extrusion");
+        };
+        *distance = super::super::feature::ParameterValue::Scalar {
+            value: 20.0,
+            unit: super::super::feature::ParameterUnit::Millimeter,
+        };
+        let plan = CadPlan::new(vec![CadCommand::EditFeatureDefinition {
+            feature_id,
+            definition,
+        }]).unwrap();
+        let preview = plan.preview(&session).unwrap();
+        assert_eq!(session.document, before);
+        assert!((preview.steps[0].volume_mm3 - 20.0 * 15.0 * 20.0).abs() < 1.0e-6);
+
+        let solid = plan.apply_preview(&mut session, &preview).unwrap();
+        assert!(solid.is_valid());
+        assert!((solid.volume() - 6_000.0).abs() < 1.0e-6);
+        assert!((session.undo().unwrap().unwrap().volume() - 3_000.0).abs() < 1.0e-6);
     }
 
     #[test]
