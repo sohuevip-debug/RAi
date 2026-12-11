@@ -1450,6 +1450,35 @@ impl RaiApp {
         self.log(self.status.clone());
     }
 
+    fn delete_selected_native_terminal_feature(&mut self) {
+        let Some(selected_id) = self.native_selected_feature_id.clone() else {
+            self.status = "请先选择原生特征".into();
+            return;
+        };
+        let current_tip = self.native_modeling.document.bodies
+            .get(&cad::document::BodyId::new("body-main"))
+            .and_then(|body| body.tip.as_ref())
+            .map(|id| id.0.as_str());
+        if current_tip != Some(selected_id.as_str()) {
+            self.status = "拒绝删除：只能删除当前 Body 末端特征，请先移除下游依赖。".into();
+            self.log(self.status.clone());
+            return;
+        }
+        match self.native_modeling.delete_terminal_feature() {
+            Ok(solid) => {
+                self.apply_native_solid(solid);
+                self.native_selected_feature_id = None;
+                self.current_file = None;
+                self.status = "末端特征已删除；依赖草图（如有）同步移除，实体已重算。".into();
+                self.log(self.status.clone());
+            }
+            Err(error) => {
+                self.status = format!("删除末端特征失败，原模型保持不变：{error}");
+                self.log(self.status.clone());
+            }
+        }
+    }
+
     fn undo_native_modeling(&mut self) {
         match self.native_modeling.undo() {
             Ok(Some(solid)) => {
@@ -4003,6 +4032,7 @@ impl eframe::App for RaiApp {
         }
 
         let mut load_selected_native_feature = false;
+        let mut delete_selected_native_terminal_feature = false;
         egui::Panel::left("model_tree")
             .default_size(185.0)
             .min_size(120.0)
@@ -4189,6 +4219,22 @@ impl eframe::App for RaiApp {
                             if ui.button("载入到建模编辑器").clicked() {
                                 load_selected_native_feature = true;
                             }
+                            let is_body_tip = self.native_modeling.document.bodies
+                                .get(&cad::document::BodyId::new("body-main"))
+                                .and_then(|body| body.tip.as_ref())
+                                .is_some_and(|tip| tip.0 == selected_id);
+                            let is_deletable_terminal = is_body_tip && matches!(
+                                &feature.definition,
+                                cad::FeatureDefinition::Pocket { .. }
+                                    | cad::FeatureDefinition::Fillet { .. }
+                                    | cad::FeatureDefinition::Chamfer { .. }
+                            );
+                            if ui.add_enabled(
+                                is_deletable_terminal,
+                                egui::Button::new("删除末端特征")
+                            ).on_hover_text("只删除当前 Body 末端；Pocket 会同时删除其专属草图").clicked() {
+                                delete_selected_native_terminal_feature = true;
+                            }
                         } else {
                             self.native_selected_feature_id = None;
                         }
@@ -4211,6 +4257,9 @@ impl eframe::App for RaiApp {
 
         if load_selected_native_feature {
             self.load_selected_native_feature_into_editor();
+        }
+        if delete_selected_native_terminal_feature {
+            self.delete_selected_native_terminal_feature();
         }
 
         egui::CentralPanel::default().show(ui, |ui| self.draw_viewport(ui));
