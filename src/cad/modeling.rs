@@ -4,7 +4,7 @@ use super::{
     document::{Body, CadDocument, CadLengthUnit, FeatureState},
     feature::{AxisReference, BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, TopologyReference, TopologyReferenceKind},
     topology::capture_edge_reference,
-    sketch::{DatumPlane, SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
+    sketch::{DatumPlane, DatumPlaneAttachment, SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
     profile::{evaluate_profile, polygon_points, polygon_sketch, profile_to_text, validate_polygon},
 };
 use cadrum::Solid;
@@ -129,9 +129,55 @@ impl NativeModelingSession {
         })
     }
 
-    /// Updates a construction plane and invalidates every sketch that references it.
+    /// Creates a construction plane at a signed normal offset from another Datum Plane.
+    pub fn create_offset_datum_plane(
+        &mut self,
+        id: impl Into<String>,
+        name: impl Into<String>,
+        parent_id: impl Into<String>,
+        offset_mm: f64,
+    ) -> Result<(), String> {
+        let id = id.into();
+        let name = name.into();
+        let parent_id = parent_id.into();
+        if !offset_mm.is_finite() {
+            return Err("Datum Plane offset must be finite.".into());
+        }
+        if self.document.datum_planes.contains_key(&id) {
+            return Err(format!("Datum Plane '{}' already exists.", id));
+        }
+        let parent = self.document.resolved_datum_plane(&parent_id)?;
+        let (_, _, _, normal) = parent.sketch_plane().frame()?;
+        let plane = DatumPlane {
+            id: id.clone(),
+            name,
+            origin: [
+                parent.origin[0] + normal[0] * offset_mm,
+                parent.origin[1] + normal[1] * offset_mm,
+                parent.origin[2] + normal[2] * offset_mm,
+            ],
+            u_axis: parent.u_axis,
+            v_axis: parent.v_axis,
+        };
+        plane.validate()?;
+        let transaction_id = id.clone();
+        self.edit_datum_plane_transaction(&transaction_id, move |document| {
+            document.datum_planes.insert(id.clone(), plane);
+            document.datum_plane_attachments.insert(id, DatumPlaneAttachment {
+                parent_id,
+                offset_mm,
+            });
+            Ok(())
+        })
+    }
+
+    /// Updates a construction plane's absolute frame. Attached planes must be edited
+    /// through update_offset_datum_plane so their parametric relationship is preserved.
     pub fn update_datum_plane(&mut self, plane: DatumPlane) -> Result<(), String> {
         plane.validate()?;
+        if self.document.datum_plane_attachments.contains_key(&plane.id) {
+            return Err(format!("Datum Plane '{}' is attached; edit its offset relationship instead.", plane.id));
+        }
         if !self.document.datum_planes.contains_key(&plane.id) {
             return Err(format!("Datum Plane '{}' does not exist.", plane.id));
         }
@@ -142,17 +188,35 @@ impl NativeModelingSession {
         })
     }
 
+    pub fn update_offset_datum_plane(&mut self, id: &str, offset_mm: f64) -> Result<(), String> {
+        if !offset_mm.is_finite() {
+            return Err("Datum Plane offset must be finite.".into());
+        }
+        if !self.document.datum_plane_attachments.contains_key(id) {
+            return Err(format!("Datum Plane '{}' has no offset attachment.", id));
+        }
+        let id_owned = id.to_string();
+        self.edit_datum_plane_transaction(id, move |document| {
+            document.datum_plane_attachments.get_mut(&id_owned)
+                .ok_or_else(|| format!("Datum Plane '{}' has no offset attachment.", id_owned))?
+                .offset_mm = offset_mm;
+            Ok(())
+        })
+    }
+
     /// Deletes an unused construction plane; referenced planes cannot be removed.
     pub fn delete_datum_plane(&mut self, id: &str) -> Result<(), String> {
         if !self.document.datum_planes.contains_key(id) {
             return Err(format!("Datum Plane '{}' does not exist.", id));
         }
-        let referenced = self.document.features.values().any(|node| {
+        let referenced_by_sketch = self.document.features.values().any(|node| {
             matches!(&node.definition, FeatureDefinition::Sketch { sketch }
                 if matches!(&sketch.plane, SketchPlane::Datum(datum_id) if datum_id == id))
         });
-        if referenced {
-            return Err(format!("Datum Plane '{}' is still referenced by a Sketch.", id));
+        let referenced_by_plane = self.document.datum_plane_attachments.values()
+            .any(|attachment| attachment.parent_id == id);
+        if referenced_by_sketch || referenced_by_plane {
+            return Err(format!("Datum Plane '{}' is still referenced by a Sketch or attached Datum Plane.", id));
         }
         self.edit_datum_plane_transaction(id, |document| {
             document.datum_planes.remove(id);
@@ -163,8 +227,7 @@ impl NativeModelingSession {
     fn resolve_sketch_plane(&self, sketch: &SketchDefinition) -> Result<SketchDefinition, String> {
         let mut resolved = sketch.clone();
         if let SketchPlane::Datum(id) = &sketch.plane {
-            let plane = self.document.datum_planes.get(id)
-                .ok_or_else(|| format!("Sketch references missing Datum Plane '{}'.", id))?;
+            let plane = self.document.resolved_datum_plane(id)?;
             resolved.plane = plane.sketch_plane();
         }
         resolved.validate()?;
@@ -181,9 +244,10 @@ impl NativeModelingSession {
             edit(&mut self.document)?;
             self.document.revision = self.document.revision.saturating_add(1);
             self.document.validate().map_err(|error| error.to_string())?;
+            let affected_plane_ids = self.document.datum_plane_dependency_closure(datum_plane_id);
             let affected: Vec<_> = self.document.features.values().filter_map(|node| {
                 matches!(&node.definition, FeatureDefinition::Sketch { sketch }
-                    if matches!(&sketch.plane, SketchPlane::Datum(id) if id == datum_plane_id))
+                    if matches!(&sketch.plane, SketchPlane::Datum(id) if affected_plane_ids.contains(id)))
                     .then_some(node.id.clone())
             }).collect();
             for id in affected {
