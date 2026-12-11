@@ -26,8 +26,8 @@ The native modeling session remains the authority for operation-specific validat
 
 ## Current limitations
 
-- The local prompt grammar still produces only one rectangular extrusion command.
+- The local prompt grammar supports rectangular extrusion and selection-aware Fillet/Chamfer commands. It does not yet compose a new base solid and topology-dependent modifiers in one prompt; modifiers operate on the currently active native B-Rep.
 - There is no connected LLM provider, remote execution, or autonomous apply.
-- A topology-dependent command requires explicit persistent references; the planner must not invent face/edge selection.
+- A topology-dependent command requires explicit persistent edge references captured from the viewport selection. The planner filters for Edge references and never guesses from transient indices.
 - Multi-step batch application is failure-atomic, while undo remains per native feature operation rather than one grouped undo record.
-- No build or test has been run for this milestone.
+- Parser tests were added for missing-selection rejection, explicit Fillet/Chamfer selection, and unit conversion. No build or test has been run for this milestone.
