@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::feature::{BodyId, FeatureDefinition, FeatureId, FeatureNode};
-use super::sketch::{DatumPlane, SketchPlane};
+use super::sketch::{DatumPlane, DatumPlaneAttachment, SketchPlane};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -41,6 +41,8 @@ pub struct CadDocument {
     pub length_unit: CadLengthUnit,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub datum_planes: BTreeMap<String, DatumPlane>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub datum_plane_attachments: BTreeMap<String, DatumPlaneAttachment>,
     #[serde(default)]
     pub bodies: BTreeMap<BodyId, Body>,
     #[serde(default)]
@@ -87,6 +89,7 @@ impl CadDocument {
             revision: 0,
             length_unit,
             datum_planes: BTreeMap::new(),
+            datum_plane_attachments: BTreeMap::new(),
             bodies: BTreeMap::new(),
             features: BTreeMap::new(),
         }
@@ -113,6 +116,49 @@ impl CadDocument {
         Ok(document)
     }
 
+    /// Resolve a Datum Plane through its attachment chain into a world-space frame.
+    pub fn resolved_datum_plane(&self, id: &str) -> Result<DatumPlane, String> {
+        fn resolve(document: &CadDocument, id: &str, visiting: &mut HashSet<String>) -> Result<DatumPlane, String> {
+            if !visiting.insert(id.to_string()) {
+                return Err(format!("Datum Plane attachment cycle includes '{}'.", id));
+            }
+            let plane = document.datum_planes.get(id)
+                .ok_or_else(|| format!("Datum Plane '{}' does not exist.", id))?;
+            let mut resolved = plane.clone();
+            if let Some(attachment) = document.datum_plane_attachments.get(id) {
+                if !attachment.offset_mm.is_finite() {
+                    return Err(format!("Datum Plane '{}' offset must be finite.", id));
+                }
+                let parent = resolve(document, &attachment.parent_id, visiting)?;
+                let (_, _, _, normal) = parent.sketch_plane().frame()?;
+                for axis in 0..3 {
+                    resolved.origin[axis] = parent.origin[axis] + normal[axis] * attachment.offset_mm;
+                }
+                resolved.u_axis = parent.u_axis;
+                resolved.v_axis = parent.v_axis;
+            }
+            visiting.remove(id);
+            resolved.validate()?;
+            Ok(resolved)
+        }
+        resolve(self, id, &mut HashSet::new())
+    }
+
+    /// Datum planes affected by changing one plane, including all attached descendants.
+    pub fn datum_plane_dependency_closure(&self, root: &str) -> BTreeSet<String> {
+        let mut affected = BTreeSet::from([root.to_string()]);
+        loop {
+            let before = affected.len();
+            for (child, attachment) in &self.datum_plane_attachments {
+                if affected.contains(&attachment.parent_id) {
+                    affected.insert(child.clone());
+                }
+            }
+            if affected.len() == before { break; }
+        }
+        affected
+    }
+
     pub fn validate(&self) -> Result<(), CadDocumentError> {
         let fail = |code, message: String| CadDocumentError { code, message };
         if self.schema_version != super::NATIVE_DOCUMENT_SCHEMA_VERSION {
@@ -128,6 +174,21 @@ impl CadDocument {
                 return Err(fail("DATUM_PLANE_ID_MISMATCH", format!("Datum Plane map key '{}' does not match its ID '{}'.", id, plane.id)));
             }
             plane.validate().map_err(|message| fail("DATUM_PLANE_INVALID", format!("Datum Plane '{}': {message}", id)))?;
+        }
+        for (id, attachment) in &self.datum_plane_attachments {
+            if !self.datum_planes.contains_key(id) || !self.datum_planes.contains_key(&attachment.parent_id) {
+                return Err(fail("DATUM_PLANE_ATTACHMENT_MISSING", format!(
+                    "Datum Plane attachment '{}' references a missing child or parent plane '{}'.", id, attachment.parent_id
+                )));
+            }
+            if id == &attachment.parent_id || !attachment.offset_mm.is_finite() {
+                return Err(fail("DATUM_PLANE_ATTACHMENT_INVALID", format!(
+                    "Datum Plane attachment '{}' has a self-reference or non-finite offset.", id
+                )));
+            }
+        }
+        for id in self.datum_plane_attachments.keys() {
+            self.resolved_datum_plane(id).map_err(|message| fail("DATUM_PLANE_ATTACHMENT_INVALID", message))?;
         }
         for (id, body) in &self.bodies {
             if id != &body.id || id.0.trim().is_empty() || body.name.trim().is_empty() {
