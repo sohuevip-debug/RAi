@@ -426,7 +426,7 @@ impl NativeModelingSession {
     /// The complete dependent feature chain is recomputed before the transaction is committed.
     pub fn edit_terminal_modifier_parameter(&mut self, value_mm: f64) -> Result<Solid, String> {
         validate_depth(value_mm)?;
-        let Some((feature_id, is_fillet, _)) = self.current_terminal_modifier()? else {
+        let Some((feature_id, _, _)) = self.current_terminal_modifier()? else {
             return Err("当前 Body 末端没有可编辑的 Fillet/Chamfer 特征".into());
         };
         let before = self.document.clone();
@@ -1594,5 +1594,39 @@ mod tests {
         assert_eq!(session.document, before);
         assert!(!session.can_undo() || session.undo.len() == 1);
     }
+
+    #[test]
+    fn terminal_modifier_parameter_edit_and_delete_are_transactional() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let edges = session.capture_current_edge_references(&[0]).unwrap();
+        session.create_fillet_from_references(&edges, 1.0).unwrap();
+
+        let (feature_id, is_fillet, value) = session.current_terminal_modifier().unwrap().unwrap();
+        assert!(is_fillet);
+        assert_eq!(value, 1.0);
+        let updated = session.edit_terminal_modifier_parameter(1.5).unwrap();
+        assert!(updated.is_valid());
+        let (updated_id, updated_is_fillet, updated_value) =
+            session.current_terminal_modifier().unwrap().unwrap();
+        assert_eq!(updated_id, feature_id);
+        assert!(updated_is_fillet);
+        assert_eq!(updated_value, 1.5);
+
+        let before_invalid_edit = session.document.clone();
+        assert!(session.edit_terminal_modifier_parameter(f64::NAN).is_err());
+        assert_eq!(session.document, before_invalid_edit);
+
+        let base_tip = FeatureId::new(EXTRUDE_ID);
+        let restored = session.delete_terminal_modifier().unwrap();
+        assert!(restored.is_valid());
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref(), Some(&base_tip));
+        assert!(!session.document.features.contains_key(&feature_id));
+        assert!(session.undo().unwrap().unwrap().is_valid());
+        assert!(session.document.features.contains_key(&feature_id));
+        assert!(session.redo().unwrap().unwrap().is_valid());
+        assert!(!session.document.features.contains_key(&feature_id));
+    }
+
 
 }
