@@ -144,6 +144,17 @@ impl NativeModelingSession {
         })
     }
 
+    fn resolve_sketch_plane(&self, sketch: &SketchDefinition) -> Result<SketchDefinition, String> {
+        let mut resolved = sketch.clone();
+        if let SketchPlane::Datum(id) = &sketch.plane {
+            let plane = self.document.datum_planes.get(id)
+                .ok_or_else(|| format!("Sketch references missing Datum Plane '{}'.", id))?;
+            resolved.plane = plane.sketch_plane();
+        }
+        resolved.validate()?;
+        Ok(resolved)
+    }
+
     fn edit_datum_plane_transaction(
         &mut self,
         edit: impl FnOnce(&mut CadDocument) -> Result<(), String>,
@@ -1644,7 +1655,8 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
 
     pub fn create_sketch_extrusion(&mut self, sketch: SketchDefinition, depth: f64) -> Result<Solid, String> {
         validate_depth(depth)?;
-        evaluate_profile(&sketch)?;
+        let resolved_sketch = self.resolve_sketch_plane(&sketch)?;
+        evaluate_profile(&resolved_sketch)?;
         if !self.document.features.is_empty() || !self.document.bodies.is_empty() {
             return Err("当前原生文档已有特征；请新建文档后创建轮廓拉伸".into());
         }
@@ -1707,7 +1719,8 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
 
     pub fn edit_sketch_extrusion(&mut self, sketch: SketchDefinition, depth: f64) -> Result<Solid, String> {
         validate_depth(depth)?;
-        evaluate_profile(&sketch)?;
+        let resolved_sketch = self.resolve_sketch_plane(&sketch)?;
+        evaluate_profile(&resolved_sketch)?;
         if self.document.features.is_empty() && self.document.bodies.is_empty() {
             return self.create_sketch_extrusion(sketch, depth);
         }
