@@ -1629,4 +1629,23 @@ mod tests {
     }
 
 
+    #[test]
+    fn terminal_chamfer_parameter_can_be_edited_without_recapturing_edges() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let edges = session.capture_current_edge_references(&[0]).unwrap();
+        session.create_chamfer_from_references(&edges, 0.75).unwrap();
+        let (feature_id, is_fillet, value) = session.current_terminal_modifier().unwrap().unwrap();
+        assert!(!is_fillet);
+        assert_eq!(value, 0.75);
+        let solid = session.edit_terminal_modifier_parameter(1.25).unwrap();
+        assert!(solid.is_valid());
+        let (updated_id, updated_is_fillet, updated_value) =
+            session.current_terminal_modifier().unwrap().unwrap();
+        assert_eq!(updated_id, feature_id);
+        assert!(!updated_is_fillet);
+        assert_eq!(updated_value, 1.25);
+    }
+
+
 }
