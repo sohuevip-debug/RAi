@@ -1,11 +1,50 @@
-//! Stable native CAD command boundary shared by UI, AI planning, and future automation.
-use super::modeling::{NativeModelingSession, RectExtrudeParameters};
+//! Stable native CAD command boundary shared by UI, AI planning, and automation.
+//!
+//! Plans are data-only: no OCCT handles, closures, or viewport state are stored.
+//! A plan preview runs against a cloned session; applying it replays the exact
+//! reviewed command list on another clone and swaps the session only on success.
+use super::{
+    feature::{AxisReference, TopologyReference},
+    modeling::{NativeModelingSession, RectExtrudeParameters},
+    sketch::SketchDefinition,
+};
 use cadrum::Solid;
 
-/// Serializable-intent-level command payloads; kernel handles never cross this boundary.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CadCommand {
     CreateRectangularExtrusion { parameters: RectExtrudeParameters },
+    CreateRevolve { sketch: SketchDefinition, axis: AxisReference, angle_degrees: f64 },
+    CreatePocket { sketch: SketchDefinition, depth_mm: f64 },
+    CreateFillet { edges: Vec<TopologyReference>, radius_mm: f64 },
+    CreateChamfer { edges: Vec<TopologyReference>, distance_mm: f64 },
+}
+
+impl CadCommand {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::CreateRectangularExtrusion { .. } => "矩形拉伸",
+            Self::CreateRevolve { .. } => "旋转",
+            Self::CreatePocket { .. } => "Pocket 切除",
+            Self::CreateFillet { .. } => "圆角",
+            Self::CreateChamfer { .. } => "倒角",
+        }
+    }
+
+    /// Execute through the native modeling session's existing validation and transaction.
+    pub fn execute(&self, session: &mut NativeModelingSession) -> Result<Solid, String> {
+        match self {
+            Self::CreateRectangularExtrusion { parameters } =>
+                session.create_rectangle_extrusion(*parameters),
+            Self::CreateRevolve { sketch, axis, angle_degrees } =>
+                session.create_revolve(sketch.clone(), axis.clone(), *angle_degrees),
+            Self::CreatePocket { sketch, depth_mm } =>
+                session.create_pocket(sketch.clone(), *depth_mm),
+            Self::CreateFillet { edges, radius_mm } =>
+                session.create_fillet_from_references(edges, *radius_mm),
+            Self::CreateChamfer { edges, distance_mm } =>
+                session.create_chamfer_from_references(edges, *distance_mm),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -16,20 +55,8 @@ pub struct CommandPreview {
     pub bounds: [[f64; 3]; 2],
 }
 
-impl CadCommand {
-    /// Execute through the native modeling session's existing validation and transaction.
-    pub fn execute(&self, session: &mut NativeModelingSession) -> Result<Solid, String> {
-        match self {
-            Self::CreateRectangularExtrusion { parameters } =>
-                session.create_rectangle_extrusion(*parameters),
-        }
-    }
-
-    /// Execute against an isolated session clone. The live document and undo stack are untouched.
-    pub fn preview(&self, session: &NativeModelingSession) -> Result<CommandPreview, String> {
-        let source_revision = session.document.revision;
-        let mut isolated = session.clone();
-        let solid = self.execute(&mut isolated)?;
+impl CommandPreview {
+    fn capture(source_revision: u64, result_revision: u64, solid: &Solid) -> Result<Self, String> {
         if !solid.is_valid() {
             return Err("预览结果不是有效的 OCCT B-Rep 实体。".into());
         }
@@ -38,12 +65,120 @@ impl CadCommand {
         if !volume_mm3.is_finite() || volume_mm3 <= 0.0 {
             return Err("预览结果体积无效。".into());
         }
-        Ok(CommandPreview {
+        Ok(Self {
             source_revision,
-            result_revision: isolated.document.revision,
+            result_revision,
             volume_mm3,
             bounds: [bounds[0].to_array(), bounds[1].to_array()],
         })
+    }
+}
+
+impl CadCommand {
+    /// Execute against an isolated session clone. The live document and undo stack are untouched.
+    pub fn preview(&self, session: &NativeModelingSession) -> Result<CommandPreview, String> {
+        let source_revision = session.document.revision;
+        let mut isolated = session.clone();
+        let solid = self.execute(&mut isolated)?;
+        CommandPreview::capture(source_revision, isolated.document.revision, &solid)
+    }
+}
+
+/// Ordered, deterministic sequence of native modeling commands.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CadPlan {
+    pub commands: Vec<CadCommand>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommandStepPreview {
+    pub index: usize,
+    pub label: &'static str,
+    pub revision: u64,
+    pub volume_mm3: f64,
+    pub bounds: [[f64; 3]; 2],
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CadPlanPreview {
+    pub source_revision: u64,
+    pub result_revision: u64,
+    pub commands: Vec<CadCommand>,
+    pub steps: Vec<CommandStepPreview>,
+}
+
+impl CadPlan {
+    pub fn new(commands: Vec<CadCommand>) -> Result<Self, String> {
+        if commands.is_empty() {
+            return Err("建模计划不能为空。".into());
+        }
+        Ok(Self { commands })
+    }
+
+    /// Run every step on an isolated clone and retain per-step geometry metrics.
+    /// The first failed step aborts the preview; the caller's session is untouched.
+    pub fn preview(&self, session: &NativeModelingSession) -> Result<CadPlanPreview, String> {
+        if self.commands.is_empty() {
+            return Err("建模计划不能为空。".into());
+        }
+        let source_revision = session.document.revision;
+        let mut isolated = session.clone();
+        let mut steps = Vec::with_capacity(self.commands.len());
+        for (index, command) in self.commands.iter().enumerate() {
+            let solid = command.execute(&mut isolated)
+                .map_err(|error| format!("第 {} 步（{}）预览失败：{}", index + 1, command.label(), error))?;
+            let snapshot = CommandPreview::capture(
+                source_revision,
+                isolated.document.revision,
+                &solid,
+            ).map_err(|error| format!("第 {} 步（{}）：{}", index + 1, command.label(), error))?;
+            steps.push(CommandStepPreview {
+                index: index + 1,
+                label: command.label(),
+                revision: snapshot.result_revision,
+                volume_mm3: snapshot.volume_mm3,
+                bounds: snapshot.bounds,
+            });
+        }
+        Ok(CadPlanPreview {
+            source_revision,
+            result_revision: isolated.document.revision,
+            commands: self.commands.clone(),
+            steps,
+        })
+    }
+
+    /// Apply only the exact plan that was previewed, and only to the same source revision.
+    ///
+    /// Commands execute on a private clone first. If any step fails, the original
+    /// document and its undo/redo history remain unchanged. Successful steps retain
+    /// the native session's ordinary per-feature undo entries.
+    pub fn apply_preview(
+        &self,
+        session: &mut NativeModelingSession,
+        preview: &CadPlanPreview,
+    ) -> Result<Solid, String> {
+        if preview.commands != self.commands {
+            return Err("预览计划与当前计划不一致，请重新预览。".into());
+        }
+        if preview.source_revision != session.document.revision {
+            return Err("文档在预览后已发生变化，请重新生成预览。".into());
+        }
+        if self.commands.is_empty() {
+            return Err("建模计划不能为空。".into());
+        }
+        let mut isolated = session.clone();
+        let mut final_solid = None;
+        for (index, command) in self.commands.iter().enumerate() {
+            let solid = command.execute(&mut isolated)
+                .map_err(|error| format!("第 {} 步（{}）执行失败，未提交任何步骤：{}", index + 1, command.label(), error))?;
+            CommandPreview::capture(preview.source_revision, isolated.document.revision, &solid)
+                .map_err(|error| format!("第 {} 步（{}）结果无效，未提交任何步骤：{}", index + 1, command.label(), error))?;
+            final_solid = Some(solid);
+        }
+        let solid = final_solid.ok_or("建模计划没有可执行步骤")?;
+        *session = isolated;
+        Ok(solid)
     }
 }
 
@@ -51,14 +186,17 @@ impl CadCommand {
 mod tests {
     use super::*;
 
+    fn box_command() -> CadCommand {
+        CadCommand::CreateRectangularExtrusion {
+            parameters: RectExtrudeParameters { width: 80.0, height: 55.0, depth: 35.0 },
+        }
+    }
+
     #[test]
     fn preview_builds_valid_brep_without_mutating_live_document() {
-        let mut session = NativeModelingSession::new();
+        let session = NativeModelingSession::new();
         let before = session.document.clone();
-        let command = CadCommand::CreateRectangularExtrusion {
-            parameters: RectExtrudeParameters { width: 80.0, height: 55.0, depth: 35.0 },
-        };
-        let preview = command.preview(&session).unwrap();
+        let preview = box_command().preview(&session).unwrap();
         assert_eq!(session.document, before);
         assert_eq!(preview.source_revision, before.revision);
         assert!(preview.result_revision > preview.source_revision);
@@ -68,10 +206,7 @@ mod tests {
     #[test]
     fn execute_commits_through_native_transaction_and_can_undo() {
         let mut session = NativeModelingSession::new();
-        let command = CadCommand::CreateRectangularExtrusion {
-            parameters: RectExtrudeParameters { width: 80.0, height: 55.0, depth: 35.0 },
-        };
-        let solid = command.execute(&mut session).unwrap();
+        let solid = box_command().execute(&mut session).unwrap();
         assert!(solid.is_valid());
         assert_eq!(session.document.features.len(), 2);
         assert!(session.can_undo());
@@ -80,12 +215,45 @@ mod tests {
     }
 
     #[test]
-    fn preview_rejects_a_document_that_cannot_accept_a_new_body() {
+    fn plan_preview_records_steps_and_apply_is_one_reviewed_batch() {
         let mut session = NativeModelingSession::new();
-        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
-        let command = CadCommand::CreateRectangularExtrusion {
+        let plan = CadPlan::new(vec![box_command()]).unwrap();
+        let before = session.document.clone();
+        let preview = plan.preview(&session).unwrap();
+        assert_eq!(preview.steps.len(), 1);
+        assert_eq!(preview.steps[0].label, "矩形拉伸");
+        assert_eq!(session.document, before);
+        let solid = plan.apply_preview(&mut session, &preview).unwrap();
+        assert!(solid.is_valid());
+        assert_eq!(session.document.revision, preview.result_revision);
+    }
+
+    #[test]
+    fn failed_later_step_rolls_back_the_entire_plan() {
+        let mut session = NativeModelingSession::new();
+        let before = session.clone();
+        let plan = CadPlan::new(vec![box_command(), box_command()]).unwrap();
+        assert!(plan.preview(&session).is_err());
+        assert!(plan.apply_preview(&mut session, &CadPlanPreview {
+            source_revision: 0,
+            result_revision: 0,
+            commands: plan.commands.clone(),
+            steps: Vec::new(),
+        }).is_err());
+        assert_eq!(session.document, before.document);
+        assert_eq!(session.can_undo(), before.can_undo());
+    }
+
+    #[test]
+    fn stale_or_modified_preview_is_rejected() {
+        let mut session = NativeModelingSession::new();
+        let plan = CadPlan::new(vec![box_command()]).unwrap();
+        let preview = plan.preview(&session).unwrap();
+        let other = CadPlan::new(vec![CadCommand::CreateRectangularExtrusion {
             parameters: RectExtrudeParameters { width: 10.0, height: 10.0, depth: 10.0 },
-        };
-        assert!(command.preview(&session).is_err());
+        }]).unwrap();
+        assert!(other.apply_preview(&mut session, &preview).is_err());
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        assert!(plan.apply_preview(&mut session, &preview).is_err());
     }
 }
