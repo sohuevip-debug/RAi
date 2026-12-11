@@ -1677,7 +1677,6 @@ impl NativeModelingSession {
 
     /// Resolve a selected Pocket or its owned Sketch to the owning Pocket feature.
     pub fn pocket_feature_for_editor(&self, selected: &FeatureId) -> Result<Option<FeatureId>, String> {
-        self.validate_supported_document()?;
         let Some(node) = self.document.features.get(selected) else { return Ok(None); };
         match &node.definition {
             FeatureDefinition::Pocket { .. } => Ok(Some(selected.clone())),
@@ -1693,7 +1692,6 @@ impl NativeModelingSession {
 
     /// Return a Pocket's persisted sketch and depth by stable feature ID.
     pub fn pocket_parameters(&self, pocket_id: &FeatureId) -> Result<(SketchDefinition, f64), String> {
-        self.validate_supported_document()?;
         let node = self.document.features.get(pocket_id).ok_or("找不到指定 Pocket 特征")?;
         let FeatureDefinition::Pocket { profile, depth, .. } = &node.definition else {
             return Err("指定特征不是 Pocket".into());
@@ -1710,16 +1708,16 @@ impl NativeModelingSession {
     }
 
     /// Whether the current Body tip can accept another serial Pocket.
+    pub fn can_append_pocket_on_body(&self, body_id: &BodyId) -> bool {
+        self.document.validate().is_ok()
+            && self.document.bodies.get(body_id).and_then(|body| body.tip.as_ref())
+                .is_some_and(|tip| self.document.features.get(tip).is_some_and(|node| {
+                    !node.suppressed && !matches!(&node.definition, FeatureDefinition::Sketch { .. })
+                }))
+    }
+
     pub fn can_append_pocket(&self) -> bool {
-        if self.validate_supported_document().is_err() { return false; }
-        let Some(tip) = self.document.bodies.get(&BodyId::new(BODY_ID)).and_then(|body| body.tip.as_ref()) else {
-            return false;
-        };
-        !self.document.features.values().any(|node| matches!(
-            &node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. }
-        )) && self.document.features.get(tip).is_some_and(|node| {
-            matches!(&node.definition, FeatureDefinition::Extrude { .. } | FeatureDefinition::Pocket { .. })
-        })
+        self.can_append_pocket_on_body(&BodyId::new(BODY_ID))
     }
 
     /// Compatibility entry point for editing the first Pocket.
@@ -2295,7 +2293,6 @@ impl NativeModelingSession {
 
     /// Return the parameter of any active Fillet/Chamfer node.
     pub fn modifier_parameter(&self, feature_id: &FeatureId) -> Result<Option<(bool, f64)>, String> {
-        self.validate_supported_document()?;
         let Some(node) = self.document.features.get(feature_id) else {
             return Err(format!("修饰特征 '{}' 不存在", feature_id.0));
         };
@@ -3481,7 +3478,6 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
     }
 
     pub fn pocket_termination_face(&self, pocket_id: &FeatureId) -> Result<Option<TopologyReference>, String> {
-        self.validate_supported_document()?;
         let node = self.document.features.get(pocket_id).ok_or("找不到指定 Pocket 特征")?;
         let FeatureDefinition::Pocket { termination_face, .. } = &node.definition else {
             return Err("指定特征不是 Pocket".into());
@@ -3490,7 +3486,6 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
     }
 
     pub fn pocket_extent(&self, pocket_id: &FeatureId) -> Result<PocketExtent, String> {
-        self.validate_supported_document()?;
         let node = self.document.features.get(pocket_id).ok_or("找不到指定 Pocket 特征")?;
         let FeatureDefinition::Pocket { extent, .. } = &node.definition else {
             return Err("指定特征不是 Pocket".into());

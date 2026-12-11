@@ -4456,7 +4456,8 @@ impl eframe::App for RaiApp {
                         }
                         let can_create_or_edit_pocket =
                             self.native_pocket_edit_feature_id.is_some()
-                            || self.native_modeling.can_append_pocket();
+                            || self.native_modeling.active_body_id()
+                                .is_some_and(|body_id| self.native_modeling.can_append_pocket_on_body(body_id));
                         if ui.add_enabled(
                             can_create_or_edit_pocket,
                             egui::Button::new("创建 / 更新 Pocket")
