@@ -122,7 +122,8 @@ impl NativeModelingSession {
         if self.document.datum_planes.contains_key(&plane.id) {
             return Err(format!("Datum Plane '{}' already exists.", plane.id));
         }
-        self.edit_datum_plane_transaction(&plane.id, |document| {
+        let datum_plane_id = plane.id.clone();
+        self.edit_datum_plane_transaction(&datum_plane_id, move |document| {
             document.datum_planes.insert(plane.id.clone(), plane);
             Ok(())
         })
@@ -134,7 +135,8 @@ impl NativeModelingSession {
         if !self.document.datum_planes.contains_key(&plane.id) {
             return Err(format!("Datum Plane '{}' does not exist.", plane.id));
         }
-        self.edit_datum_plane_transaction(|document| {
+        let datum_plane_id = plane.id.clone();
+        self.edit_datum_plane_transaction(&datum_plane_id, move |document| {
             document.datum_planes.insert(plane.id.clone(), plane);
             Ok(())
         })
