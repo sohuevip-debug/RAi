@@ -1570,8 +1570,8 @@ impl RaiApp {
     fn undo_native_modeling(&mut self) {
         match self.native_modeling.undo() {
             Ok(Some(solid)) => {
-                self.sync_native_editors_from_document();
                 self.apply_native_solid(solid);
+                self.sync_native_editors_from_document();
                 self.status = "已撤销上一步原生建模操作".into();
             }
             Ok(None) => {
@@ -1603,8 +1603,8 @@ impl RaiApp {
     fn redo_native_modeling(&mut self) {
         match self.native_modeling.redo() {
             Ok(Some(solid)) => {
-                self.sync_native_editors_from_document();
                 self.apply_native_solid(solid);
+                self.sync_native_editors_from_document();
                 self.status = "已重做原生建模操作".into();
             }
             Ok(None) => {
@@ -1679,8 +1679,8 @@ impl RaiApp {
         match NativeModelingSession::open_profile_document(&path) {
             Ok((session, solid)) => {
                 self.native_modeling = session;
-                self.sync_native_editors_from_document();
                 self.apply_native_solid(solid);
+                self.sync_native_editors_from_document();
                 self.current_file = Some(path.clone());
                 self.status = format!("参数化轮廓文档已重建：{}", path.display());
                 self.log(self.status.clone());
