@@ -8,14 +8,14 @@ use std::{
     hash::{Hash, Hasher},
 };
 
-use cadrum::{DVec3, Edge, Frame, Solid};
+use cadrum::{DVec3, Edge, Face, Frame, Solid};
 
 use super::{
     document::CadDocument,
     feature::{BooleanOperation, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, PocketExtent},
     profile::{build_profile_edges, build_profile_edges_on_plane, evaluate_profile},
     sketch::{SketchDefinition, SketchEntityGeometry, SketchPlane},
-    topology::resolve_edge_references,
+    topology::{resolve_edge_references, resolve_face_reference},
 };
 
 /// Transient output produced while evaluating a native feature.
@@ -110,6 +110,7 @@ pub trait CadKernel {
     fn fillet_edges(&self, source: &Solid, edges: &[Edge], radius_mm: f64) -> Result<Solid, String>;
 
     fn chamfer_edges(&self, source: &Solid, edges: &[Edge], distance_mm: f64) -> Result<Solid, String>;
+    fn shell_faces(&self, source: &Solid, faces: &[Face], thickness_mm: f64) -> Result<Solid, String>;
 
     fn boolean_solids(&self, target: &Solid, tool: &Solid, operation: BooleanOperation) -> Result<Solid, String>;
 
@@ -206,6 +207,14 @@ impl CadKernel for CadrumKernel {
         if !result.is_valid() || !result.volume().is_finite() || result.volume() <= 0.0 {
             return Err("OCCT Chamfer 结果不是有效的正体积 B-Rep。".into());
         }
+        Ok(result)
+    }
+
+    fn shell_faces(&self, source: &Solid, faces: &[Face], thickness_mm: f64) -> Result<Solid, String> {
+        if !source.is_valid() || !thickness_mm.is_finite() || thickness_mm.abs() <= 1.0e-9 || thickness_mm.abs() > 1.0e6 { return Err("Shell 输入实体或壁厚无效。".into()); }
+        if faces.is_empty() { return Err("Shell 至少需要一个开口面。".into()); }
+        let result = source.shell(thickness_mm, faces.iter()).map_err(|error| format!("OCCT Shell 抽壳失败：{error:?}"))?;
+        if !result.is_valid() || !result.volume().is_finite() || result.volume() <= 0.0 { return Err("OCCT Shell 未产生有效的正体积 B-Rep。".into()); }
         Ok(result)
     }
 
@@ -313,6 +322,7 @@ enum FeatureEvaluatorKind {
     CircularPocketPattern,
     Fillet,
     Chamfer,
+    Shell,
     Boolean,
     Sweep,
     Loft,
@@ -347,6 +357,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
         registry.register(FeatureEvaluatorKind::CircularPocketPattern, evaluate_circular_pocket_pattern);
         registry.register(FeatureEvaluatorKind::Fillet, evaluate_fillet);
         registry.register(FeatureEvaluatorKind::Chamfer, evaluate_chamfer);
+        registry.register(FeatureEvaluatorKind::Shell, evaluate_shell);
         registry.register(FeatureEvaluatorKind::Boolean, evaluate_boolean);
         registry.register(FeatureEvaluatorKind::Sweep, evaluate_sweep);
         registry.register(FeatureEvaluatorKind::Loft, evaluate_loft);
@@ -382,6 +393,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                 FeatureDefinition::CircularPocketPattern { .. } => FeatureEvaluatorKind::CircularPocketPattern,
                 FeatureDefinition::Fillet { .. } => FeatureEvaluatorKind::Fillet,
                 FeatureDefinition::Chamfer { .. } => FeatureEvaluatorKind::Chamfer,
+                FeatureDefinition::Shell { .. } => FeatureEvaluatorKind::Shell,
                 FeatureDefinition::Boolean { .. } => FeatureEvaluatorKind::Boolean,
                 FeatureDefinition::Sweep { .. } => FeatureEvaluatorKind::Sweep,
                 FeatureDefinition::Loft { .. } => FeatureEvaluatorKind::Loft,
@@ -557,7 +569,7 @@ fn feature_fingerprint(
     )).map_err(|error| format!("无法生成特征缓存指纹：{error}"))?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     // Bump this whenever evaluator semantics or the OCCT adapter contract changes.
-    9u32.hash(&mut hasher);
+    10u32.hash(&mut hasher);
     definition.hash(&mut hasher);
     for dependency in feature.definition.dependencies() {
         dependency.hash(&mut hasher);
@@ -815,6 +827,14 @@ fn evaluate_fillet(
     let resolved = resolve_edge_references(source, source_solid, edges)
         .map_err(|error| error.to_string())?;
     Ok(FeatureOutput::Solid(kernel.fillet_edges(source_solid, &resolved, radius_mm)?))
+}
+
+fn evaluate_shell(feature: &FeatureNode, inputs: &HashMap<FeatureId, FeatureOutput>, kernel: &dyn CadKernel) -> Result<FeatureOutput, String> {
+    let FeatureDefinition::Shell { source, thickness, faces } = &feature.definition else { return Err(format!("Feature '{}' is not a Shell.", feature.id.0)); };
+    let thickness_mm = match thickness { ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && value.abs() > 1.0e-9 => *value, ParameterValue::Expression(_) => return Err("Shell 壁厚表达式尚未求值。".into()), _ => return Err("Shell 壁厚必须是非零毫米数值。".into()) };
+    let source_solid = match inputs.get(source) { Some(FeatureOutput::Solid(solid)) => solid, Some(FeatureOutput::Sketch(_)) => return Err("Shell 源必须是实体输出。".into()), None => return Err(format!("Shell 源实体 '{}' 尚未求值。", source.0)) };
+    let resolved = faces.iter().map(|r| resolve_face_reference(source, source_solid, r).map_err(|e| e.to_string())).collect::<Result<Vec<_>, _>>()?;
+    Ok(FeatureOutput::Solid(kernel.shell_faces(source_solid, &resolved, thickness_mm)?))
 }
 
 fn evaluate_chamfer(
