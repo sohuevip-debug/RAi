@@ -4597,8 +4597,8 @@ impl eframe::App for RaiApp {
                     section_header(ui, "原生特征历史", |ui| {
                         ui.label(egui::RichText::new(format!("Rev {}", self.native_modeling.document.revision)).weak().size(10.0));
                     });
-                    if let Ok(entries) = self.native_modeling.feature_dependency_graph() {
-                        for entry in entries {
+                    if let Ok(snapshot) = self.native_modeling.feature_tree_snapshot() {
+                        for entry in snapshot.entries {
                             if let Some(feature) = self.native_modeling.document.features.get(&entry.id) {
                                 let glyph = match &feature.definition {
                                     cad::FeatureDefinition::Sketch { .. } => "▧",
@@ -4611,7 +4611,19 @@ impl eframe::App for RaiApp {
                                     _ => "↥",
                                 };
                                 let selected = self.native_selected_feature_id.as_deref() == Some(entry.id.0.as_str());
-                                let label = format!("{glyph} {}{}", if entry.is_suppressed { "⏸ " } else { "" }, feature.name);
+                                let state_glyph = match entry.state {
+                                    cad::FeatureState::Dirty => " ◷",
+                                    cad::FeatureState::UpToDate => "",
+                                    cad::FeatureState::Suppressed => " ⏸",
+                                    cad::FeatureState::Failed => " ⚠",
+                                };
+                                let label = format!(
+                                    "{}{glyph} {}{}{}",
+                                    "  ".repeat(entry.depth),
+                                    if entry.is_suppressed { "⏸ " } else { "" },
+                                    feature.name,
+                                    state_glyph,
+                                );
                                 if ui.selectable_label(selected, label).clicked() {
                                     self.native_selected_feature_id = Some(entry.id.0.clone());
                                 }
@@ -4659,8 +4671,12 @@ impl eframe::App for RaiApp {
                                     format!("布尔操作：{operation:?}"),
                             };
                             ui.label(parameter_text);
-                            if let Ok(graph) = self.native_modeling.feature_dependency_graph() {
-                                if let Some(entry) = graph.iter().find(|entry| entry.id.0 == selected_id) {
+                            if let Ok(snapshot) = self.native_modeling.feature_tree_snapshot() {
+                                if let Some(entry) = snapshot.entries.iter().find(|entry| entry.id.0 == selected_id) {
+                                    ui.label(format!("状态：{:?}  层级：{}  修订：{}", entry.state, entry.depth, snapshot.document_revision));
+                                    if let Some(error) = &entry.last_error {
+                                        ui.colored_label(egui::Color32::LIGHT_RED, error);
+                                    }
                                     let downstream = entry.downstream.iter().map(|id| {
                                         self.native_modeling.document.features.get(id)
                                             .map(|node| node.name.clone()).unwrap_or_else(|| id.0.clone())
@@ -4668,14 +4684,14 @@ impl eframe::App for RaiApp {
                                     ui.label(format!("直接下游：{}", if downstream.is_empty() { "无".to_string() } else { downstream.join(" → ") }));
                                 }
                                 ui.collapsing("完整特征依赖图", |ui| {
-                                    for entry in &graph {
+                                    for entry in &snapshot.entries {
                                         let dependencies = entry.dependencies.iter().map(|id| id.0.as_str()).collect::<Vec<_>>();
                                         let downstream = entry.downstream.iter().map(|id| id.0.as_str()).collect::<Vec<_>>();
                                         ui.label(format!(
-                                            "{}{}{} [{}] 依赖：{}  下游：{}",
+                                            "{}{}{}{} [{}] 依赖：{}  下游：{}",
                                             if entry.is_body_tip { "★ " } else { "" },
                                             if entry.is_suppressed { "[已抑制] " } else { "" },
-                                            entry.name, entry.kind,
+                                            "  ".repeat(entry.depth), entry.name, entry.kind,
                                             if dependencies.is_empty() { "无".to_string() } else { dependencies.join(", ") },
                                             if downstream.is_empty() { "无".to_string() } else { downstream.join(", ") }
                                         ));
@@ -4752,8 +4768,8 @@ impl eframe::App for RaiApp {
                             );
                             let feature_suppressed = feature.suppressed;
                             let feature_can_toggle = (is_modifier || is_pattern) && self.native_modeling
-                                .feature_dependency_graph().ok().is_some_and(|graph| {
-                                    graph.iter().find(|entry| entry.id.0 == selected_id)
+                                .feature_tree_snapshot().ok().is_some_and(|snapshot| {
+                                    snapshot.entries.iter().find(|entry| entry.id.0 == selected_id)
                                         .is_some_and(|entry| entry.downstream.is_empty())
                                 });
                             if ui.add_enabled(
