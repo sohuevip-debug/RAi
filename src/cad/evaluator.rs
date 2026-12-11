@@ -557,7 +557,7 @@ fn feature_fingerprint(
     )).map_err(|error| format!("无法生成特征缓存指纹：{error}"))?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     // Bump this whenever evaluator semantics or the OCCT adapter contract changes.
-    8u32.hash(&mut hasher);
+    9u32.hash(&mut hasher);
     definition.hash(&mut hasher);
     for dependency in feature.definition.dependencies() {
         dependency.hash(&mut hasher);
@@ -608,9 +608,23 @@ fn evaluate_revolve(
         Some(FeatureOutput::Solid(_)) => return Err("旋转输入必须是草图。".into()),
         None => return Err(format!("旋转引用的草图 '{}' 尚未求值。", profile.0)),
     };
-    Ok(FeatureOutput::Solid(kernel.revolve_sketch(
-        sketch, axis.origin, axis.direction, angle_radians,
-    )?))
+    let (axis_origin, axis_direction) = if let Some(local) = &axis.sketch_local {
+        local.validate()?;
+        let (origin, u, v, _) = sketch.plane.frame()?;
+        (
+            [
+                origin[0] + u[0] * local.origin[0] + v[0] * local.origin[1],
+                origin[1] + u[1] * local.origin[0] + v[1] * local.origin[1],
+                origin[2] + u[2] * local.origin[0] + v[2] * local.origin[1],
+            ],
+            [
+                u[0] * local.direction[0] + v[0] * local.direction[1],
+                u[1] * local.direction[0] + v[1] * local.direction[1],
+                u[2] * local.direction[0] + v[2] * local.direction[1],
+            ],
+        )
+    } else { (axis.origin, axis.direction) };
+    Ok(FeatureOutput::Solid(kernel.revolve_sketch(sketch, axis_origin, axis_direction, angle_radians)?))
 }
 
 
@@ -1128,7 +1142,7 @@ mod tests {
             name: "Revolve".into(),
             definition: FeatureDefinition::Revolve {
                 profile: sketch_id,
-                axis: AxisReference { origin: [0.0, 0.0, 0.0], direction: [0.0, 1.0, 0.0] },
+                axis: AxisReference { origin: [0.0, 0.0, 0.0], direction: [0.0, 1.0, 0.0], sketch_local: None },
                 angle: ParameterValue::Scalar { value: 360.0, unit: ParameterUnit::Degree },
             },
             suppressed: false,
