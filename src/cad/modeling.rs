@@ -2266,7 +2266,8 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         let sketch_node = self.document.features.get(&FeatureId::new(SKETCH_ID)).ok_or("原生文档缺少草图轮廓")?;
         if sketch_node.body != body.id { return Err("草图特征的 Body 归属不匹配".into()); }
         let FeatureDefinition::Sketch { sketch } = &sketch_node.definition else { return Err("草图特征类型不匹配".into()); };
-        evaluate_profile(sketch)?;
+        let resolved_sketch = self.resolve_sketch_plane(sketch)?;
+        evaluate_profile(&resolved_sketch)?;
         if has_revolve {
             let revolve_node = self.document.features.get(&FeatureId::new(REVOLVE_ID)).ok_or("原生文档缺少旋转特征")?;
             if revolve_node.body != body.id { return Err("旋转特征的 Body 归属不匹配".into()); }
