@@ -2272,6 +2272,8 @@ impl RaiApp {
             self.edge_selection_mode = false;
             self.selected_face = None;
             self.selected_edge = None;
+            self.native_selected_edge_indices.clear();
+            self.native_selected_edge_references.clear();
             self.status = "模型漫游：W/S 前进后退，A/D 左右移动，Q/E 升降，鼠标左键转头".into();
             self.log("进入模型漫游模式（单位：mm）");
         } else {
@@ -2903,7 +2905,9 @@ impl RaiApp {
                         } else {
                             self.native_selected_edge_indices.clear();
                         }
-                        self.selected_edge = self.native_selected_edge_indices.last().copied();
+                        // Native edges are highlighted by the B-Rep overlay below;
+                        // never feed their explorer index into the flattened mesh-edge renderer.
+                        self.selected_edge = None;
                         self.native_selected_edge_references.clear();
                         self.status = if self.native_selected_edge_indices.is_empty() {
                             "原生边选择已清空".into()
