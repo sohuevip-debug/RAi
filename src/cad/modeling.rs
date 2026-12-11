@@ -253,6 +253,129 @@ impl NativeModelingSession {
     /// Create a native swept solid from two independent sketch definitions.
     /// OCCT owns the swept surface and resulting B-Rep; this method only records
     /// the parametric inputs and commits the feature transaction.
+    /// Create a positioned multi-section Loft using OCCT's native B-Rep builder.
+    pub fn create_loft(
+        &mut self,
+        sections: Vec<SketchDefinition>,
+        offsets: Vec<[f64; 3]>,
+        ruled: bool,
+    ) -> Result<Solid, String> {
+        if sections.len() < 2 || sections.len() != offsets.len() {
+            return Err("Loft 至少需要两个截面，并为每个截面指定一个三维偏移。".into());
+        }
+        for (index, section) in sections.iter().enumerate() {
+            section.validate()?;
+            if !matches!(&section.plane, SketchPlane::GlobalXy) {
+                return Err(format!("Loft 截面 {} 首版仅支持 GlobalXY 草图。", index + 1));
+            }
+            evaluate_profile(section)?;
+            if offsets[index].iter().any(|value| !value.is_finite()) {
+                return Err(format!("Loft 截面 {} 的偏移必须是有限数值。", index + 1));
+            }
+        }
+        if offsets.windows(2).any(|pair| {
+            (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]).hypot(pair[1][2] - pair[0][2]) <= 1.0e-9
+        }) {
+            return Err("相邻 Loft 截面必须位于不同位置。".into());
+        }
+        if !self.document.features.is_empty() || !self.document.bodies.is_empty() {
+            return Err("当前 Loft 创建入口用于独立原生 Body；暂不隐式改写现有实体链。".into());
+        }
+        let before = self.document.clone();
+        let result = (|| {
+            let body_id = BodyId::new(BODY_ID);
+            let section_ids: Vec<_> = (0..sections.len())
+                .map(|index| FeatureId::new(format!("loft-section-{index}")))
+                .collect();
+            let loft_id = FeatureId::new("loft-main");
+            self.document.bodies.insert(body_id.clone(), Body {
+                id: body_id.clone(),
+                name: "Loft Body".into(),
+                tip: None,
+            });
+            for (index, (id, sketch)) in section_ids.iter().cloned().zip(sections).enumerate() {
+                self.document.features.insert(id.clone(), FeatureNode {
+                    id,
+                    body: body_id.clone(),
+                    name: format!("Loft 截面 {}", index + 1),
+                    definition: FeatureDefinition::Sketch { sketch },
+                    suppressed: false,
+                    state: FeatureState::Dirty,
+                    last_error: None,
+                });
+            }
+            self.document.features.insert(loft_id.clone(), FeatureNode {
+                id: loft_id.clone(),
+                body: body_id.clone(),
+                name: "放样".into(),
+                definition: FeatureDefinition::Loft {
+                    profiles: section_ids,
+                    offsets,
+                    ruled,
+                },
+                suppressed: false,
+                state: FeatureState::Dirty,
+                last_error: None,
+            });
+            self.document.bodies.get_mut(&body_id).ok_or("Loft Body 创建失败")?.tip = Some(loft_id);
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            self.validate_loft_document()?;
+            let solid = self.rebuild_current_solid()?;
+            for node in self.document.features.values_mut() {
+                node.state = FeatureState::UpToDate;
+                node.last_error = None;
+            }
+            Ok(solid)
+        })();
+        match result {
+            Ok(solid) => {
+                self.undo.push(before);
+                self.redo.clear();
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                Err(error)
+            }
+        }
+    }
+
+    fn validate_loft_document(&self) -> Result<(), String> {
+        self.document.validate().map_err(|error| error.to_string())?;
+        if self.document.bodies.len() != 1 {
+            return Err("当前 Loft 闭环要求一个 Body。".into());
+        }
+        let body = self.document.bodies.get(&BodyId::new(BODY_ID)).ok_or("Loft Body 不存在")?;
+        let loft = self.document.features.get(&FeatureId::new("loft-main")).ok_or("Loft 特征不存在")?;
+        let FeatureDefinition::Loft { profiles, offsets, .. } = &loft.definition else {
+            return Err("末端特征不是 Loft。".into());
+        };
+        if body.tip.as_ref() != Some(&loft.id) || loft.body != body.id || loft.suppressed {
+            return Err("Loft 必须是唯一 Body 的有效末端特征。".into());
+        }
+        if profiles.len() < 2 || profiles.len() != offsets.len()
+            || self.document.features.len() != profiles.len() + 1 {
+            return Err("Loft 文档必须由多个独立截面和一个 Loft 特征组成。".into());
+        }
+        for profile in profiles {
+            let node = self.document.features.get(profile).ok_or("Loft 截面不存在")?;
+            if node.body != body.id || node.suppressed {
+                return Err("Loft 截面必须属于同一 Body 且未被抑制。".into());
+            }
+            let FeatureDefinition::Sketch { sketch } = &node.definition else {
+                return Err("Loft 输入必须是 Sketch 特征。".into());
+            };
+            sketch.validate()?;
+            evaluate_profile(sketch)?;
+        }
+        let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
+        if plan.ordered_features.len() != profiles.len() + 1 {
+            return Err("Loft 依赖图必须包含所有截面和一个 Loft 特征。".into());
+        }
+        Ok(())
+    }
+
     pub fn create_sweep(
         &mut self,
         profile: SketchDefinition,
@@ -1736,6 +1859,11 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
             &node.definition, FeatureDefinition::Sweep { .. }
         )) {
             return self.validate_sweep_document();
+        }
+        if self.document.features.values().any(|node| matches!(
+            &node.definition, FeatureDefinition::Loft { .. }
+        )) {
+            return self.validate_loft_document();
         }
         if self.document.features.values().any(|node| matches!(
             &node.definition, FeatureDefinition::Boolean { .. }
