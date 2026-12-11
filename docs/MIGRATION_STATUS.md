@@ -137,6 +137,7 @@ The original domain foundation has since been connected to the first native mode
 - Added shared single-feature and multi-feature edit transactions, including parameter-derived Feature Tree labels, dependency dirty propagation, one recompute per compound edit, feature-state refresh, atomic rollback, and one-step undo/redo.
 - Routed the existing Sketch/Extrude, Revolve, Pocket, Pocket Pattern, and Fillet/Chamfer editor paths through the shared edit transaction instead of independent mutation/recompute implementations.
 - Added single-feature and compound-feature edit commands to the native CAD command/preview/apply boundary.
+- Strengthened `CadDocument::validate` with typed feature-input contracts and Body ownership checks, while explicitly allowing cross-Body Boolean tool inputs.
 - Fixed terminal pattern suppression validation and ensured suppressed nodes remain visible in the tree and included in cascade-delete plans.
 - Regression tests authored; not run. No build/test/workflow was run.
 
