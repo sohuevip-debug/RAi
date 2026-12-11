@@ -131,6 +131,14 @@ The original domain foundation has since been connected to the first native mode
 - Focused command tests added; not run. No build/test/workflow run.
 
 
+## Native Feature Tree and edit transaction core (2026-12-11)
+
+- Added the canonical revision-stamped Feature Tree read model and connected the desktop native feature history/inspector to it.
+- Added shared single-feature and multi-feature edit transactions, including dependency dirty propagation, one recompute per compound edit, feature-state refresh, atomic rollback, and one-step undo/redo.
+- Added an editable-feature command variant to the native CAD command/preview/apply boundary.
+- Fixed terminal pattern suppression validation and ensured suppressed nodes remain visible in the tree and included in cascade-delete plans.
+- Regression tests authored; not run. No build/test/workflow was run.
+
 ## AI native circular extrusion extension (2026-12-11)
 
 - Added a generic typed `CreateSketchExtrusion` command that routes arbitrary supported SketchDefinition profiles through the existing native modeling transaction.
