@@ -615,6 +615,7 @@ mod tests {
             plane: SketchPlane::GlobalXy,
             center: [5.0, 6.0],
             hole_diameter: ParameterValue::Scalar { value: 4.0, unit: ParameterUnit::Millimeter },
+            hole_depth: ParameterValue::Scalar { value: 8.0, unit: ParameterUnit::Millimeter },
             outer_diameter: ParameterValue::Scalar { value: 8.0, unit: ParameterUnit::Millimeter },
             included_angle: ParameterValue::Scalar { value: 90.0, unit: ParameterUnit::Degree },
         };
