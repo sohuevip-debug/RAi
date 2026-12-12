@@ -5619,6 +5619,15 @@ mod tests {
         };
         assert_eq!(before_ref.source_feature, first_fillet);
 
+        // Expression-driven modifier edits use the same OCCT history transaction;
+        // a later named-parameter update may not bypass that history boundary.
+        let mut named = session.clone();
+        named.set_parameter_expression("fillet_radius", "1 mm").unwrap();
+        named.set_feature_parameter_expression_and_recompute(&first_fillet, "radius", "fillet_radius").unwrap();
+        let named_document_before = named.document.clone();
+        assert!(named.set_parameter_expression("fillet_radius", "1.5 mm").is_err());
+        assert_eq!(named.document, named_document_before);
+
         // A stale downstream token must reject the edit and restore document/cache exactly.
         let mut broken = session.clone();
         if let FeatureDefinition::Fillet { edges, .. } = &mut broken.document.features.get_mut(&second_fillet).unwrap().definition {
