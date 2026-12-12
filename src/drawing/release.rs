@@ -431,6 +431,67 @@ mod tests {
         assert_ne!(second, altered);
     }
 
+    #[test]
+    fn gdt_release_package_reverifies_exact_authored_and_placed_evidence() {
+        use crate::cad::{FeatureId,TopologyReference,TopologyReferenceKind};
+        use crate::drawing::{
+            DrawingStandard,DrawingUnits,SheetPolicy,SheetSize,SheetOrientation,TitleBlock,
+            ViewIntent,ViewKind,DrawingScale,PlannedSheet,PlannedView,DrawingPlan,
+        };
+        use crate::drawing::gdt::{
+            DatumFeatureIntent,DatumReferenceIntent,FeatureControlFrameIntent,
+            GdtCharacteristic,GdtIntent,ToleranceZone,
+        };
+        use crate::drawing::gdt_layout::{
+            GdtAttachment,PlannedGdtAnnotations,plan_gdt_annotations,
+        };
+        use crate::drawing::projection::{
+            Curve2,CurveRole,CurveVisibility,Point2,Point3,ProjectedCurve,ProjectionFrame,ProjectionResult,
+        };
+        fn face(name:&str)->TopologyReference {
+            TopologyReference{source_feature:FeatureId::new("pad"),kind:TopologyReferenceKind::Face,persistent_name:name.into()}
+        }
+        let spec=DrawingSpec {
+            schema_version:1,id:"D-GDT-RELEASE".into(),model_document_id:"M-GDT-RELEASE".into(),model_revision:4,
+            standard:DrawingStandard::Iso,units:DrawingUnits::Millimeter,sheet:SheetPolicy::default(),
+            title_block:TitleBlock::default(),views:vec![ViewIntent{id:"front".into(),kind:ViewKind::Front,scale:None}],
+            dimensions:vec![],notes:vec![],
+        };
+        let plan=DrawingPlan {
+            drawing_id:spec.id.clone(),model_document_id:spec.model_document_id.clone(),model_revision:4,
+            sheets:vec![PlannedSheet{number:1,size:SheetSize::A3,orientation:SheetOrientation::Landscape,width_mm:420.0,height_mm:297.0}],
+            views:vec![PlannedView{view_id:"front".into(),sheet_number:1,center_mm:[75.0,75.0],bounds_mm:[50.0,50.0,100.0,100.0],scale:DrawingScale::FULL_SIZE,basis:"OCCT HLR".into()}],
+            dimensions:vec![],problems:vec![],
+        };
+        let gdt=GdtIntent {
+            datums:vec![DatumFeatureIntent{id:"datum-A".into(),label:"A".into(),view_id:"front".into(),reference:face("face-A")}],
+            frames:vec![FeatureControlFrameIntent{id:"frame-1".into(),view_id:"front".into(),characteristic:GdtCharacteristic::Position,tolerance:0.1,zone:ToleranceZone::Diameter,material_condition:None,datums:vec![DatumReferenceIntent{datum_label:"A".into(),modifier:None}],controlled_feature:face("face-B")}],
+        };
+        let attachments=vec![
+            GdtAttachment{item_id:"datum-A".into(),view_id:"front".into(),reference:face("face-A"),anchor_mm:[120.0,120.0]},
+            GdtAttachment{item_id:"frame-1".into(),view_id:"front".into(),reference:face("face-B"),anchor_mm:[120.0,105.0]},
+        ];
+        let placed=plan_gdt_annotations(&spec,&plan,&gdt,&attachments).unwrap();
+        let projections=vec![ProjectionResult{
+            schema_version:1,model_document_id:spec.model_document_id.clone(),model_revision:4,view_id:"front".into(),
+            frame:ProjectionFrame{
+                origin:Point3{x:0.0,y:0.0,z:0.0},right:Point3{x:1.0,y:0.0,z:0.0},
+                up:Point3{x:0.0,y:1.0,z:0.0},direction:Point3{x:0.0,y:0.0,z:1.0},
+            },tolerance:1.0e-6,
+            curves:vec![ProjectedCurve{id:"edge-1".into(),visibility:CurveVisibility::Visible,role:CurveRole::SharpEdge,
+                geometry:Curve2::Line{start:Point2{x:-20.0,y:-10.0},end:Point2{x:20.0,y:10.0}},source_edges:vec![]}],
+        }];
+        let artifact=b"rendered svg artifact";
+        let ledger=DrawingReleaseLedger::create_checked_with_gdt(
+            &spec,&plan,artifact,&projections,&gdt,&placed,"checker","2026-12-12T10:00:00Z"
+        ).unwrap();
+        ledger.verify_package_with_gdt(&spec,&plan,artifact,&projections,&gdt,&placed).unwrap();
+        assert!(ledger.verify_package(&spec,&plan,artifact,&projections).is_err());
+        let mut altered=placed.clone();
+        altered.datums[0].reference=face("tampered-face");
+        assert!(ledger.verify_package_with_gdt(&spec,&plan,artifact,&projections,&gdt,&altered).is_err());
+    }
+
     fn empty_ledger() -> DrawingReleaseLedger {
         DrawingReleaseLedger {
             schema_version: SCHEMA_VERSION,
