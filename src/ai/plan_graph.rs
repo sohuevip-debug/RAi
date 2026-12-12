@@ -1,6 +1,6 @@
 //! Typed dependency graph and engineering-input validation for AI-generated native CAD plans.
 //! This module validates intent only; all geometry remains owned by RAi's native CAD/OCCT path.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::request::{ModelingIntent, ModelingRequest};
 use crate::cad::TopologyReferenceKind;
@@ -80,9 +80,15 @@ impl NativePlanGraph {
         selected_topology: &[crate::cad::TopologyReference],
     ) -> Result<Self, PlanGraphError> {
         let mut nodes = Vec::new();
-        let mut add = |id: &str, operation: &str, dependencies: Vec<String>| {
-            nodes.push(NativePlanNode { id: id.into(), operation: operation.into(), depends_on: dependencies });
-        };
+        macro_rules! add_node {
+            ($id:expr, $operation:expr, $dependencies:expr) => {
+                nodes.push(NativePlanNode {
+                    id: $id.into(),
+                    operation: $operation.into(),
+                    depends_on: $dependencies,
+                })
+            };
+        }
 
         let base = |nodes: &mut Vec<NativePlanNode>, w: f64, h: f64, d: f64| -> Result<(), PlanGraphError> {
             positive("主体宽度", w)?;
@@ -92,14 +98,6 @@ impl NativePlanGraph {
             nodes.push(NativePlanNode { id: "feature-base".into(), operation: "occt_extrude".into(), depends_on: vec!["sketch-base".into()] });
             Ok(())
         };
-        let cut = |nodes: &mut Vec<NativePlanNode>, id: usize, operation: &str, deps: Vec<String>| {
-            let sketch = format!("sketch-cut-{id:02}");
-            let feature = format!("feature-cut-{id:02}");
-            nodes.push(NativePlanNode { id: sketch.clone(), operation: "native_sketch".into(), depends_on: vec!["feature-base".into()] });
-            nodes.push(NativePlanNode { id: feature.clone(), operation: operation.into(), depends_on: vec![sketch] });
-            (feature, deps)
-        };
-
         match &request.intent {
             ModelingIntent::RectangularExtrusion { width_mm, height_mm, depth_mm } => {
                 base(&mut nodes, *width_mm, *height_mm, *depth_mm)?;
@@ -107,8 +105,8 @@ impl NativePlanGraph {
             ModelingIntent::CircularExtrusion { radius_mm, depth_mm } => {
                 positive("主体半径", *radius_mm)?;
                 positive("主体深度", *depth_mm)?;
-                add("sketch-base", "native_circle_sketch", vec![]);
-                add("feature-base", "occt_extrude", vec!["sketch-base".into()]);
+                add_node!("sketch-base", "native_circle_sketch", vec![]);
+                add_node!("feature-base", "occt_extrude", vec!["sketch-base".into()]);
             }
             ModelingIntent::LoftedRectangularSections { sections, .. } => {
                 if sections.len() < 2 { return Err(invalid("Loft 至少需要两个截面。")); }
@@ -136,7 +134,9 @@ impl NativePlanGraph {
                 positive("Boolean 工具体深度", *tool_depth_mm)?;
                 finite("Boolean 工具中心 X", *tool_center_x_mm)?;
                 finite("Boolean 工具中心 Y", *tool_center_y_mm)?;
-                nodes.push(NativePlanNode { id: "feature-boolean-tool".into(), operation: "occt_boolean".into(), depends_on: vec!["feature-base".into()] });
+                nodes.push(NativePlanNode { id: "sketch-boolean-tool".into(), operation: "native_tool_sketch".into(), depends_on: vec![] });
+                nodes.push(NativePlanNode { id: "feature-boolean-tool-solid".into(), operation: "occt_tool_extrude".into(), depends_on: vec!["sketch-boolean-tool".into()] });
+                nodes.push(NativePlanNode { id: "feature-boolean-result".into(), operation: "occt_boolean".into(), depends_on: vec!["feature-base".into(), "feature-boolean-tool-solid".into()] });
             }
             ModelingIntent::RectangularExtrusionWithThroughAllPocket {
                 width_mm, height_mm, depth_mm, hole_radius_mm, hole_center_x_mm, hole_center_y_mm
@@ -189,6 +189,8 @@ impl NativePlanGraph {
                 base(&mut nodes, *width_mm, *height_mm, *depth_mm)?;
                 positive("导孔深度", *pilot_depth_mm)?;
                 positive("沉孔深度", *counterbore_depth_mm)?;
+                positive("导孔半径", *pilot_radius_mm)?;
+                positive("沉孔半径", *counterbore_radius_mm)?;
                 if *pilot_depth_mm > *depth_mm || *counterbore_depth_mm > *depth_mm
                     || *counterbore_radius_mm <= *pilot_radius_mm {
                     return Err(invalid("沉孔/导孔深度不能超过主体，且沉孔半径必须大于导孔半径。"));
@@ -215,14 +217,14 @@ impl NativePlanGraph {
                 if !selected_topology.iter().any(|item| item.kind == TopologyReferenceKind::Edge) {
                     return Err(PlanGraphError { code: "missing_selection", message: "圆角必须引用明确选择的原生边。".into() });
                 }
-                add("feature-fillet", "occt_fillet", vec!["selected-native-edges".into()]);
+                add_node!("feature-fillet", "occt_fillet", vec!["selected-native-edges".into()]);
             }
             ModelingIntent::ChamferSelectedEdges { distance_mm } => {
                 positive("倒角距离", *distance_mm)?;
                 if !selected_topology.iter().any(|item| item.kind == TopologyReferenceKind::Edge) {
                     return Err(PlanGraphError { code: "missing_selection", message: "倒角必须引用明确选择的原生边。".into() });
                 }
-                add("feature-chamfer", "occt_chamfer", vec!["selected-native-edges".into()]);
+                add_node!("feature-chamfer", "occt_chamfer", vec!["selected-native-edges".into()]);
             }
         }
 
@@ -239,9 +241,6 @@ impl NativePlanGraph {
                 }
             }
         }
-        let mut indegree = BTreeMap::<&str, usize>::new();
-        for node in &nodes { indegree.insert(&node.id, node.depends_on.len()); }
-        let _ = indegree; // Keep the ordered graph explicit; full multi-parent scheduling is a later executor concern.
         Ok(Self { nodes, assumptions: request.assumptions.clone() })
     }
 }
