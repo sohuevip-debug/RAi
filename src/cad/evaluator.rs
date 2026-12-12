@@ -464,8 +464,14 @@ fn evaluate_sketch(
             // Constraints must drive the geometry consumed by downstream OCCT
             // features. Keep the persisted definition untouched; the solved
             // sketch is a deterministic transient evaluator output.
-            let (solved, _report) = super::solver::solve_sketch(sketch)
+            let (solved, report) = super::solver::solve_sketch(sketch)
                 .map_err(|error| format!("Sketch '{}' constraint solve failed: {error}", feature.id.0))?;
+            if report.conflicting_constraints > 0 {
+                return Err(format!(
+                    "Sketch '{}' has {} unsatisfied constraint(s) after {} iterations using {}. Resolve the conflicting constraints before creating downstream OCCT geometry.",
+                    feature.id.0, report.conflicting_constraints, report.iterations, report.backend
+                ));
+            }
             solved.validate()?;
             Ok(FeatureOutput::Sketch(solved))
         }
