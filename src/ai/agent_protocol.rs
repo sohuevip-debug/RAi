@@ -515,6 +515,40 @@ mod tests {
     }
 
     #[test]
+    fn sketch_constraint_tool_parses_typed_and_dimensional_constraints() {
+        let dimensional = parse_native_agent_tool_call(
+            "propose_sketch_constraint",
+            r#"{"feature_id":"sketch-1","constraint_id":"width-1","kind":"distance","entities":["line-1","line-2"],"value":25.0,"unit":"mm"}"#,
+        ).unwrap();
+        assert!(matches!(dimensional, NativeAgentToolRequest::ProposeSketchConstraint {
+            kind, value: Some(25.0), unit: Some(ref unit), ..
+        } if kind == "distance" && unit == "mm"));
+        let geometric = parse_native_agent_tool_call(
+            "propose_sketch_constraint",
+            r#"{"feature_id":"sketch-1","constraint_id":"horizontal-1","kind":"horizontal","entities":["line-1"],"value":null,"unit":null}"#,
+        ).unwrap();
+        assert!(matches!(geometric, NativeAgentToolRequest::ProposeSketchConstraint {
+            kind, value: None, unit: None, ..
+        } if kind == "horizontal"));
+    }
+
+    #[test]
+    fn sketch_constraint_tool_rejects_invalid_units_and_extra_fields() {
+        assert!(parse_native_agent_tool_call(
+            "propose_sketch_constraint",
+            r#"{"feature_id":"s","constraint_id":"c","kind":"angle","entities":["a","b"],"value":90.0,"unit":"mm"}"#,
+        ).is_err());
+        assert!(parse_native_agent_tool_call(
+            "propose_sketch_constraint",
+            r#"{"feature_id":"s","constraint_id":"c","kind":"horizontal","entities":["a"],"value":null,"unit":null,"force":true}"#,
+        ).is_err());
+        assert!(parse_native_agent_tool_call(
+            "propose_sketch_constraint",
+            r#"{"feature_id":"s","constraint_id":"c","kind":"radius","entities":["circle"],"value":-2.0,"unit":"mm"}"#,
+        ).is_ok());
+    }
+
+    #[test]
     fn parses_native_modeling_plan_request_text() {
         let request = parse_native_agent_tool_call(
             "propose_native_modeling_plan",
