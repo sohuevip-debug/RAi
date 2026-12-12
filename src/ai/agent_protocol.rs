@@ -687,6 +687,21 @@ mod tests {
     }
 
     #[test]
+    fn create_sketch_tool_reuses_strict_geometry_parser_and_checks_plane() {
+        let request = parse_native_agent_tool_call(
+            "propose_create_sketch",
+            r#"{"body_id":"body-1","feature_id":"sketch-1","name":"Profile","plane":"global_xy","entities":[{"id":"p1","kind":"point","point":[0.0,0.0],"start":null,"end":null,"center":null,"radius":null,"start_angle":null,"end_angle":null}]}"#,
+        ).unwrap();
+        assert!(matches!(request, NativeAgentToolRequest::ProposeCreateSketch {
+            body_id, feature_id, plane, entities, ..
+        } if body_id == "body-1" && feature_id == "sketch-1" && plane == "global_xy" && entities.len() == 1));
+        assert!(parse_native_agent_tool_call(
+            "propose_create_sketch",
+            r#"{"body_id":"body-1","feature_id":"sketch-1","name":"Profile","plane":"freeform","entities":[]}"#,
+        ).is_err());
+    }
+
+    #[test]
     fn sketch_geometry_tool_parses_point_line_circle_and_arc_batches() {
         let request = parse_native_agent_tool_call(
             "propose_sketch_geometry",
