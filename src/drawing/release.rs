@@ -1,8 +1,9 @@
 //! Append-only drawing approval and release records.
 //!
 //! A release ledger commits to the exact spec, resolved plan, audit findings,
-//! and exported artifact bytes. Events form a SHA-256 hash chain so edits,
-//! reordering, and truncation are detectable when the ledger is re-verified.
+//! and exported artifact bytes. Events form a SHA-256 hash chain so edits and
+//! reordering are detectable; truncation requires comparison with an externally
+//! retained head digest because this ledger is not a trusted timestamp service.
 //! This is tamper-evident evidence, not a digital signature or trusted timestamp.
 
 use serde::{Deserialize, Serialize};
