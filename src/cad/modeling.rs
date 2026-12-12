@@ -5308,6 +5308,62 @@ mod tests {
     }
 
     #[test]
+    fn chained_parameter_expression_changes_invalidate_native_feature_consumers() {
+        let mut before = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
+        before.parameters.insert("base_depth".into(), "10 mm".into());
+        before.parameters.insert("derived_depth".into(), "base_depth * 2".into());
+        let mut document = before.clone();
+        document.parameters.insert("base_depth".into(), "12 mm".into());
+
+        let sketch_id = FeatureId::new("profile");
+        let extrude_id = FeatureId::new("extrude");
+        let body_id = BodyId::new("body");
+        document.features.insert(sketch_id.clone(), FeatureNode {
+            id: sketch_id.clone(), body: body_id.clone(), name: "Profile".into(),
+            definition: FeatureDefinition::Sketch { sketch: SketchDefinition {
+                plane: SketchPlane::GlobalXy, entities: Vec::new(), constraints: Vec::new(),
+            }},
+            suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+        document.features.insert(extrude_id.clone(), FeatureNode {
+            id: extrude_id.clone(), body: body_id, name: "Extrude".into(),
+            definition: FeatureDefinition::Extrude {
+                profile: sketch_id,
+                distance: ParameterValue::Expression("derived_depth".into()),
+                symmetric: false,
+            },
+            suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+
+        mark_parameter_affected_features(&mut document, &before).unwrap();
+        let extrude = &document.features[&extrude_id];
+        assert_eq!(extrude.state, FeatureState::Dirty);
+        assert!(extrude.last_error.is_none());
+    }
+
+    #[test]
+    fn unchanged_resolved_parameter_value_does_not_dirty_feature_consumers() {
+        let mut before = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
+        before.parameters.insert("depth".into(), "10 mm".into());
+        let mut document = before.clone();
+        document.parameters.insert("depth".into(), "10.0 mm".into());
+
+        let feature_id = FeatureId::new("extrude");
+        document.features.insert(feature_id.clone(), FeatureNode {
+            id: feature_id.clone(), body: BodyId::new("body"), name: "Extrude".into(),
+            definition: FeatureDefinition::Extrude {
+                profile: FeatureId::new("profile"),
+                distance: ParameterValue::Expression("depth".into()),
+                symmetric: false,
+            },
+            suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+
+        mark_parameter_affected_features(&mut document, &before).unwrap();
+        assert_eq!(document.features[&feature_id].state, FeatureState::UpToDate);
+    }
+
+    #[test]
     fn hole_and_countersink_expressions_participate_in_parameter_invalidation() {
         let hole = FeatureDefinition::Hole {
             target: FeatureId::new("base-solid"),
