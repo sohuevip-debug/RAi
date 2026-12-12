@@ -102,8 +102,9 @@ A production drawing slice is complete only when a native RAi part can be recomp
 
 The pinned `cadrum` dependency now exposes `Solid::hidden_line_removal`,
 backed by OCCT `HLRBRep_Algo` / `HLRBRep_HLRToShape`. A single OCCT algorithm
-pass produces three native edge sets: visible, hidden, and visible outline.
-The Rust result retains `TopoDS_Edge` handles rather than tessellating them.
+pass produces three native edge sets: visible sharp/smooth/sewn edges, hidden sharp/smooth/
+sewn/outline edges, and visible silhouettes. HLR pcurves are rebuilt into 3D
+curves at the requested tolerance before returning. The Rust result retains `TopoDS_Edge` handles rather than tessellating them.
 RAi's `drawing::occt::OcctHlrView` binds that computation to document ID,
 model revision, view ID, projection frame, and requested tolerance.
 
