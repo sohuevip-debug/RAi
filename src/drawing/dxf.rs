@@ -297,6 +297,18 @@ pub fn write_sheet_dxf(
     }
     let sheet = plan.sheets.iter().find(|sheet| sheet.number == sheet_number)
         .ok_or_else(|| format!("drawing sheet {sheet_number} does not exist"))?;
+    for planned in plan.dimensions.iter().filter(|dimension| dimension.sheet_number == sheet_number) {
+        let intent = spec.dimensions.iter().find(|intent| intent.id == planned.dimension_id)
+            .ok_or_else(|| format!("planned dimension '{}' has no matching drawing intent", planned.dimension_id))?;
+        if intent.view_id != planned.view_id || intent.kind != planned.kind {
+            return Err(format!("planned dimension '{}' does not match its drawing intent", planned.dimension_id));
+        }
+    }
+    for intent in &spec.dimensions {
+        if !plan.dimensions.iter().any(|planned| planned.dimension_id == intent.id) {
+            return Err(format!("drawing dimension '{}' has not been resolved from OCCT topology", intent.id));
+        }
+    }
 
     let mut curves = Vec::new();
     let mut labels = Vec::new();
