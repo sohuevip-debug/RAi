@@ -225,7 +225,7 @@ mod tests{
             ],placement:PlacementPreference::Automatic,prefix:None,suffix:None});
         plan.dimensions.push(PlannedDimension{dimension_id:"width".into(),view_id:"front".into(),sheet_number:1,
             value_mm:40.0,formatted_text:"40.00 mm".into(),anchor_mm:[150.0,150.0],
-            witness_points_mm:[[130.0,140.0],[170.0,140.0]],kind:DimensionKind::Linear,basis:"OCCT topology".into()});
+            witness_points_mm:[[130.0,140.0],[170.0,140.0]],angle_geometry:None,kind:DimensionKind::Linear,basis:"OCCT topology".into()});
         let svg=write_sheet_svg(&spec,&plan,&projections,1,super::super::svg::SvgExportOptions::default()).unwrap();
         assert!(svg.contains("marker-start:url(#dim-arrow)"));
         assert!(svg.contains("40.00 mm"));
