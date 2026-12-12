@@ -345,8 +345,13 @@ pub fn transfer_topology_references_between_outputs(
                 "old selected subshape has multiple OCCT source ancestors".into(),
             ));
         }
+        let new_shape_ids: std::collections::BTreeSet<u64> = match reference.kind {
+            TopologyReferenceKind::Edge => new_output.iter_edge().map(|edge| edge.id()).collect(),
+            TopologyReferenceKind::Face => new_output.iter_face().map(|face| face.id()).collect(),
+            TopologyReferenceKind::Vertex => new_output.iter_vertex().map(|vertex| vertex.id()).collect(),
+        };
         let result_ids: std::collections::BTreeSet<u64> = new_output.iter_history()
-            .filter_map(|[post_id, ancestor_id]| (ancestor_id == source_id).then_some(post_id))
+            .filter_map(|[post_id, ancestor_id]| (ancestor_id == source_id && new_shape_ids.contains(&post_id)).then_some(post_id))
             .collect();
         let Some(new_id) = result_ids.iter().next().copied() else {
             return Err(TopologyResolutionError::StaleReference(
