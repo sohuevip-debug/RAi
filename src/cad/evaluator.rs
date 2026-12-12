@@ -632,6 +632,7 @@ fn feature_fingerprint(
         document.length_unit,
         &feature.body,
         &feature.definition,
+        feature.suppressed,
         datum_plane,
     )).map_err(|error| format!("无法生成特征缓存指纹：{error}"))?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
