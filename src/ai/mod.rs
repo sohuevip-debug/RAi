@@ -6,7 +6,7 @@ pub mod session_store;
 pub mod native_validation;
 pub mod plan_graph;
 pub mod native_tools;
-pub use native_tools::{NativeBodyContext, NativeCadContextSnapshot, NativeEditProposal, NativeEditTarget, NativeFeatureContext, NativeFeatureEditBatch};
+pub use native_tools::{NativeBodyContext, NativeCadContextSnapshot, NativeEditProposal, NativeEditTarget, NativeFeatureContext, NativeFeatureEditBatch, NativeSketchConstraintProposal};
 pub use plan_graph::{NativePlanGraph, NativePlanNode, PlanGraphError};
 pub use native_validation::{BodyValidationMetrics, NativeValidationReport, validate_applied_design, validate_native_document};
 pub use session_store::DesignSessionStore;
