@@ -3358,22 +3358,27 @@ impl NativeModelingSession {
         &self,
         source_feature: &FeatureId,
     ) -> Vec<TopologyReferenceImpactEntry> {
-        self.document.topology_reference_bindings_for_source(source_feature)
-            .into_iter()
+        let bindings = self.document.topology_reference_bindings_for_source(source_feature);
+        let source_solid = self.cached_feature_solid(source_feature);
+        bindings.into_iter()
             .map(|(owner_feature, reference)| {
-                let (health, detail) = if reference.kind == TopologyReferenceKind::Vertex {
-                    (TopologyReferenceHealth::UnsupportedVertex, Some(
-                        "Vertex lineage is not exposed by the current OCCT adapter; no replacement was guessed.".into()
-                    ))
-                } else if self.cached_feature_solid(source_feature).is_none() {
-                    (TopologyReferenceHealth::MissingSourceOutput, Some(
-                        "Source feature has no cached OCCT solid; recompute is required before validation.".into()
-                    ))
-                } else {
-                    match self.validate_topology_reference_binding(&owner_feature, &reference) {
-                        Ok(()) => (TopologyReferenceHealth::Valid, None),
-                        Err(error) => (TopologyReferenceHealth::StaleOrAmbiguous, Some(error)),
-                    }
+                let (health, detail) = match reference.kind {
+                    TopologyReferenceKind::Vertex => (
+                        TopologyReferenceHealth::UnsupportedVertex,
+                        Some("Vertex lineage is not exposed by the current OCCT adapter; no replacement was guessed.".into()),
+                    ),
+                    TopologyReferenceKind::Edge | TopologyReferenceKind::Face if source_solid.is_none() => (
+                        TopologyReferenceHealth::MissingSourceOutput,
+                        Some("Source feature has no cached OCCT solid; recompute is required before validation.".into()),
+                    ),
+                    TopologyReferenceKind::Edge => super::topology::resolve_edge_reference(
+                        source_feature, source_solid.as_ref().expect("checked above"), &reference,
+                    ).map(|_| (TopologyReferenceHealth::Valid, None))
+                     .unwrap_or_else(|error| (TopologyReferenceHealth::StaleOrAmbiguous, Some(format!("Edge reference is stale or ambiguous: {error:?}")))),
+                    TopologyReferenceKind::Face => super::topology::resolve_face_reference(
+                        source_feature, source_solid.as_ref().expect("checked above"), &reference,
+                    ).map(|_| (TopologyReferenceHealth::Valid, None))
+                     .unwrap_or_else(|error| (TopologyReferenceHealth::StaleOrAmbiguous, Some(format!("Face reference is stale or ambiguous: {error:?}")))),
                 };
                 TopologyReferenceImpactEntry { owner_feature, reference, health, detail }
             })
