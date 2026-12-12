@@ -305,6 +305,7 @@ impl FeatureDefinition {
             }
             _ => {}
         }
+        drop(apply);
         if changed > 0 && source_feature != result_feature {
             match &mut candidate {
                 Self::Hole { target, .. } | Self::Pocket { target, .. } if target == source_feature =>
