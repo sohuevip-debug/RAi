@@ -4806,6 +4806,7 @@ impl eframe::App for RaiApp {
                         }
                     });
                     if let Some(session) = &mut self.design_session {
+                        let mut persist_session = false;
                         ui.group(|ui| {
                             ui.label(format!("会话：{} · 状态：{:?} · 需求修订：{}", session.id, session.status, session.requirements_revision));
                             ui.label(format!("设计目的：{}", session.requirements.purpose));
@@ -4819,6 +4820,7 @@ impl eframe::App for RaiApp {
                                         self.design_session_error = Some(errors.join("；"));
                                     } else {
                                         self.design_session_error = Some("已提交评审；等待明确批准。".into());
+                                        persist_session = true;
                                     }
                                 }
                                 if ui.add_enabled(session.status == ai::DesignSessionStatus::AwaitingReview, egui::Button::new("批准设计要求")).clicked() {
@@ -4826,6 +4828,7 @@ impl eframe::App for RaiApp {
                                         self.design_session_error = Some(error);
                                     } else {
                                         self.design_session_error = Some("设计要求已批准；尚未应用到 CAD 模型。".into());
+                                        persist_session = true;
                                     }
                                 }
                                 if ui.add_enabled(session.status == ai::DesignSessionStatus::AwaitingReview, egui::Button::new("退回修改")).clicked() {
@@ -4833,10 +4836,16 @@ impl eframe::App for RaiApp {
                                         self.design_session_error = Some(error);
                                     } else {
                                         self.design_session_error = Some("设计要求已退回。".into());
+                                        persist_session = true;
                                     }
                                 }
                             });
                         });
+                        if persist_session {
+                            if let Err(error) = self.design_session_store.save_snapshot(session) {
+                                self.design_session_error = Some(format!("评审状态已更新，但快照保存失败：{error}"));
+                            }
+                        }
                     }
                     if let Some(error) = &self.design_session_error {
                         ui.label(egui::RichText::new(error).color(Color32::from_rgb(120, 190, 230)));
