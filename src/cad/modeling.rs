@@ -3293,6 +3293,26 @@ impl NativeModelingSession {
     /// Apply an OCCT-history-derived topology remap as a native modeling transaction.
     /// Downstream features are dirtied and recomputed before the new document/cache
     /// state is committed; any failure restores both the document and OCCT cache.
+    /// Transfer every stored downstream Edge/Face selection using the actual
+    /// OCCT history attached to a completed builder result, then transactionally
+    /// recompute all affected features. Ambiguous or missing lineage aborts the edit.
+    pub fn remap_topology_references_through_history(
+        &mut self,
+        source_feature: &FeatureId,
+        result_feature: &FeatureId,
+        source_solid: &Solid,
+        result_solid: &Solid,
+    ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
+        let references = self.document.topology_references_for_source(source_feature);
+        if references.is_empty() {
+            return Ok(self.current_body_solids()?);
+        }
+        let replacements = super::topology::transfer_topology_references_through_history(
+            source_feature, result_feature.clone(), source_solid, result_solid, &references,
+        ).map_err(|error| format!("OCCT topology history transfer rejected: {error}"))?;
+        self.remap_topology_references(source_feature, result_feature, &replacements)
+    }
+
     pub fn remap_topology_references(
         &mut self,
         source_feature: &FeatureId,
