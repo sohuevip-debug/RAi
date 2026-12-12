@@ -58,7 +58,11 @@ fn nurbs_point(degree:usize,poles:&[[f64;2]],weights:&[f64],knots:&[f64],u:f64)-
 }
 fn write_nurbs(out:&mut String,degree:u32,periodic:bool,first:f64,last:f64,poles:&[super::projection::Point2],weights:&[f64],knots:&[f64],mults:&[u32],tol:f64)->Result<(),String>{
     if periodic{return Err("periodic NURBS PDF export is not supported losslessly".into());}
+    let expected=poles.len().saturating_add(degree as usize).saturating_add(1);
+    let total=mults.iter().try_fold(0usize,|sum,m|sum.checked_add(*m as usize)).ok_or("NURBS knot multiplicity overflow")?;
+    if total!=expected{return Err("NURBS knot multiplicities do not match pole count and degree".into());}
     let expanded=expanded_knots(knots,mults);
+    if expanded.len()!=expected||first<expanded[degree as usize]||last>expanded[poles.len()]{return Err("NURBS parameter range is outside its active knot domain".into());}
     let ws=if weights.is_empty(){vec![1.0;poles.len()]}else{weights.to_vec()};
     let ps=poles.iter().map(|p|[p.x,p.y]).collect::<Vec<_>>();
     let count=(((last-first).abs().sqrt()*64.0)/tol.sqrt()).ceil().clamp(32.0,4096.0) as usize;
@@ -103,6 +107,7 @@ fn bounds(p:&ProjectionResult)->Option<[f64;4]>{
 /// mandatory; unsupported geometry or unencodable text fails closed.
 pub fn write_drawing_pdf(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[ProjectionResult],options:PdfExportOptions)->Result<Vec<u8>,String>{
     if !options.nurbs_chord_tolerance.is_finite()||options.nurbs_chord_tolerance<=0.0{return Err("PDF NURBS chord tolerance must be finite and positive".into());}
+    if !spec.id.is_ascii(){return Err("PDF document metadata currently requires an ASCII drawing identifier".into());}
     let audit=super::validation::audit_drawing_plan(spec,plan,projections);
     if !audit.is_empty(){return Err(format!("drawing audit failed: {}",audit.iter().map(|p|p.message.as_str()).collect::<Vec<_>>().join("; ")));}
     let mut sheets=plan.sheets.iter().collect::<Vec<_>>();sheets.sort_by_key(|s|s.number);
