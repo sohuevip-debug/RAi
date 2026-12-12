@@ -581,7 +581,7 @@ fn feature_fingerprint(
     )).map_err(|error| format!("无法生成特征缓存指纹：{error}"))?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     // Bump this whenever evaluator semantics or the OCCT adapter contract changes.
-    14u32.hash(&mut hasher);
+    15u32.hash(&mut hasher);
     definition.hash(&mut hasher);
     for dependency in feature.definition.dependencies() {
         dependency.hash(&mut hasher);
@@ -1526,6 +1526,7 @@ mod tests {
                 diameter: ParameterValue::Scalar { value: 6.0, unit: ParameterUnit::Millimeter },
                 depth: ParameterValue::Scalar { value: 5.0, unit: ParameterUnit::Millimeter },
                 extent: PocketExtent::Blind,
+                termination_face: None,
             },
             suppressed: false,
             state: FeatureState::Dirty,
