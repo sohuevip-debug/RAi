@@ -13,8 +13,10 @@ pub mod projection;
 pub mod occt;
 pub mod dxf;
 pub mod layout;
+pub mod dimensions;
 
 pub use layout::plan_projection_layout;
+pub use dimensions::plan_projection_layout_with_cache;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -387,6 +389,10 @@ pub struct PlannedDimension {
     pub value_mm: f64,
     pub formatted_text: String,
     pub anchor_mm: [f64; 2],
+    /// Exact projected witness points in sheet millimeters.
+    #[serde(default)]
+    pub witness_points_mm: [[f64; 2]; 2],
+    pub kind: DimensionKind,
     pub basis: String,
 }
 
@@ -405,7 +411,7 @@ impl DrawingPlan {
             && self.dimensions.iter().all(|dimension| {
                 dimension.sheet_number > 0
                     && dimension.value_mm.is_finite()
-                    && dimension.anchor_mm.iter().all(|v| v.is_finite())
+                    && dimension.anchor_mm.iter().chain(dimension.witness_points_mm.iter().flatten()).all(|v| v.is_finite())
                     && !dimension.formatted_text.trim().is_empty()
                     && !dimension.basis.trim().is_empty()
             })
