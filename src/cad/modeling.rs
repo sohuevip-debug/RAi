@@ -3559,10 +3559,8 @@ impl NativeModelingSession {
             if !has_downstream_bindings {
                 continue;
             }
-            let node = self.document.features.get(&feature_id)
-                .ok_or_else(|| format!("拓扑历史链特征 '{}' 不存在。", feature_id.0))?;
-            if node.suppressed {
-                continue;
+            if !self.document.features.contains_key(&feature_id) {
+                return Err(format!("拓扑历史链特征 '{}' 不存在。", feature_id.0));
             }
             let old_output = self.cached_feature_solid_shallow(&feature_id)
                 .ok_or_else(|| format!(
