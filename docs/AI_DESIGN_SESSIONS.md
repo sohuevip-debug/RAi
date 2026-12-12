@@ -215,3 +215,31 @@ Configure the process environment before launching RAi:
 This is an initial single-user provider workflow. It does not yet include
 streaming tokens, persisted conversation history, provider selection UI,
 automatic design approval, or arbitrary CAD/script execution.
+
+
+## Model-generated native Feature plans
+
+The provider tool catalog now includes `propose_native_modeling_plan`. The model
+must return a `request_text` string in RAi's deterministic Chinese modeling
+grammar, with explicit `mm`, `cm`, or `m` units for every dimension. RAi
+parses that text through the existing planner and validates its dependency
+graph with `NativePlanGraph`; the tool does not create geometry or mutate the
+document.
+
+The application receives the validated `FeaturePlan`, creates a design
+session, submits the engineering requirements for review, and displays the
+plan in the existing AI workspace. The user must approve the design session,
+run the isolated native preview, and explicitly apply the result. The existing
+native `CadPlan`/OCCT execution path remains the only geometry implementation.
+Selected-edge Fillet/Chamfer is intentionally not exposed through this model
+tool because the provider tool cannot invent persistent topology selections.
+
+The current agent supports two distinct proposal classes:
+- Existing model edits: revision-bound feature parameter batches, one native
+  transactional recompute, and explicit approval.
+- New geometry: typed native modeling plan, deterministic parser, dependency
+  graph validation, isolated OCCT preview, engineering review, and explicit
+  apply.
+
+No model-generated source code, shell commands, arbitrary file operations, or
+raw B-Rep payloads are accepted by this tool surface.
