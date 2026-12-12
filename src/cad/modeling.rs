@@ -4205,7 +4205,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
 
     pub fn undo_bodies(&mut self) -> Result<Option<std::collections::BTreeMap<BodyId, Solid>>, String> {
         let previous = self.undo.last().cloned().ok_or("没有可撤销的建模操作")?;
-        let candidate = Self {
+        let mut candidate = Self {
             document: previous,
             active_body_id: self.active_body_id.clone(),
             undo: Vec::new(), redo: Vec::new(),
@@ -4216,7 +4216,12 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         } else {
             Some(candidate.rebuild_current_body_solids()?)
         };
+        // Keep the cache produced by the successful rebuild. Discarding this
+        // temporary session's cache leaves the live session with stale entries
+        // and forces avoidable recomputation after undo.
+        let rebuilt_cache = candidate.output_cache.into_inner();
         let current = std::mem::replace(&mut self.document, candidate.document);
+        *self.output_cache.borrow_mut() = rebuilt_cache;
         let _ = self.undo.pop();
         self.redo.push(current);
         if self.active_body_id().is_none() {
@@ -4227,7 +4232,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
 
     pub fn redo_bodies(&mut self) -> Result<Option<std::collections::BTreeMap<BodyId, Solid>>, String> {
         let next = self.redo.last().cloned().ok_or("没有可重做的建模操作")?;
-        let candidate = Self {
+        let mut candidate = Self {
             document: next,
             active_body_id: self.active_body_id.clone(),
             undo: Vec::new(), redo: Vec::new(),
@@ -4238,7 +4243,11 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         } else {
             Some(candidate.rebuild_current_body_solids()?)
         };
+        // Redo follows the same cache handoff as undo so only outputs belonging
+        // to the restored document remain retained by the live session.
+        let rebuilt_cache = candidate.output_cache.into_inner();
         let current = std::mem::replace(&mut self.document, candidate.document);
+        *self.output_cache.borrow_mut() = rebuilt_cache;
         let _ = self.redo.pop();
         self.undo.push(current);
         if self.active_body_id().is_none() {
@@ -4249,9 +4258,11 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
 
     pub fn undo(&mut self) -> Result<Option<Solid>, String> {
         let previous = self.undo.last().cloned().ok_or("没有可撤销的建模操作")?;
-        let candidate = Self { document: previous, active_body_id: self.active_body_id.clone(), undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
+        let mut candidate = Self { document: previous, active_body_id: self.active_body_id.clone(), undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
         let rebuilt = if candidate.document.features.is_empty() { None } else { Some(candidate.rebuild_current_solid()?) };
+        let rebuilt_cache = candidate.output_cache.into_inner();
         let current = std::mem::replace(&mut self.document, candidate.document);
+        *self.output_cache.borrow_mut() = rebuilt_cache;
         let _ = self.undo.pop();
         self.redo.push(current);
         Ok(rebuilt)
@@ -4259,9 +4270,11 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
 
     pub fn redo(&mut self) -> Result<Option<Solid>, String> {
         let next = self.redo.last().cloned().ok_or("没有可重做的建模操作")?;
-        let candidate = Self { document: next, active_body_id: self.active_body_id.clone(), undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
+        let mut candidate = Self { document: next, active_body_id: self.active_body_id.clone(), undo: Vec::new(), redo: Vec::new(), output_cache: RefCell::new(super::evaluator::FeatureOutputCache::default()), };
         let rebuilt = if candidate.document.features.is_empty() { None } else { Some(candidate.rebuild_current_solid()?) };
+        let rebuilt_cache = candidate.output_cache.into_inner();
         let current = std::mem::replace(&mut self.document, candidate.document);
+        *self.output_cache.borrow_mut() = rebuilt_cache;
         let _ = self.redo.pop();
         self.undo.push(current);
         Ok(rebuilt)
