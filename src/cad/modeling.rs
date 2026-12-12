@@ -260,16 +260,13 @@ impl NativeModelingSession {
             Err(error) => { self.document = before; return Err(error); }
         };
         let history_sensitive: Vec<_> = affected.iter().filter(|feature_id| {
-            self.document.features.get(*feature_id).map(|node| matches!(
-                &node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. }
-            )).unwrap_or(false)
-                && self.document.topology_reference_bindings_for_source(feature_id)
-                    .iter().any(|(owner, _)| owner != *feature_id)
+            self.document.topology_reference_bindings_for_source(feature_id)
+                .iter().any(|(owner, _)| owner != *feature_id)
         }).cloned().collect();
         if !history_sensitive.is_empty() {
             self.document = before;
             return Err(format!(
-                "命名参数会改变具有下游拓扑引用的修饰特征 {:?}；为避免缺少跨输入几何的直接 OCCT 历史而错误迁移，请通过对应特征的参数编辑事务修改。",
+                "命名参数会改变具有下游拓扑引用的特征 {:?}；为避免绕过跨输出 OCCT 历史迁移，请通过对应特征的参数编辑事务修改。",
                 history_sensitive.iter().map(|id| id.0.as_str()).collect::<Vec<_>>()
             ));
         }
@@ -3648,6 +3645,10 @@ impl NativeModelingSession {
             .ok_or_else(|| format!("找不到特征：{}", feature_id.0))?;
         if node.suppressed == suppressed {
             return self.current_body_solids();
+        }
+        if self.document.topology_reference_bindings_for_source(feature_id)
+            .iter().any(|(owner, _)| owner != feature_id) {
+            return Err("该特征存在下游持久拓扑引用；当前抑制/恢复事务尚无可组合的反向 OCCT 历史，拒绝破坏引用。".into());
         }
         let predecessor = node.definition.suppressed_solid_predecessor()
             .cloned()
