@@ -211,6 +211,11 @@ pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proj
         assert!(overlap(note,[40.0,13.0,60.0,15.0]));
         assert!(!overlap(note,[53.0,13.0,60.0,15.0]));
     }
+    #[test]fn note_text_collision_detects_title_block_intersection(){
+        let title=[260.0,10.0,410.0,38.0];
+        assert!(!overlap(note_label_rect(14.0,240.0),title));
+        assert!(overlap(note_label_rect(14.0,250.0),title));
+    }
     #[test]fn rejects_non_finite_annotation_points(){
         assert!(!finite_point([f64::NAN,12.0]));
         assert!(!finite_point([12.0,f64::INFINITY]));
