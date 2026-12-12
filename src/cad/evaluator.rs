@@ -1324,6 +1324,38 @@ mod tests {
 
 
     #[test]
+    fn feature_output_cache_exposes_solid_and_rejects_sketch_as_solid() {
+        let feature_id = FeatureId::new("cached-solid");
+        let sketch_id = FeatureId::new("cached-sketch");
+        let sketch = SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![
+                SketchEntity { id: "a".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 0.0], end: [10.0, 0.0] } },
+                SketchEntity { id: "b".into(), geometry: SketchEntityGeometry::Line { start: [10.0, 0.0], end: [10.0, 10.0] } },
+                SketchEntity { id: "c".into(), geometry: SketchEntityGeometry::Line { start: [10.0, 10.0], end: [0.0, 10.0] } },
+                SketchEntity { id: "d".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 10.0], end: [0.0, 0.0] } },
+            ],
+            constraints: Vec::new(),
+        };
+        let solid = CadrumKernel.extrude_sketch(&sketch, 2.0).unwrap();
+        let mut cache = FeatureOutputCache::default();
+        cache.entries.insert(feature_id.clone(), CachedFeatureOutput {
+            fingerprint: 0,
+            output: FeatureOutput::Solid(solid.clone()),
+        });
+        cache.entries.insert(sketch_id.clone(), CachedFeatureOutput {
+            fingerprint: 0,
+            output: FeatureOutput::Sketch(sketch),
+        });
+
+        assert!(cache.get(&feature_id).is_some());
+        assert_eq!(cache.get_solid(&feature_id).map(Solid::volume), Some(solid.volume()));
+        assert!(cache.get(&sketch_id).is_some());
+        assert!(cache.get_solid(&sketch_id).is_none());
+        assert!(cache.get(&FeatureId::new("missing")).is_none());
+    }
+
+    #[test]
     fn sketch_evaluator_passes_constraint_solved_geometry_to_downstream_features() {
         let sketch = SketchDefinition {
             plane: SketchPlane::GlobalXy,
