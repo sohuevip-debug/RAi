@@ -436,17 +436,17 @@ mod tests {
         use crate::cad::{FeatureId,TopologyReference,TopologyReferenceKind};
         use crate::drawing::{
             DrawingStandard,DrawingUnits,SheetPolicy,SheetSize,SheetOrientation,TitleBlock,
-            ViewIntent,ViewKind,DrawingScale,PlannedSheet,PlannedView,DrawingPlan,
+            ViewIntent,ViewKind,DrawingScale,PlannedSheet,PlannedView,
         };
         use crate::drawing::gdt::{
             DatumFeatureIntent,DatumReferenceIntent,FeatureControlFrameIntent,
             GdtCharacteristic,GdtIntent,ToleranceZone,
         };
         use crate::drawing::gdt_layout::{
-            GdtAttachment,PlannedGdtAnnotations,plan_gdt_annotations,
+            GdtAttachment,plan_gdt_annotations,
         };
         use crate::drawing::projection::{
-            Curve2,CurveRole,CurveVisibility,Point2,Point3,ProjectedCurve,ProjectionFrame,ProjectionResult,
+            Curve2,CurveRole,CurveVisibility,Point2,Point3,ProjectedCurve,ProjectionFrame,
         };
         fn face(name:&str)->TopologyReference {
             TopologyReference{source_feature:FeatureId::new("pad"),kind:TopologyReferenceKind::Face,persistent_name:name.into()}
