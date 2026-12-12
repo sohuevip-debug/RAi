@@ -48,6 +48,69 @@ pub enum NativeAgentToolResponse {
     Validation(NativeValidationReport),
 }
 
+impl NativeAgentToolResponse {
+    /// Convert native tool results into compact JSON suitable for a provider
+    /// tool-result message. Geometry remains represented by metrics/evidence,
+    /// never by a second serialized B-Rep payload.
+    pub fn to_provider_json(&self) -> Result<String, String> {
+        let value = match self {
+            Self::Context { brief, .. } => serde_json::json!({
+                "kind": "native_model_context",
+                "document_id": brief.document_id,
+                "document_name": brief.document_name,
+                "revision": brief.revision,
+                "length_unit": brief.length_unit,
+                "body_count": brief.body_count,
+                "active_body_ids": brief.active_body_ids,
+                "feature_count": brief.feature_count,
+                "sketch_count": brief.sketch_count,
+                "named_parameter_count": brief.named_parameter_count,
+                "blocking_issues": brief.has_blocking_issues(),
+                "issues": brief.issues.iter().map(|issue| serde_json::json!({
+                    "kind": format!("{:?}", issue.kind),
+                    "subject_id": issue.subject_id,
+                    "message": issue.message,
+                })).collect::<Vec<_>>(),
+                "context": brief.prompt_context,
+            }),
+            Self::FeatureBatchProposal(proposal) => serde_json::json!({
+                "kind": "feature_parameter_batch_proposal",
+                "document_id": proposal.document_id,
+                "expected_revision": proposal.expected_revision,
+                "changes": proposal.changes.iter().map(|(feature_id, field, expression)| serde_json::json!({
+                    "feature_id": feature_id,
+                    "field": field,
+                    "expression": expression,
+                })).collect::<Vec<_>>(),
+                "impacted_feature_ids": proposal.impacted_feature_ids,
+                "requires_user_approval": true,
+                "approved": proposal.is_approved(),
+                "applied": false,
+            }),
+            Self::Validation(report) => serde_json::json!({
+                "kind": "native_occt_validation",
+                "passed": report.evidence.passed,
+                "document_id": report.evidence.document_id,
+                "document_revision": report.evidence.document_revision,
+                "model_sha256": report.evidence.model_sha256,
+                "validator": report.evidence.validator,
+                "summary": report.evidence.summary,
+                "body_count": report.body_count,
+                "valid_body_count": report.valid_body_count,
+                "total_volume_mm3": report.total_volume_mm3,
+                "bodies": report.bodies.iter().map(|body| serde_json::json!({
+                    "body_id": body.body_id,
+                    "volume_mm3": body.volume_mm3,
+                    "bounds_min_mm": body.bounds_min_mm,
+                    "bounds_max_mm": body.bounds_max_mm,
+                    "dimensions_mm": body.dimensions_mm,
+                })).collect::<Vec<_>>(),
+            }),
+        };
+        serde_json::to_string(&value).map_err(|error| format!("工具结果 JSON 序列化失败：{error}"))
+    }
+}
+
 /// Parse an untrusted provider tool-call payload into the closed typed request set.
 /// This is the enforcement layer; JSON Schema advertised to providers is advisory only.
 pub fn parse_native_agent_tool_call(
