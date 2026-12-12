@@ -228,3 +228,66 @@ pub fn audit_gdt_annotations(
     }
     out
 }
+
+
+fn xml_escape(value: &str) -> String {
+    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+        .replace('"', "&quot;").replace('\'', "&apos;")
+}
+
+/// Render the audited GD&T overlay into an already-rendered sheet SVG.
+/// Coordinates remain in sheet millimeters; text is escaped as XML.
+pub fn write_gdt_svg_overlay(
+    base_svg: &str,
+    sheet: &super::PlannedSheet,
+    placed: &PlannedGdtAnnotations,
+) -> Result<String, String> {
+    if !base_svg.ends_with("</svg>") {
+        return Err("base SVG is missing its closing root element".into());
+    }
+    let mut out = base_svg[..base_svg.len()-6].to_owned();
+    use std::fmt::Write as _;
+    let h = sheet.height_mm;
+    for datum in placed.datums.iter().filter(|item| item.sheet_number == sheet.number) {
+        let [ax,ay] = datum.anchor_mm;
+        let [cx,cy] = datum.center_mm;
+        let _ = writeln!(out, "<g class=\"gdt-datum\" data-id=\"{}\"><path d=\"M {:.3} {:.3} L {:.3} {:.3}\" fill=\"none\" stroke=\"#111\" stroke-width=\"0.25\"/><circle cx=\"{:.3}\" cy=\"{:.3}\" r=\"3\" fill=\"white\" stroke=\"#111\" stroke-width=\"0.25\"/><text x=\"{:.3}\" y=\"{:.3}\" text-anchor=\"middle\" dominant-baseline=\"central\" font-family=\"sans-serif\" font-size=\"3\">{}</text></g>",
+            xml_escape(&datum.datum_id), ax,h-ay,cx,h-cy,cx,h-cy,cx,h-cy,xml_escape(&datum.label));
+    }
+    for frame in placed.frames.iter().filter(|item| item.sheet_number == sheet.number) {
+        let [x,y] = frame.origin_mm;
+        let mut cursor=x;
+        let _ = writeln!(out, "<g class=\"gdt-frame\" data-id=\"{}\" fill=\"white\" stroke=\"#111\" stroke-width=\"0.25\"><path d=\"M {:.3} {:.3} L {:.3} {:.3}\" fill=\"none\"/>",
+            xml_escape(&frame.frame_id),frame.anchor_mm[0],h-frame.anchor_mm[1],x,h-y);
+        for cell in &frame.cells {
+            let width=cell.chars().count() as f64*1.8+4.0;
+            let _=writeln!(out,"<rect x=\"{:.3}\" y=\"{:.3}\" width=\"{:.3}\" height=\"7\"/>",cursor,h-(y+3.5),width);
+            let _=writeln!(out,"<text x=\"{:.3}\" y=\"{:.3}\" text-anchor=\"middle\" dominant-baseline=\"central\" stroke=\"none\" fill=\"#111\" font-family=\"sans-serif\" font-size=\"2.5\">{}</text>",cursor+width/2.0,h-y,xml_escape(cell));
+            cursor+=width;
+        }
+        out.push_str("</g>\\n");
+    }
+    out.push_str("</svg>");
+    Ok(out)
+}
+
+/// Full SVG export path with topology-resolved GD&T. The ordinary drawing
+/// audit runs first, then GD&T receives its own independent collision audit.
+pub fn write_sheet_svg_with_gdt(
+    spec: &DrawingSpec,
+    plan: &DrawingPlan,
+    projections: &[super::projection::ProjectionResult],
+    sheet_number: u8,
+    options: super::svg::SvgExportOptions,
+    gdt: &GdtIntent,
+    placed: &PlannedGdtAnnotations,
+) -> Result<String, String> {
+    let findings = audit_gdt_annotations(spec,plan,gdt,placed);
+    if !findings.is_empty() {
+        return Err(format!("GD&T pre-export audit failed: {}",findings.iter().map(|p|p.message.as_str()).collect::<Vec<_>>().join("; ")));
+    }
+    let base = super::svg_sheet::write_sheet_svg(spec,plan,projections,sheet_number,options)?;
+    let sheet = plan.sheets.iter().find(|sheet|sheet.number==sheet_number)
+        .ok_or_else(||format!("sheet {} does not exist",sheet_number))?;
+    write_gdt_svg_overlay(&base,sheet,placed)
+}
