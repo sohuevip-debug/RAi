@@ -273,3 +273,25 @@ control-point hull as a conservative bound. Text collision uses a documented
 scalar-width estimate; renderer-specific font metrics remain a follow-up.
 The audit does not guess dimensions and does not weaken the OCCT-only geometry
 boundary.
+
+
+## Multi-page vector PDF delivery (landed)
+
+`drawing::write_drawing_pdf` renders every planned sheet into one PDF document.
+It consumes the same revision-bound `DrawingSpec`, `DrawingPlan`, and exact
+OCCT-derived `ProjectionResult` records as SVG/DXF. The pre-release drawing
+audit is mandatory. Output pages preserve the sheet dimensions in millimetres
+through a points conversion and use native PDF path operators for lines,
+circles, circular arcs, ellipses, and sampled NURBS paths. Visible, hidden, and
+section curves retain distinct line styles. The exporter also emits view scale
+labels, linear/coordinate dimensions, witness lines, arrowheads, notes, frame,
+and structured title block.
+
+The exporter is self-contained and adds no PDF crate dependency. Its standard
+Helvetica/WinAnsi base font intentionally rejects characters outside WinAnsi
+instead of silently corrupting non-Latin annotations; embedded Unicode font
+support is a known remaining production requirement. NURBS are sampled at a
+tolerance-controlled density for PDF path delivery (not a certified global
+Hausdorff bound); periodic NURBS are rejected. Exact analytic entities remain
+native vector paths. The same resolved plan is the source for SVG and PDF;
+neither renderer invents dimension values.
