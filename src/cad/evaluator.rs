@@ -935,7 +935,10 @@ fn evaluate_fillet(
         None => return Err(format!("Fillet 源实体 '{}' 尚未求值。", source.0)),
     };
     let resolved = resolve_edge_references(source, source_solid, edges)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| format!(
+            "Feature '{}' Fillet topology references are stale or ambiguous against source '{}'; no edge was guessed or partially selected: {error}",
+            feature.id.0, source.0,
+        ))?;
     Ok(FeatureOutput::Solid(kernel.fillet_edges(source_solid, &resolved, radius_mm)?))
 }
 
@@ -944,7 +947,10 @@ fn evaluate_shell(feature: &FeatureNode, inputs: &HashMap<FeatureId, FeatureOutp
     let thickness_mm = match thickness { ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && value.abs() > 1.0e-9 => *value, ParameterValue::Expression(_) => return Err("Shell 壁厚表达式尚未求值。".into()), _ => return Err("Shell 壁厚必须是非零毫米数值。".into()) };
     let source_solid = match inputs.get(source) { Some(FeatureOutput::Solid(solid)) => solid, Some(FeatureOutput::Sketch(_)) => return Err("Shell 源必须是实体输出。".into()), None => return Err(format!("Shell 源实体 '{}' 尚未求值。", source.0)) };
     let resolved = resolve_face_references(source, source_solid, faces)
-        .map_err(|error| format!("Shell 开口面集合无法原子解析：{error}"))?;
+        .map_err(|error| format!(
+            "Feature '{}' Shell face references are stale or ambiguous against source '{}'; the complete opening-face selection was rejected: {error}",
+            feature.id.0, source.0,
+        ))?;
     Ok(FeatureOutput::Solid(kernel.shell_faces(source_solid, &resolved, thickness_mm)?))
 }
 
@@ -969,7 +975,10 @@ fn evaluate_chamfer(
         None => return Err(format!("Chamfer 源实体 '{}' 尚未求值。", source.0)),
     };
     let resolved = resolve_edge_references(source, source_solid, edges)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| format!(
+            "Feature '{}' Chamfer topology references are stale or ambiguous against source '{}'; no edge was guessed or partially selected: {error}",
+            feature.id.0, source.0,
+        ))?;
     Ok(FeatureOutput::Solid(kernel.chamfer_edges(source_solid, &resolved, distance_mm)?))
 }
 
@@ -1400,4 +1409,39 @@ mod tests {
         assert!(solid.is_valid());
         assert!(solid.volume().is_finite() && solid.volume() > 0.0);
     }
+
+    #[test]
+    fn fillet_evaluator_reports_stale_topology_with_feature_and_source_identity() {
+        let source_id = FeatureId::new("extrude-main");
+        let original = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
+        let reference = capture_edge_reference(
+            source_id.clone(), original.iter_edge().next().unwrap(),
+        ).unwrap();
+        // Same feature identity, changed output geometry: never silently rebind.
+        let changed = Solid::cube(
+            DVec3::new(100.0, 0.0, 0.0),
+            DVec3::new(120.0, 20.0, 20.0),
+        );
+        let inputs = HashMap::from([(source_id.clone(), FeatureOutput::Solid(changed))]);
+        let feature = FeatureNode {
+            id: FeatureId::new("fillet-after-edit"),
+            body: BodyId::new("body-main"),
+            name: "Fillet after upstream edit".into(),
+            definition: FeatureDefinition::Fillet {
+                source: source_id,
+                radius: ParameterValue::Scalar {
+                    value: 1.0, unit: ParameterUnit::Millimeter,
+                },
+                edges: vec![reference],
+            },
+            suppressed: false,
+            state: FeatureState::UpToDate,
+            last_error: None,
+        };
+        let error = evaluate_fillet(&feature, &inputs, &CadrumKernel).unwrap_err();
+        assert!(error.contains("fillet-after-edit"));
+        assert!(error.contains("extrude-main"));
+        assert!(error.contains("no edge was guessed"));
+    }
+
 }
