@@ -750,8 +750,9 @@ fn evaluate_hole(
         Some(FeatureOutput::Sketch(_)) => return Err("Hole target must be a solid feature.".into()),
         None => return Err(format!("Hole target '{}' has not been evaluated.", target.0)),
     };
+    let FeatureDefinition::Hole { plane, .. } = &feature.definition else { unreachable!() };
     let sketch = SketchDefinition {
-        plane: SketchPlane::GlobalXy,
+        plane: plane.clone(),
         entities: vec![SketchEntity {
             id: "hole-profile".into(),
             geometry: SketchEntityGeometry::Circle {
