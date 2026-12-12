@@ -532,6 +532,33 @@ mod tests {
         assert!(dxf.ends_with("0\nEOF\n"));
     }
 
+
+    #[test]
+    fn audit_rejects_dimension_extension_line_crossing_gdt_symbol() {
+        use crate::cad::{FeatureId,TopologyReference,TopologyReferenceKind};
+        use crate::drawing::{DimensionIntent,DimensionKind,PlacementPreference,PlannedDimension};
+        let (mut spec,mut plan,gdt,attachments)=fixture();
+        spec.dimensions.push(DimensionIntent {
+            id:"width".into(),view_id:"front".into(),kind:DimensionKind::Linear,
+            references:vec![
+                TopologyReference{source_feature:FeatureId::new("pad"),kind:TopologyReferenceKind::Vertex,persistent_name:"v-a".into()},
+                TopologyReference{source_feature:FeatureId::new("pad"),kind:TopologyReferenceKind::Vertex,persistent_name:"v-b".into()},
+            ],
+            placement:PlacementPreference::Automatic,prefix:None,suffix:None,
+        });
+        plan.dimensions.push(PlannedDimension {
+            dimension_id:"width".into(),view_id:"front".into(),sheet_number:1,
+            value_mm:20.0,formatted_text:"20.00 mm".into(),anchor_mm:[141.0,130.0],
+            witness_points_mm:[[132.0,120.0],[150.0,120.0]],angle_geometry:None,
+            kind:DimensionKind::Linear,basis:"OCCT exact vertex distance".into(),
+        });
+        let placed=plan_gdt_annotations(&spec,&plan,&gdt,&attachments).unwrap();
+        let findings=audit_gdt_annotations(&spec,&plan,&gdt,&placed);
+        assert!(findings.iter().any(|problem|
+            problem.code==DrawingProblemCode::AnnotationCollision
+                && problem.message.contains("dimension 'width' geometry")));
+    }
+
     #[test]
     fn full_gdt_svg_export_runs_both_drawing_and_gdt_audits() {
         use crate::drawing::projection::{Curve2,CurveRole,CurveVisibility,Point2,Point3,ProjectedCurve,ProjectionFrame,ProjectionResult};
