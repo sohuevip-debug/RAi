@@ -4614,18 +4614,19 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
                             ParameterValue::Scalar { value: pilot, unit: ParameterUnit::Millimeter },
                             ParameterValue::Scalar { value: pilot_depth, unit: ParameterUnit::Millimeter },
                         ) if pilot.is_finite() && *pilot > 0.0 && pilot_depth.is_finite() && *pilot_depth > 0.0 =>
-                            (*pilot, *pilot_depth),
-                        _ => return Err("Countersink 来源孔径和孔深必须是有效的毫米数值。".into()),
+                            Some((*pilot, *pilot_depth)),
+                        (ParameterValue::Expression(_), ParameterValue::Expression(_)) => None,
+                        _ => return Err("Countersink 来源孔径和孔深必须同时是毫米数值或匹配表达式。".into()),
                     };
                     match (outer_diameter, included_angle) {
                         (
                             ParameterValue::Scalar { value: outer, unit: ParameterUnit::Millimeter },
                             ParameterValue::Scalar { value: angle, unit: ParameterUnit::Degree },
-                        ) if outer.is_finite() && *outer > pilot.0
-                            && angle.is_finite() && (60.0..=120.0).contains(angle)
-                            && ((*outer - pilot.0) * 0.5 / (angle.to_radians() * 0.5).tan()) < pilot.1 => {}
+                        ) if outer.is_finite() && angle.is_finite() && (60.0..=120.0).contains(angle)
+                            && pilot.is_none_or(|(pilot, depth)| *outer > pilot
+                                && ((*outer - pilot) * 0.5 / (angle.to_radians() * 0.5).tan()) < depth) => {}
                         (ParameterValue::Scalar { value: outer, unit: ParameterUnit::Millimeter }, ParameterValue::Expression(_))
-                            if outer.is_finite() && *outer > pilot.0 => {}
+                            if outer.is_finite() && pilot.is_none_or(|(pilot, _)| *outer > pilot) => {}
                         (ParameterValue::Expression(_), ParameterValue::Scalar { value: angle, unit: ParameterUnit::Degree })
                             if angle.is_finite() && (60.0..=120.0).contains(angle) => {}
                         (ParameterValue::Expression(_), ParameterValue::Expression(_)) => {}
