@@ -51,3 +51,13 @@ A future OCCT validation adapter should create evidence for B-Rep validity, soli
 `DesignLessonCandidate` requires a reusable problem, design decision, applicability, prevention action, evidence IDs, and search terms. A candidate cannot be accepted without those fields. Project-private or unsupported claims must not be promoted as reusable lessons.
 
 The current implementation stores contracts only. It does not automatically extract lessons, upload customer data, or publish knowledge to a shared database.
+
+## Local persistence
+
+`DesignSessionStore` writes append-only JSON snapshots under a caller-selected application-data directory:
+
+```text
+<application-data>/design-sessions/<session-id>/00000000000000000001.json
+```
+
+The store validates session IDs against path traversal, creates each snapshot with exclusive file creation, flushes it to disk, loads the latest numbered snapshot, and lists sessions. It does not choose a global data directory or silently write into the repository; the application layer must supply the appropriate per-user/project storage root. Immutable snapshots preserve the review/evidence history rather than overwriting prior state.
