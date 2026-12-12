@@ -461,3 +461,22 @@ distribution or manufacturing use.
 independent access-controlled audit system. Retaining that digest outside the
 drawing package is required to detect deletion of trailing events. This
 mechanism remains tamper-evident rather than signer-authenticated.
+
+
+## Structured GD&T intent (semantic contract landed)
+
+`src/drawing/gdt.rs` introduces serializable, topology-bound datum feature
+symbols and feature-control-frame intent. Datum symbols bind a unique A-Z
+datum label and view to a persistent OCCT Face or Edge reference. A feature
+control frame binds its characteristic, positive finite tolerance, tolerance
+zone, material-condition modifier, ordered primary/secondary/tertiary datum
+references, and controlled OCCT Face/Edge reference.
+
+The validator rejects duplicate IDs/labels, missing views, invalid topology
+references, unresolved or repeated datum labels, more than three datum
+references, and unsupported tolerance-zone/characteristic combinations.
+This is the semantic authoring and validation layer only: it does not claim
+that OCCT has verified datum geometry, nor that GD&T symbols are laid out or
+rendered in SVG/PDF/DXF. The next integration step is to add GDT intent to
+DrawingSpec/DrawingPlan, resolve datum suitability through OCCT, and include
+frames/leaders in the shared annotation layout and renderer audit.
