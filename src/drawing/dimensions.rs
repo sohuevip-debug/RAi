@@ -418,6 +418,50 @@ mod tests {
     use super::*;
 
     #[test]
+    fn analytic_cylinder_radius_and_diameter_require_end_on_view() {
+        let surface = cadrum::Surface {
+            origin: cadrum::DVec3::new(10.0, 20.0, 30.0),
+            axis_z: cadrum::DVec3::Z,
+            axis_x: cadrum::DVec3::X,
+            kind: cadrum::SurfaceKind::Cylinder { radius: 5.0 },
+        };
+        let radius = analytic_face_measurement(surface, DimensionKind::Radius, cadrum::DVec3::Z, cadrum::DVec3::X).unwrap();
+        assert!((radius.0 - 5.0).abs() < 1.0e-9);
+        assert_eq!(radius.1[0], surface.origin);
+        assert_eq!(radius.1[1], surface.origin + cadrum::DVec3::X * 5.0);
+        assert_eq!(radius.3, Some("R"));
+        let diameter = analytic_face_measurement(surface, DimensionKind::Diameter, cadrum::DVec3::Z, cadrum::DVec3::X).unwrap();
+        assert!((diameter.0 - 10.0).abs() < 1.0e-9);
+        assert_eq!(diameter.1[1] - diameter.1[0], cadrum::DVec3::X * 10.0);
+        assert_eq!(diameter.3, Some("⌀"));
+        assert!(analytic_face_measurement(surface, DimensionKind::Diameter, cadrum::DVec3::X, cadrum::DVec3::Y).is_err());
+    }
+
+    #[test]
+    fn analytic_sphere_radius_is_view_independent() {
+        let surface = cadrum::Surface {
+            origin: cadrum::DVec3::new(1.0, 2.0, 3.0),
+            axis_z: cadrum::DVec3::Z,
+            axis_x: cadrum::DVec3::X,
+            kind: cadrum::SurfaceKind::Sphere { radius: 12.5 },
+        };
+        let result = analytic_face_measurement(surface, DimensionKind::Radius, cadrum::DVec3::Y, cadrum::DVec3::X).unwrap();
+        assert!((result.0 - 12.5).abs() < 1.0e-9);
+        assert_eq!(result.1[1], surface.origin + cadrum::DVec3::X * 12.5);
+    }
+
+    #[test]
+    fn analytic_dimension_rejects_unsupported_surface_families() {
+        let torus = cadrum::Surface {
+            origin: cadrum::DVec3::ZERO,
+            axis_z: cadrum::DVec3::Z,
+            axis_x: cadrum::DVec3::X,
+            kind: cadrum::SurfaceKind::Torus { major_radius: 20.0, minor_radius: 3.0 },
+        };
+        assert!(analytic_face_measurement(torus, DimensionKind::Radius, cadrum::DVec3::Z, cadrum::DVec3::X).is_err());
+    }
+
+    #[test]
     fn segment_intersection_detects_crossings_and_collinear_overlap() {
         assert!(segments_intersect([0.0,0.0],[10.0,10.0],[0.0,10.0],[10.0,0.0]));
         assert!(segments_intersect([0.0,0.0],[10.0,0.0],[5.0,0.0],[15.0,0.0]));
