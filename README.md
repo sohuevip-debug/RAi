@@ -47,3 +47,6 @@ See [docs/MIGRATION_STATUS.md](docs/MIGRATION_STATUS.md) for the source migratio
 ## License
 
 The initial codebase is derived from Navifuse and remains subject to the **PolyForm Noncommercial License 1.0.0**. This repository does not grant additional commercial rights. See [LICENSE](LICENSE) and review all third-party licenses before redistribution or commercial use.
+
+
+Topology-resolved GD&T now has a separate placement contract: each datum/frame must be attached to an exact persistent OCCT Face/Edge reference and a projected sheet-space anchor. The planner creates datum symbols and segmented feature-control frames, and an independent audit checks coverage, view/sheet identity, finite geometry, printable bounds, and collisions with views, dimensions, and the title block. The GD&T-aware SVG sheet/batch exporters render the symbols and characteristic glyphs. This is an additive export path; the legacy drawing plan remains unchanged. PDF/DXF GD&T rendering and full standard/font conformance remain outstanding.
