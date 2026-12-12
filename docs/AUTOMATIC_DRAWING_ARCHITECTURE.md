@@ -392,3 +392,5 @@ through SVG, PDF, and native DXF diametric-dimension output.
 ## Note/annotation collision audit hardening
 
 The independent serialized-plan audit now checks dimension label rectangles against the actual reserved note-text rows, in addition to checking dimension leaders against the full note band. It uses the same conservative text-width estimate and baseline spacing as the vector sheet renderers. Repeated intersections from multiple segments are deduplicated into one actionable collision finding per item/message, so a single bad dimension does not flood the release report. This remains a conservative geometric audit; exact font metrics and renderer-specific text shaping are still outside the current ASCII base-font PDF implementation.
+
+The same audit also checks each note's estimated text rectangle against the title block and previously placed note rows. This catches long notes that would otherwise run into the title block even when the note count and vertical band limits are valid. The check is conservative and uses the documented scalar-width estimate; renderer-specific font metrics still require a future font-aware layout pass.
