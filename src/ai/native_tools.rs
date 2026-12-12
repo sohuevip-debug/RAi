@@ -873,6 +873,13 @@ mod sketch_solid_proposal_tests {
         }
         let resolved = session.document.resolved_datum_plane("offset-profile-plane").unwrap();
         assert_eq!(resolved.origin, [0.0, 0.0, 25.0]);
+        let context = NativeCadContextSnapshot::capture(&session).unwrap();
+        assert!(context.datum_planes.iter().any(|plane| plane.id == "offset-profile-plane"));
+        let captured_sketch = context.sketches.iter()
+            .find(|item| item.feature_id == "datum-profile-sketch").unwrap();
+        assert!(captured_sketch.solve_error.is_none(),
+            "inspection must solve a Datum-backed Sketch in its resolved frame");
+        assert!(captured_sketch.solve_report.is_some());
     }
 
 }
