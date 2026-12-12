@@ -378,8 +378,17 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
         &self,
         document: &CadDocument,
         cache: &mut FeatureOutputCache,
+        changed_features: Option<&[FeatureId]>,
     ) -> Result<BTreeMap<BodyId, Solid>, String> {
         let plan = document.recompute_plan().map_err(|error| error.to_string())?;
+        // A changed-root scope identifies the only features that must be
+        // evaluated eagerly. Unaffected outputs remain reusable only when
+        // their full dependency fingerprint still matches.
+        let affected: Option<std::collections::HashSet<FeatureId>> = changed_features
+            .map(|roots| document.recompute_scope_from_many(roots)
+                .map(|scope| scope.ordered_features.into_iter().collect())
+                .map_err(|error| error.to_string()))
+            .transpose()?;
         let mut outputs = HashMap::with_capacity(plan.ordered_features.len());
         let mut dependency_fingerprints = HashMap::with_capacity(plan.ordered_features.len());
         let mut next_entries = HashMap::with_capacity(plan.ordered_features.len());
@@ -411,7 +420,10 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                 )),
             };
             let mut output = match cache.entries.get(&feature_id) {
-                Some(entry) if entry.fingerprint == fingerprint => {
+                Some(entry)
+                    if entry.fingerprint == fingerprint
+                        && affected.as_ref().is_none_or(|scope| !scope.contains(&feature_id)) =>
+                {
                     cache_hits += 1;
                     entry.output.clone()
                 }
@@ -629,7 +641,28 @@ pub fn recompute_document_bodies_with_cache(
         resolve_feature_parameters(&mut feature.definition, &parameters)?;
     }
     let kernel = CadrumKernel;
-    FeatureEvaluatorRegistry::new(&kernel).evaluate_document_bodies(&resolved, cache)
+    FeatureEvaluatorRegistry::new(&kernel).evaluate_document_bodies(&resolved, cache, None)
+}
+
+/// Incrementally recompute the dependency closure of one or more changed
+/// features. Unaffected cached outputs are reused after dependency-fingerprint
+/// validation; missing or stale entries are conservatively evaluated.
+pub fn recompute_document_bodies_from_changes_with_cache(
+    document: &CadDocument,
+    changed_features: &[FeatureId],
+    cache: &mut FeatureOutputCache,
+) -> Result<BTreeMap<BodyId, Solid>, String> {
+    document.validate().map_err(|error| error.to_string())?;
+    let scope = document.recompute_scope_from_many(changed_features)
+        .map_err(|error| error.to_string())?;
+    let mut resolved = document.clone();
+    let parameters = document.resolved_parameter_quantities()?;
+    for feature in resolved.features.values_mut() {
+        resolve_feature_parameters(&mut feature.definition, &parameters)?;
+    }
+    let kernel = CadrumKernel;
+    FeatureEvaluatorRegistry::new(&kernel)
+        .evaluate_document_bodies(&resolved, cache, Some(&scope.changed_features))
 }
 
 fn resolve_parameter(value: &mut ParameterValue, unit: ParameterUnit, expected: super::expression::Dimension, values: &BTreeMap<String, super::expression::ExpressionQuantity>, label: &str) -> Result<(), String> {
