@@ -1,0 +1,53 @@
+# RAi mechanical design sessions
+
+Status: lifecycle contracts implemented in `src/ai/design.rs`; UI and persistent session storage integration are the next application-layer step.
+
+## Purpose
+
+A design session captures engineering intent independently from the CAD document. It does not own geometry and does not replace the native `CadDocument`, Feature Tree, command dispatcher, `cadrum`, or OCCT.
+
+The session model is provider-neutral and serializable. It can later be stored as a versioned project artifact or in a local session repository without making PostgreSQL, Neo4j, FreeCAD, or a cloud service mandatory.
+
+## Engineering requirements
+
+`EngineeringRequirements` records:
+
+- Purpose and operating sequence.
+- Optional dimensional envelope with explicit mm/cm/m/in units.
+- Interfaces and reference identifiers.
+- Loads with explicit units, optional directions, and conditions.
+- Motion, material, environment, standards, manufacturing, maintenance, and safety constraints.
+- Acceptance criteria and unresolved questions.
+
+Validation rejects non-finite/invalid dimensions and loads. Missing engineering facts are not silently defaulted. Unresolved questions block submission for review.
+
+## Lifecycle
+
+```text
+Draft
+  -> AwaitingReview
+      -> Rejected
+      -> Approved
+          -> Applied
+              -> Validated
+              -> Stale (document revision or model hash changed)
+```
+
+- Requirement edits increment a requirements revision and clear prior review.
+- Only a reviewed/approved session may be marked as applied.
+- Applying binds the session to a native document ID, document revision, and caller-supplied SHA-256 of the exact serialized model snapshot.
+- Validation evidence must match all three binding values. Evidence from a different model snapshot is rejected.
+- Any observed document revision or model-hash change invalidates the session's validation status.
+- These contracts record approval and provenance; the application layer must still invoke the existing native CAD command/transaction API to perform geometry changes.
+
+## Validation evidence
+
+Each evidence record stores an ID, validator, result summary, pass/fail state, document ID, document revision, model SHA-256, and optional report reference. The caller is responsible for calculating the SHA-256 from the exact model bytes; the session module does not implement cryptography or claim that a report reference was independently verified.
+
+A future OCCT validation adapter should create evidence for B-Rep validity, solid count, volume/bounds, feature recompute status, and supported geometric acceptance checks. FEA, manufacturing release, standards certification, and safety approval must remain separate qualified workflows.
+
+## Design lessons
+
+`DesignLessonCandidate` requires a reusable problem, design decision, applicability, prevention action, evidence IDs, and search terms. A candidate cannot be accepted without those fields. Project-private or unsupported claims must not be promoted as reusable lessons.
+
+The current implementation stores contracts only. It does not automatically extract lessons, upload customer data, or publish knowledge to a shared database.
