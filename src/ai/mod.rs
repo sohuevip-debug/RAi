@@ -2,6 +2,8 @@
 mod planner;
 mod request;
 pub mod design;
+pub mod session_store;
+pub use session_store::DesignSessionStore;
 pub use design::{
     DesignLessonCandidate, DesignReview, DesignSession, DesignSessionStatus, EngineeringInterface,
     EngineeringRequirements, Envelope, DesignLoad, LessonDecision, RequirementUnit, ValidationEvidence,
