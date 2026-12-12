@@ -150,12 +150,12 @@ pub fn plan_projection_layout(
 
         let sheet_index = index / VIEWS_PER_SHEET;
         let slot = index % VIEWS_PER_SHEET;
-        let sheet_number = (sheet_index + 1) as u8;
-        if sheet_number > spec.sheet.max_sheets {
+        if sheet_index >= spec.sheet.max_sheets as usize {
             problems.push(problem(DrawingProblemCode::LayoutOverflow, Some(&intent.id),
                 format!("View exceeds configured maximum of {} sheets.", spec.sheet.max_sheets)));
             continue;
         }
+        let sheet_number = (sheet_index + 1) as u8;
         if sheets.len() <= sheet_index {
             sheets.push(PlannedSheet {
                 number: sheet_number,
