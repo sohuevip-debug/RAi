@@ -1446,28 +1446,35 @@ impl NativeModelingSession {
         }
         let (plane, center, hole_diameter, hole_depth) = match &hole.definition {
             FeatureDefinition::Hole {
-                plane, center,
-                diameter: ParameterValue::Scalar { value: diameter, unit: ParameterUnit::Millimeter },
-                depth: ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter },
-                extent: PocketExtent::Blind,
-                ..
-            } => (plane.clone(), *center, *diameter, *depth),
-            _ => return Err("关联沉头孔目前要求前序特征为参数已求值的 Blind Hole。".into()),
+                plane, center, diameter, depth, extent: PocketExtent::Blind, ..
+            } => {
+                diameter.validate_positive("底孔直径")?;
+                depth.validate_positive("底孔深度")?;
+                (plane.clone(), *center, diameter.clone(), depth.clone())
+            }
+            _ => return Err("关联沉头孔目前要求前序特征为 Blind Hole。".into()),
         };
         validate_depth(outer_diameter_mm)?;
-        if !outer_diameter_mm.is_finite() || outer_diameter_mm <= hole_diameter + 1.0e-9 {
-            return Err(format!("沉头大端直径必须大于底孔直径 {:.6} mm。", hole_diameter));
-        }
         if !included_angle_degrees.is_finite() || !(60.0..=120.0).contains(&included_angle_degrees) {
             return Err("沉头全角目前限定为 60°–120°（常用 82°/90°/100°/120°）。".into());
         }
-        let axial_depth = (outer_diameter_mm - hole_diameter) * 0.5
-            / (included_angle_degrees.to_radians() * 0.5).tan();
-        if !axial_depth.is_finite() || axial_depth <= 0.0 || axial_depth >= hole_depth - 1.0e-9 {
-            return Err(format!(
-                "沉头锥深 {:.6} mm 必须小于底孔盲深 {:.6} mm。",
-                axial_depth, hole_depth
-            ));
+        if let (
+            ParameterValue::Scalar { value: hole_diameter_mm, unit: ParameterUnit::Millimeter },
+            ParameterValue::Scalar { value: hole_depth_mm, unit: ParameterUnit::Millimeter },
+        ) = (&hole_diameter, &hole_depth) {
+            if !hole_diameter_mm.is_finite() || *hole_diameter_mm <= 0.0
+                || outer_diameter_mm <= *hole_diameter_mm + 1.0e-9 {
+                return Err("沉头大端直径必须大于底孔直径。".into());
+            }
+            let axial_depth = (outer_diameter_mm - *hole_diameter_mm) * 0.5
+                / (included_angle_degrees.to_radians() * 0.5).tan();
+            if !axial_depth.is_finite() || !hole_depth_mm.is_finite()
+                || axial_depth <= 0.0 || axial_depth >= *hole_depth_mm - 1.0e-9 {
+                return Err(format!(
+                    "沉头锥深 {:.6} mm 必须小于底孔盲深 {:.6} mm。",
+                    axial_depth, hole_depth_mm
+                ));
+            }
         }
         let target = hole_feature_id.clone();
         let id = self.next_modifier_feature_id(&format!("{}-countersink", body_id.0));
@@ -1478,12 +1485,8 @@ impl NativeModelingSession {
                 target,
                 plane,
                 center,
-                hole_diameter: ParameterValue::Scalar {
-                    value: hole_diameter, unit: ParameterUnit::Millimeter,
-                },
-                hole_depth: ParameterValue::Scalar {
-                    value: hole_depth, unit: ParameterUnit::Millimeter,
-                },
+                hole_diameter,
+                hole_depth,
                 outer_diameter: ParameterValue::Scalar {
                     value: outer_diameter_mm, unit: ParameterUnit::Millimeter,
                 },
@@ -1493,6 +1496,7 @@ impl NativeModelingSession {
             },
         )
     }
+
 
     /// Add a native counterbore seat cut to the current Body Tip.
     /// Geometry is evaluated through the existing OCCT Pocket kernel path.
