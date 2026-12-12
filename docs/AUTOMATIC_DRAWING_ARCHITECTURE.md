@@ -161,3 +161,19 @@ The section API validates plane inputs and tolerance, and regression coverage
 includes a mid-plane cut through a cube (four exact boundary edges) plus
 invalid-plane rejection. Section source-edge lineage is not yet established;
 the adapter deliberately leaves `source_edges` empty.
+
+
+## Native DXF output
+
+`drawing::dxf::write_projection_dxf` writes a validated exact projection as
+an ASCII DXF R2013 document. It emits native LINE, CIRCLE, ARC, ELLIPSE, and
+SPLINE entities, with visible, hidden, silhouette, and section layers.
+NURBS are written from their control points, weights, and expanded knot
+multiplicities; they are not flattened into polylines. Invalid projection
+payloads and inconsistent NURBS bases are rejected.
+
+To make trimmed source edges exportable without losing their limits, cadrum's
+OCCT curve extractor now exactly segments native B-spline bases to the edge's
+parameter interval before returning poles and knots. This uses OCCT knot
+insertion/segmentation, not approximation. Periodic NURBS export remains
+subject to explicit basis validation; no silent polyline fallback is allowed.
