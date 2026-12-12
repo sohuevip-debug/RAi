@@ -563,8 +563,14 @@ impl CadDocument {
         while let Some(id) = queue.pop_front() {
             if !visited.insert(id.clone()) { continue; }
             if let Some(feature) = self.features.get_mut(&id) {
-                feature.state = FeatureState::Dirty;
-                feature.last_error = None;
+                // Suppression is an explicit modeling state, not a stale geometry
+                // state. Invalidation must not silently reactivate a suppressed node.
+                if !feature.suppressed {
+                    feature.state = FeatureState::Dirty;
+                    feature.last_error = None;
+                } else {
+                    feature.state = FeatureState::Suppressed;
+                }
             }
             if let Some(next) = dependents.get(&id) {
                 queue.extend(next.iter().cloned());
@@ -712,6 +718,26 @@ mod tests {
         document.features.get_mut(&FeatureId::new("extrude-a")).unwrap().suppressed = true;
         let error = document.validate().unwrap_err();
         assert_eq!(error.code, "BODY_TIP_SUPPRESSED");
+    }
+
+    #[test]
+    fn dirty_propagation_preserves_suppressed_feature_state() {
+        let body = BodyId::new("body-a");
+        let mut document = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
+        document.bodies.insert(body.clone(), Body {
+            id: body.clone(), name: "Body".into(), tip: None,
+        });
+        let mut sketch = sketch_node("sketch-a", &body);
+        sketch.suppressed = true;
+        sketch.state = FeatureState::Suppressed;
+        document.features.insert(sketch.id.clone(), sketch);
+
+        let affected = document.mark_dirty_from(&FeatureId::new("sketch-a")).unwrap();
+
+        assert_eq!(affected, vec![FeatureId::new("sketch-a")]);
+        let suppressed = &document.features[&FeatureId::new("sketch-a")];
+        assert!(suppressed.suppressed);
+        assert_eq!(suppressed.state, FeatureState::Suppressed);
     }
 
     #[test]
