@@ -45,20 +45,20 @@ pub struct PlannedGdtAnnotations {
 
 fn characteristic_code(value: GdtCharacteristic) -> &'static str {
     match value {
-        GdtCharacteristic::Straightness => "STR",
-        GdtCharacteristic::Flatness => "FLT",
-        GdtCharacteristic::Circularity => "CIR",
-        GdtCharacteristic::Cylindricity => "CYL",
-        GdtCharacteristic::ProfileOfLine => "PROF-L",
-        GdtCharacteristic::ProfileOfSurface => "PROF-S",
-        GdtCharacteristic::Parallelism => "PAR",
-        GdtCharacteristic::Perpendicularity => "PER",
-        GdtCharacteristic::Angularity => "ANG",
-        GdtCharacteristic::Position => "POS",
-        GdtCharacteristic::Concentricity => "CON",
-        GdtCharacteristic::Symmetry => "SYM",
-        GdtCharacteristic::CircularRunout => "RUN",
-        GdtCharacteristic::TotalRunout => "TRUN",
+        GdtCharacteristic::Straightness => "⏤",
+        GdtCharacteristic::Flatness => "⏥",
+        GdtCharacteristic::Circularity => "○",
+        GdtCharacteristic::Cylindricity => "⌭",
+        GdtCharacteristic::ProfileOfLine => "⌒",
+        GdtCharacteristic::ProfileOfSurface => "⌓",
+        GdtCharacteristic::Parallelism => "∥",
+        GdtCharacteristic::Perpendicularity => "⟂",
+        GdtCharacteristic::Angularity => "∠",
+        GdtCharacteristic::Position => "⌖",
+        GdtCharacteristic::Concentricity => "◎",
+        GdtCharacteristic::Symmetry => "≡",
+        GdtCharacteristic::CircularRunout => "↗",
+        GdtCharacteristic::TotalRunout => "↗↗",
     }
 }
 
@@ -66,7 +66,7 @@ fn modifier_text(value: Option<DatumModifier>) -> &'static str {
     match value {
         Some(DatumModifier::MaximumMaterial) => "(M)",
         Some(DatumModifier::LeastMaterial) => "(L)",
-        Some(DatumModifier::RegardlessOfMaterial) => "(R)",
+        Some(DatumModifier::RegardlessOfMaterial) => "",
         None => "",
     }
 }
@@ -165,7 +165,7 @@ pub fn audit_gdt_annotations(
     gdt: &GdtIntent,
     placed: &PlannedGdtAnnotations,
 ) -> Vec<DrawingProblem> {
-    let mut out = Vec::new();
+    let mut out = spec.validate_for_model_with_gdt(&plan.model_document_id, plan.model_revision, gdt);
     let known = spec.views.iter().map(|v| v.id.clone()).collect::<BTreeSet<_>>();
     for problem in gdt.validate(&known) {
         out.push(DrawingProblem::error(DrawingProblemCode::InvalidGdtIntent, Some(&problem.item_id), problem.message));
@@ -176,8 +176,18 @@ pub fn audit_gdt_annotations(
         if !ids.insert(datum.datum_id.as_str()) {
             out.push(DrawingProblem::error(DrawingProblemCode::DuplicateIdentifier, Some(&datum.datum_id), "duplicate planned datum ID"));
         }
-        if !gdt.datums.iter().any(|d| d.id == datum.datum_id && d.label == datum.label && d.view_id == datum.view_id) {
+        let intent = gdt.datums.iter().find(|d| d.id == datum.datum_id && d.label == datum.label && d.view_id == datum.view_id);
+        if intent.is_none() {
             out.push(DrawingProblem::error(DrawingProblemCode::InvalidGdtIntent, Some(&datum.datum_id), "planned datum has no matching authored datum symbol"));
+        }
+        if !plan.views.iter().any(|v| v.view_id == datum.view_id && v.sheet_number == datum.sheet_number) {
+            out.push(DrawingProblem::error(DrawingProblemCode::MissingView, Some(&datum.datum_id), "planned datum view/sheet placement does not match the drawing plan"));
+        }
+        let [cx,cy] = datum.center_mm;
+        let expected = [cx-3.0,cy-3.0,cx+3.0,cy+3.0];
+        if datum.anchor_mm.iter().chain(datum.center_mm.iter()).any(|v| !v.is_finite())
+            || datum.bounds_mm.iter().zip(expected).any(|(a,b)| (*a-b).abs()>1.0e-6) {
+            out.push(DrawingProblem::error(DrawingProblemCode::LayoutOverflow, Some(&datum.datum_id), "planned datum symbol geometry is inconsistent or non-finite"));
         }
         occupied.entry(datum.sheet_number).or_default().push((datum.datum_id.clone(), datum.bounds_mm));
     }
@@ -185,8 +195,20 @@ pub fn audit_gdt_annotations(
         if !ids.insert(frame.frame_id.as_str()) {
             out.push(DrawingProblem::error(DrawingProblemCode::DuplicateIdentifier, Some(&frame.frame_id), "duplicate planned feature-control-frame ID"));
         }
-        if !gdt.frames.iter().any(|f| f.id == frame.frame_id && f.view_id == frame.view_id) {
+        let intent = gdt.frames.iter().find(|f| f.id == frame.frame_id && f.view_id == frame.view_id);
+        if intent.is_none() {
             out.push(DrawingProblem::error(DrawingProblemCode::InvalidGdtIntent, Some(&frame.frame_id), "planned frame has no matching authored feature control frame"));
+        }
+        if !plan.views.iter().any(|v| v.view_id == frame.view_id && v.sheet_number == frame.sheet_number) {
+            out.push(DrawingProblem::error(DrawingProblemCode::MissingView, Some(&frame.frame_id), "planned frame view/sheet placement does not match the drawing plan"));
+        }
+        let expected_cells = intent.map(frame_cells).unwrap_or_default();
+        let expected_width = expected_cells.iter().map(|cell| cell.chars().count() as f64*1.8+4.0).sum::<f64>();
+        let expected = [frame.origin_mm[0],frame.origin_mm[1]-3.5,frame.origin_mm[0]+expected_width,frame.origin_mm[1]+3.5];
+        if frame.anchor_mm.iter().chain(frame.origin_mm.iter()).any(|v| !v.is_finite())
+            || frame.cells != expected_cells
+            || frame.bounds_mm.iter().zip(expected).any(|(a,b)| (*a-b).abs()>1.0e-6) {
+            out.push(DrawingProblem::error(DrawingProblemCode::LayoutOverflow, Some(&frame.frame_id), "planned feature-control-frame geometry/cells are inconsistent or non-finite"));
         }
         occupied.entry(frame.sheet_number).or_default().push((frame.frame_id.clone(), frame.bounds_mm));
     }
@@ -357,4 +379,24 @@ mod tests {
         assert!(audit_gdt_annotations(&spec,&plan,&gdt,&placed).iter()
             .any(|problem|problem.code==DrawingProblemCode::AnnotationCollision));
     }
+}
+
+/// Export every sheet with the same validated GD&T overlay. Any sheet failure
+/// aborts the batch rather than returning a partial drawing set.
+pub fn write_drawing_svg_sheets_with_gdt(
+    spec: &DrawingSpec,
+    plan: &DrawingPlan,
+    projections: &[super::projection::ProjectionResult],
+    options: super::svg::SvgExportOptions,
+    gdt: &GdtIntent,
+    placed: &PlannedGdtAnnotations,
+) -> Result<Vec<(u8,String)>,String> {
+    let mut sheets=plan.sheets.iter().collect::<Vec<_>>();
+    sheets.sort_by_key(|sheet|sheet.number);
+    let mut outputs=Vec::with_capacity(sheets.len());
+    for sheet in sheets {
+        outputs.push((sheet.number,write_sheet_svg_with_gdt(spec,plan,projections,sheet.number,options,gdt,placed)?));
+    }
+    if outputs.is_empty() { return Err("drawing plan contains no sheets".into()); }
+    Ok(outputs)
 }
