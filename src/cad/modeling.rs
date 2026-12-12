@@ -7618,6 +7618,47 @@ mod tests {
     }
 
     #[test]
+    fn datum_backed_hole_and_countersink_keep_stable_plane_reference() {
+        let mut session = NativeModelingSession::new();
+        session.create_datum_plane(DatumPlane {
+            id: "datum-top-face".into(),
+            name: "Top Face".into(),
+            origin: [0.0, 0.0, 8.0],
+            u_axis: [1.0, 0.0, 0.0],
+            v_axis: [0.0, 1.0, 0.0],
+        }).unwrap();
+        session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 10.0, depth: 8.0,
+        }).unwrap();
+        let body_id = BodyId::new(BODY_ID);
+        session.create_hole_on_body_on_plane(
+            &body_id, SketchPlane::Datum("datum-top-face".into()),
+            [10.0, 5.0], 4.0, 6.0, PocketExtent::Blind,
+        ).unwrap();
+        let hole_id = session.document.bodies[&body_id].tip.clone().unwrap();
+        let hole_solid = session.current_body_solid(&body_id).unwrap();
+        session.create_countersink_for_hole(&body_id, &hole_id, 8.0, 90.0).unwrap();
+        let countersink_id = session.document.bodies[&body_id].tip.clone().unwrap();
+        assert!(session.current_body_solid(&body_id).unwrap().volume() < hole_solid.volume());
+        assert!(matches!(
+            &session.document.features[&hole_id].definition,
+            FeatureDefinition::Hole { plane: SketchPlane::Datum(id), .. } if id == "datum-top-face"
+        ));
+        assert!(matches!(
+            &session.document.features[&countersink_id].definition,
+            FeatureDefinition::Countersink { plane: SketchPlane::Datum(id), .. } if id == "datum-top-face"
+        ));
+        session.update_datum_plane(DatumPlane {
+            id: "datum-top-face".into(),
+            name: "Top Face".into(),
+            origin: [0.0, 0.0, 8.0],
+            u_axis: [0.0, 1.0, 0.0],
+            v_axis: [-1.0, 0.0, 0.0],
+        }).unwrap();
+        assert!(session.current_body_solid(&body_id).unwrap().is_valid());
+    }
+
+    #[test]
     fn countersink_for_hole_creates_conical_feature_and_rejects_invalid_dimensions() {
         let mut session = NativeModelingSession::new();
         session.create_rectangle_extrusion(RectExtrudeParameters {
