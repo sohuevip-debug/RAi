@@ -22,6 +22,7 @@ fn bounds(p:&ProjectionResult)->Option<[f64;4]>{
     b.iter().all(|v|v.is_finite()).then_some(b)
 }
 fn overlap(a:[f64;4],b:[f64;4])->bool{a[0]<b[2]-EPS&&b[0]<a[2]-EPS&&a[1]<b[3]-EPS&&b[1]<a[3]-EPS}
+fn finite_point(p:[f64;2])->bool{p[0].is_finite()&&p[1].is_finite()}
 
 /// Audit the full drawing before export/release. Checks revision identity,
 /// projection coverage, printable bounds, view overlap, unresolved dimensions,
@@ -82,8 +83,8 @@ pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proj
         let Some(s)=sheets.get(&d.sheet_number)else{out.push(issue(DrawingProblemCode.MissingView,Some(&d.dimension_id),"dimension references missing sheet"));continue;};
         let pts=d.witness_points_mm;
         // Reject NaN/Inf before bounds checks; IEEE comparisons with NaN are false.
-        let invalid=pts.iter().any(|p|!p[0].is_finite()||!p[1].is_finite()||p[0]<10.0||p[0]>s.width_mm-10.0||p[1]<10.0||p[1]>s.height_mm-10.0)
-            ||d.anchor_mm.iter().any(|v|!v.is_finite())
+        let invalid=pts.iter().any(|p|!finite_point(*p)||p[0]<10.0||p[0]>s.width_mm-10.0||p[1]<10.0||p[1]>s.height_mm-10.0)
+            ||!finite_point(d.anchor_mm)
             ||d.anchor_mm[0]<10.0||d.anchor_mm[0]>s.width_mm-10.0||d.anchor_mm[1]<10.0||d.anchor_mm[1]>s.height_mm-10.0;
         if invalid{out.push(issue(DrawingProblemCode.LayoutOverflow,Some(&d.dimension_id),"dimension witness or anchor lies outside printable sheet"));continue;}
         let width=(d.formatted_text.chars().count().max(1) as f64*1.5).max(4.0);
@@ -115,4 +116,13 @@ pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proj
     }
     out
 }
-#[cfg(test)]mod tests{use super::*;#[test]fn detects_overlapping_rectangles(){assert!(overlap([0.0,0.0,10.0,4.0],[9.0,2.0,12.0,6.0]));}#[test]fn allows_touching_rectangles(){assert!(!overlap([0.0,0.0,10.0,4.0],[10.0,0.0,12.0,4.0]));}}
+#[cfg(test)]mod tests{
+    use super::*;
+    #[test]fn detects_overlapping_rectangles(){assert!(overlap([0.0,0.0,10.0,4.0],[9.0,2.0,12.0,6.0]));}
+    #[test]fn allows_touching_rectangles(){assert!(!overlap([0.0,0.0,10.0,4.0],[10.0,0.0,12.0,4.0]));}
+    #[test]fn rejects_non_finite_annotation_points(){
+        assert!(!finite_point([f64::NAN,12.0]));
+        assert!(!finite_point([12.0,f64::INFINITY]));
+        assert!(finite_point([12.0,12.0]));
+    }
+}
