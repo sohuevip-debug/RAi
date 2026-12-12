@@ -846,10 +846,11 @@ mod tests {
         let source = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
         let source_feature = FeatureId::new("extrude-edge-source");
         let selected = source.iter_edge().next().unwrap();
+        let selected_id = selected.id();
         let result = source.fillet_edges(1.0, std::iter::once(selected)).unwrap();
         let history = result.iter_history().collect::<Vec<_>>();
         let source_edge = source.iter_edge()
-            .find(|edge| history.iter().any(|[_, source_id]| *source_id == edge.id()))
+            .find(|edge| edge.id() != selected_id && history.iter().any(|[_, source_id]| *source_id == edge.id()))
             .expect("fillet builder history should retain or modify at least one source edge");
         let reference = capture_edge_reference(source_feature.clone(), source_edge).unwrap();
         let transferred = transfer_edge_reference_through_history(
