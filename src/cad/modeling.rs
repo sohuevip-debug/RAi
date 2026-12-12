@@ -6443,12 +6443,14 @@ mod tests {
         let mut session = NativeModelingSession::new();
         session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
         let before = session.document.clone();
+        let cache_before = session.recompute_cache_stats();
         let undo_len = session.undo.len();
         let outside = crate::cad::parse_profile_text(
             "L,100,100,120,100\nL,120,100,120,120\nL,120,120,100,120\nL,100,120,100,100"
         ).unwrap();
         assert!(session.create_pocket(outside, 5.0).is_err());
         assert_eq!(session.document, before);
+        assert_eq!(session.recompute_cache_stats(), cache_before);
         assert_eq!(session.undo.len(), undo_len);
         assert!(!session.can_redo());
     }
