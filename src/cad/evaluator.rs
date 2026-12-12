@@ -14,7 +14,7 @@ use super::{
     document::CadDocument,
     feature::{BodyId, BooleanOperation, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, PocketExtent},
     profile::{build_profile_edges, build_profile_edges_on_plane, evaluate_profile},
-    sketch::{SketchConstraintKind, SketchDefinition, SketchEntityGeometry, SketchPlane},
+    sketch::{SketchConstraintKind, SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
     topology::{resolve_edge_references, resolve_face_reference, resolve_face_references},
 };
 
@@ -318,6 +318,7 @@ enum FeatureEvaluatorKind {
     Extrude,
     Revolve,
     Pocket,
+    Hole,
     LinearPocketPattern,
     CircularPocketPattern,
     Fillet,
@@ -353,6 +354,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
         registry.register(FeatureEvaluatorKind::Extrude, evaluate_extrude);
         registry.register(FeatureEvaluatorKind::Revolve, evaluate_revolve);
         registry.register(FeatureEvaluatorKind::Pocket, evaluate_pocket);
+        registry.register(FeatureEvaluatorKind::Hole, evaluate_hole);
         registry.register(FeatureEvaluatorKind::LinearPocketPattern, evaluate_linear_pocket_pattern);
         registry.register(FeatureEvaluatorKind::CircularPocketPattern, evaluate_circular_pocket_pattern);
         registry.register(FeatureEvaluatorKind::Fillet, evaluate_fillet);
@@ -389,6 +391,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                 FeatureDefinition::Extrude { .. } => FeatureEvaluatorKind::Extrude,
                 FeatureDefinition::Revolve { .. } => FeatureEvaluatorKind::Revolve,
                 FeatureDefinition::Pocket { .. } => FeatureEvaluatorKind::Pocket,
+                FeatureDefinition::Hole { .. } => FeatureEvaluatorKind::Hole,
                 FeatureDefinition::LinearPocketPattern { .. } => FeatureEvaluatorKind::LinearPocketPattern,
                 FeatureDefinition::CircularPocketPattern { .. } => FeatureEvaluatorKind::CircularPocketPattern,
                 FeatureDefinition::Fillet { .. } => FeatureEvaluatorKind::Fillet,
@@ -578,7 +581,7 @@ fn feature_fingerprint(
     )).map_err(|error| format!("无法生成特征缓存指纹：{error}"))?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     // Bump this whenever evaluator semantics or the OCCT adapter contract changes.
-    11u32.hash(&mut hasher);
+    12u32.hash(&mut hasher);
     definition.hash(&mut hasher);
     for dependency in feature.definition.dependencies() {
         dependency.hash(&mut hasher);
@@ -624,6 +627,10 @@ fn resolve_feature_parameters(definition: &mut FeatureDefinition, values: &BTree
         Revolve { angle, .. } => resolve_parameter(angle, ParameterUnit::Radian, super::expression::Dimension::Angle, values, "旋转角度")?,
         Pocket { depth, .. } | CircularPocketPattern { depth, .. } =>
             resolve_parameter(depth, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "切除深度")?,
+        Hole { diameter, depth, .. } => {
+            resolve_parameter(diameter, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "孔径")?;
+            resolve_parameter(depth, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "孔深")?;
+        },
         LinearPocketPattern { depth, spacing, .. } => {
             resolve_parameter(depth, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "切除深度")?;
             resolve_parameter(spacing, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "阵列间距")?;
@@ -712,6 +719,54 @@ fn evaluate_revolve(
     Ok(FeatureOutput::Solid(kernel.revolve_sketch(sketch, axis_origin, axis_direction, angle_radians)?))
 }
 
+
+
+fn evaluate_hole(
+    feature: &FeatureNode,
+    inputs: &HashMap<FeatureId, FeatureOutput>,
+    kernel: &dyn CadKernel,
+) -> Result<FeatureOutput, String> {
+    let FeatureDefinition::Hole { target, center, diameter, depth, extent } = &feature.definition else {
+        return Err(format!("Feature '{}' is not a Hole.", feature.id.0));
+    };
+    if center.iter().any(|value| !value.is_finite()) {
+        return Err("Hole center coordinates must be finite.".into());
+    }
+    let diameter_mm = match diameter {
+        ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
+            if value.is_finite() && *value > 0.0 => *value,
+        _ => return Err("Hole diameter must be a positive millimeter value.".into()),
+    };
+    let depth_mm = match depth {
+        ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
+            if value.is_finite() && *value > 0.0 => *value,
+        _ => return Err("Hole depth must be a positive millimeter value.".into()),
+    };
+    if *extent == PocketExtent::UpToFace {
+        return Err("Hole supports Blind and ThroughAll extents; use Pocket Up To Face for face-terminated cuts.".into());
+    }
+    let target_solid = match inputs.get(target) {
+        Some(FeatureOutput::Solid(solid)) => solid,
+        Some(FeatureOutput::Sketch(_)) => return Err("Hole target must be a solid feature.".into()),
+        None => return Err(format!("Hole target '{}' has not been evaluated.", target.0)),
+    };
+    let sketch = SketchDefinition {
+        plane: SketchPlane::GlobalXy,
+        entities: vec![SketchEntity {
+            id: "hole-profile".into(),
+            geometry: SketchEntityGeometry::Circle {
+                center: *center,
+                radius: ParameterValue::Scalar {
+                    value: diameter_mm * 0.5,
+                    unit: ParameterUnit::Millimeter,
+                },
+            },
+        }],
+        constraints: Vec::new(),
+    };
+    sketch.validate()?;
+    Ok(FeatureOutput::Solid(kernel.pocket_sketch(target_solid, &sketch, depth_mm, *extent)?))
+}
 
 fn evaluate_pocket(
     feature: &FeatureNode,
