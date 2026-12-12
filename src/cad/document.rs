@@ -567,27 +567,44 @@ impl CadDocument {
         })
     }
 
-    /// Marks a feature and all transitive dependents dirty after an input edit.
+    /// Marks one feature and all transitive dependents dirty after an input edit.
     pub fn mark_dirty_from(&mut self, changed: &FeatureId) -> Result<Vec<FeatureId>, CadDocumentError> {
-        if !self.features.contains_key(changed) {
+        self.mark_dirty_from_many(std::slice::from_ref(changed))
+    }
+
+    /// Invalidate the union of dependent closures for a batch of changed features.
+    /// Shared descendants are visited once, and suppressed nodes remain suppressed.
+    pub fn mark_dirty_from_many(
+        &mut self,
+        changed: &[FeatureId],
+    ) -> Result<Vec<FeatureId>, CadDocumentError> {
+        let roots: BTreeSet<FeatureId> = changed.iter().cloned().collect();
+        if roots.is_empty() {
             return Err(CadDocumentError {
-                code: "FEATURE_NOT_FOUND",
-                message: format!("Cannot invalidate missing feature '{}'.", changed.0),
+                code: "FEATURE_CHANGE_SET_EMPTY",
+                message: "At least one changed feature is required for invalidation.".into(),
             });
         }
+        for id in &roots {
+            if !self.features.contains_key(id) {
+                return Err(CadDocumentError {
+                    code: "FEATURE_NOT_FOUND",
+                    message: format!("Cannot invalidate missing feature '{}'.", id.0),
+                });
+            }
+        }
+
         let mut dependents: HashMap<FeatureId, Vec<FeatureId>> = HashMap::new();
         for (id, feature) in &self.features {
             for dependency in feature.definition.dependencies() {
                 dependents.entry(dependency).or_default().push(id.clone());
             }
         }
-        let mut queue = VecDeque::from([changed.clone()]);
+        let mut queue: VecDeque<FeatureId> = roots.into_iter().collect();
         let mut visited = BTreeSet::new();
         while let Some(id) = queue.pop_front() {
             if !visited.insert(id.clone()) { continue; }
             if let Some(feature) = self.features.get_mut(&id) {
-                // Suppression is an explicit modeling state, not a stale geometry
-                // state. Invalidation must not silently reactivate a suppressed node.
                 if !feature.suppressed {
                     feature.state = FeatureState::Dirty;
                     feature.last_error = None;
@@ -943,6 +960,64 @@ mod tests {
             document.recompute_scope_from_many(&[FeatureId::new("missing")]).unwrap_err().code,
             "FEATURE_NOT_FOUND",
         );
+    }
+
+
+    #[test]
+    fn batched_dirty_propagation_visits_shared_boolean_consumer_once() {
+        let mut document = CadDocument::new("doc", "assembly", CadLengthUnit::Millimeter);
+        let body_a = add_body(&mut document, "body-a", "boolean-a");
+        let body_b = add_body(&mut document, "body-b", "extrude-b");
+        document.features.insert(FeatureId::new("sketch-a"), sketch_node("sketch-a", &body_a));
+        document.features.insert(FeatureId::new("sketch-b"), sketch_node("sketch-b", &body_b));
+        document.features.insert(FeatureId::new("extrude-a"), extrude_node("extrude-a", &body_a, "sketch-a"));
+        document.features.insert(FeatureId::new("extrude-b"), extrude_node("extrude-b", &body_b, "sketch-b"));
+        document.features.insert(FeatureId::new("boolean-a"), FeatureNode {
+            id: FeatureId::new("boolean-a"),
+            body: body_a,
+            name: "Cross Body Union".into(),
+            definition: FeatureDefinition::Boolean {
+                target: FeatureId::new("extrude-a"),
+                tool: FeatureId::new("extrude-b"),
+                operation: super::feature::BooleanOperation::Union,
+            },
+            suppressed: false,
+            state: FeatureState::UpToDate,
+            last_error: Some("stale".into()),
+        });
+
+        let affected = document.mark_dirty_from_many(&[
+            FeatureId::new("extrude-b"),
+            FeatureId::new("extrude-a"),
+            FeatureId::new("extrude-a"),
+        ]).unwrap();
+
+        assert_eq!(affected, vec![
+            FeatureId::new("boolean-a"),
+            FeatureId::new("extrude-a"),
+            FeatureId::new("extrude-b"),
+        ]);
+        let consumer = &document.features[&FeatureId::new("boolean-a")];
+        assert_eq!(consumer.state, FeatureState::Dirty);
+        assert_eq!(consumer.last_error, None);
+    }
+
+    #[test]
+    fn batched_dirty_propagation_validates_all_roots_before_mutating() {
+        let mut document = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
+        let body = add_body(&mut document, "body-a", "extrude-a");
+        document.features.insert(FeatureId::new("sketch-a"), sketch_node("sketch-a", &body));
+        let mut extrusion = extrude_node("extrude-a", &body, "sketch-a");
+        extrusion.state = FeatureState::UpToDate;
+        document.features.insert(FeatureId::new("extrude-a"), extrusion);
+
+        let error = document.mark_dirty_from_many(&[
+            FeatureId::new("extrude-a"),
+            FeatureId::new("missing"),
+        ]).unwrap_err();
+
+        assert_eq!(error.code, "FEATURE_NOT_FOUND");
+        assert_eq!(document.features[&FeatureId::new("extrude-a")].state, FeatureState::UpToDate);
     }
 
 }
