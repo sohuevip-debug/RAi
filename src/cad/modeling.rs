@@ -352,14 +352,7 @@ impl NativeModelingSession {
             }
             if affected.len() == count { break; }
         }
-        let chained_history_features: Vec<_> = affected.iter().filter(|id| *id != feature_id)
-            .filter(|id| self.document.topology_reference_bindings_for_source(id)
-                .iter().any(|(owner, _)| owner != *id))
-            .map(|id| id.0.clone()).collect();
-        if !chained_history_features.is_empty() {
-            self.document = before;
-            return Err(format!("参数修改还会改变下游拓扑特征 {:?}；多级历史链尚未支持，已回滚。", chained_history_features));
-        }
+        let affected_for_history = affected.clone();
         for id in affected {
             if let Some(candidate) = self.document.features.get_mut(&id) {
                 if candidate.suppressed {
@@ -381,6 +374,7 @@ impl NativeModelingSession {
         let recompute_result = (|| {
             if history_sensitive {
                 self.recompute_and_migrate_edited_feature(feature_id, old_feature_output.as_ref())?;
+                self.recompute_downstream_topology_chain(feature_id, &affected_for_history)?;
             }
             let solids = self.rebuild_current_body_solids()?;
             self.mark_recomputed_features()?;
@@ -493,14 +487,7 @@ impl NativeModelingSession {
                 }
                 if previous == affected.len() { break; }
             }
-            let allowed_history_feature = history_edits.first();
-            let chained_history_features: Vec<_> = affected.iter().filter(|id| Some(*id) != allowed_history_feature)
-                .filter(|id| self.document.topology_reference_bindings_for_source(id)
-                    .iter().any(|(owner, _)| owner != *id))
-                .map(|id| id.0.clone()).collect();
-            if !chained_history_features.is_empty() {
-                return Err(format!("批量参数修改还会改变下游拓扑特征 {:?}；多级历史链尚未支持，已回滚。", chained_history_features));
-            }
+            let affected_for_history = affected.clone();
             for id in affected {
                 if let Some(node) = self.document.features.get_mut(&id) {
                     if node.suppressed {
@@ -517,6 +504,7 @@ impl NativeModelingSession {
             self.document.validate().map_err(|error| error.to_string())?;
             if let Some(feature_id) = history_edits.first() {
                 self.recompute_and_migrate_edited_feature(feature_id, old_feature_output.as_ref())?;
+                self.recompute_downstream_topology_chain(feature_id, &affected_for_history)?;
             }
             let solids = self.rebuild_current_body_solids()?;
             self.mark_recomputed_features()?;
@@ -3552,6 +3540,63 @@ impl NativeModelingSession {
         Ok(())
     }
 
+    /// Recompute topology-sensitive descendants in native dependency order.
+    ///
+    /// The upstream feature's OCCT history is migrated first. Each downstream
+    /// feature then consumes the newly rebound persistent selections, rebuilds
+    /// through its existing OCCT evaluator, and publishes its own output history
+    /// for the next level. No geometric matching or explorer-index fallback is
+    /// introduced: any missing/ambiguous Builder History aborts the outer
+    /// document/cache transaction.
+    fn recompute_downstream_topology_chain(
+        &mut self,
+        source_feature: &FeatureId,
+        affected: &BTreeSet<FeatureId>,
+    ) -> Result<(), String> {
+        let plan = self.document.recompute_plan().map_err(|error| error.to_string())?;
+        for feature_id in plan.ordered_features {
+            if feature_id == *source_feature || !affected.contains(&feature_id) {
+                continue;
+            }
+            let has_downstream_bindings = self.document
+                .topology_reference_bindings_for_source(&feature_id)
+                .into_iter()
+                .any(|(owner, _)| owner != feature_id);
+            if !has_downstream_bindings {
+                continue;
+            }
+            let node = self.document.features.get(&feature_id)
+                .ok_or_else(|| format!("拓扑历史链特征 '{}' 不存在。", feature_id.0))?;
+            if node.suppressed {
+                continue;
+            }
+            let old_output = self.cached_feature_solid_shallow(&feature_id)
+                .ok_or_else(|| format!(
+                    "多级拓扑迁移缺少特征 '{}' 修改前的 OCCT Solid 缓存；拒绝猜测历史。",
+                    feature_id.0
+                ))?;
+            {
+                let mut cache = self.output_cache.borrow_mut();
+                super::evaluator::recompute_feature_output_with_cache(
+                    &self.document, &feature_id, &mut cache,
+                )?;
+            }
+            let new_output = self.cached_feature_solid_shallow(&feature_id)
+                .ok_or_else(|| format!(
+                    "多级拓扑迁移后特征 '{}' 没有产生 OCCT Solid。",
+                    feature_id.0
+                ))?;
+            self.apply_topology_rebuild_history_for_feature(
+                &feature_id, &old_output, &new_output,
+            )?;
+            if let Some(node) = self.document.features.get_mut(&feature_id) {
+                node.state = FeatureState::UpToDate;
+                node.last_error = None;
+            }
+        }
+        Ok(())
+    }
+
     /// Compose the previous and current outputs' OCCT histories for an edited
     /// feature. This maps old output descendants back to their common builder
     /// input and forward into the new output; it does not confuse old output IDs
@@ -3565,17 +3610,6 @@ impl NativeModelingSession {
         let bindings: Vec<_> = self.document.topology_reference_bindings_for_source(feature_id)
             .into_iter().filter(|(owner, _)| owner != feature_id).collect();
         if bindings.is_empty() { return Ok(false); }
-        let owners: BTreeSet<_> = bindings.iter().map(|(owner, _)| owner.clone()).collect();
-        let chained_owners: Vec<_> = owners.iter().filter(|owner| {
-            self.document.topology_reference_bindings_for_source(owner)
-                .iter().any(|(downstream, _)| downstream != *owner)
-        }).map(|owner| owner.0.clone()).collect();
-        if !chained_owners.is_empty() {
-            return Err(format!(
-                "拓扑迁移涉及多级下游链 {:?}；当前事务只接受单层、直接 OCCT 历史，拒绝猜测级联映射。",
-                chained_owners
-            ));
-        }
         let references_by_name: std::collections::BTreeMap<_, _> = bindings.into_iter()
             .map(|(_, reference)| (reference.persistent_name.clone(), reference)).collect();
         let references: Vec<_> = references_by_name.into_values().collect();
@@ -3710,13 +3744,7 @@ impl NativeModelingSession {
             }
             if previous == affected.len() { break; }
         }
-        let chained_history_features: Vec<_> = affected.iter().filter(|id| {
-            self.document.topology_reference_bindings_for_source(id)
-                .iter().any(|(owner, _)| owner != *id)
-        }).filter(|id| *id != feature_id).map(|id| id.0.clone()).collect();
-        if !chained_history_features.is_empty() {
-            return Err(format!("抑制/恢复还会改变下游拓扑特征 {:?}；多级历史链尚未支持，拒绝提交。", chained_history_features));
-        }
+        let affected_for_history = affected.clone();
         let has_downstream_bindings = self.document.topology_reference_bindings_for_source(feature_id)
             .iter().any(|(owner, _)| owner != feature_id);
         let old_output = if has_downstream_bindings {
@@ -3769,6 +3797,7 @@ impl NativeModelingSession {
                 }
             }
 
+            self.recompute_downstream_topology_chain(feature_id, &affected_for_history)?;
             let solids = self.rebuild_current_body_solids()?;
             self.mark_recomputed_features()?;
             Ok(solids)
