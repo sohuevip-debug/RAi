@@ -288,9 +288,9 @@ labels, linear/coordinate dimensions, witness lines, arrowheads, notes, frame,
 and structured title block.
 
 The exporter is self-contained and adds no PDF crate dependency. Its standard
-Helvetica/WinAnsi base font intentionally rejects characters outside WinAnsi
-instead of silently corrupting non-Latin annotations; embedded Unicode font
-support is a known remaining production requirement. NURBS are sampled at a
+Helvetica base font currently accepts ASCII annotations only and rejects
+non-ASCII text rather than silently corrupting CJK labels; embedded Unicode
+font support is a known remaining production requirement. NURBS are sampled at a
 tolerance-controlled density for PDF path delivery (not a certified global
 Hausdorff bound); periodic NURBS are rejected. Exact analytic entities remain
 native vector paths. The same resolved plan is the source for SVG and PDF;
