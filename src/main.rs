@@ -953,6 +953,7 @@ struct RaiApp {
     agent_status: Option<String>,
     agent_error: Option<String>,
     agent_proposal: Option<ai::NativeFeatureEditBatch>,
+    agent_plan_active: bool,
     agent_rounds: usize,
     show_native_modeler: bool,
     native_modeling: NativeModelingSession,
@@ -1095,6 +1096,7 @@ impl RaiApp {
             agent_status: None,
             agent_error: None,
             agent_proposal: None,
+            agent_plan_active: false,
             agent_rounds: 0,
             show_native_modeler: false,
             native_modeling: NativeModelingSession::new(),
@@ -4342,6 +4344,7 @@ impl RaiApp {
         }
         self.design_session = Some(session);
         self.ai_plan = Some(plan);
+        self.agent_plan_active = true;
         self.ai_plan_error = None;
         self.ai_preview = None;
         self.agent_response = "已生成 RAi 原生建模计划。计划尚未修改当前文档；请检查 Feature 步骤、批准工程要求，再执行隔离预览。".into();
@@ -4364,7 +4367,7 @@ impl RaiApp {
     }
 
     fn start_agent_from_prompt(&mut self) {
-        if self.agent_provider_busy || self.agent_proposal.is_some() { return; }
+        if self.agent_provider_busy || self.agent_proposal.is_some() || self.agent_plan_active { return; }
         let prompt = self.ai_prompt.trim().to_string();
         if prompt.is_empty() {
             self.agent_error = Some("先输入机械设计需求，再发送给模型。".into());
@@ -5109,9 +5112,9 @@ impl eframe::App for RaiApp {
                     if response.changed() { self.ai_preview = None; }
                     ui.horizontal(|ui| {
                         if ui.button("解析并生成计划").clicked() { parse_plan = true; }
-                        if ui.add_enabled(!self.agent_provider_busy && self.agent_proposal.is_none(), egui::Button::new("发送给 AI 模型")).clicked() { start_agent = true; }
+                        if ui.add_enabled(!self.agent_provider_busy && self.agent_proposal.is_none() && !self.agent_plan_active, egui::Button::new("发送给 AI 模型")).clicked() { start_agent = true; }
                         if ui.button("清空").clicked() {
-                            self.ai_prompt.clear(); self.ai_plan = None; self.ai_plan_error = None; self.ai_preview = None;
+                            self.ai_prompt.clear(); self.ai_plan = None; self.ai_plan_error = None; self.ai_preview = None; self.agent_plan_active = false;
                         }
                     });
                     if self.agent_provider_busy {
@@ -5409,7 +5412,22 @@ impl eframe::App for RaiApp {
                                 }
                                 self.log(self.status.clone());
                                 self.ai_preview = None;
-                                self.show_ai_workspace = false;
+                                if self.agent_plan_active {
+                                    self.agent_plan_active = false;
+                                    self.agent_messages.push(serde_json::json!({
+                                        "role": "system",
+                                        "content": format!(
+                                            "用户已批准并应用刚才的原生建模计划。当前 RAi 文档 ID={}，修订号={}。{} 请重新读取当前 Feature Tree 和 OCCT 验证结果，再决定下一步；不得重放旧计划。",
+                                            self.native_modeling.document.id,
+                                            self.native_modeling.document.revision,
+                                            self.status
+                                        )
+                                    }));
+                                    self.agent_status = Some("原生模型已提交；正在让 AI 基于最新 Feature Tree 继续工作。".into());
+                                    self.start_agent_provider_request(self.agent_messages.clone());
+                                } else {
+                                    self.show_ai_workspace = false;
+                                }
                             }
                             Err(error) => {
                                 self.ai_preview = None;
