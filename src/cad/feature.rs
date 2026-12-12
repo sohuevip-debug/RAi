@@ -429,6 +429,34 @@ mod tests {
     }
 
     #[test]
+    fn up_to_face_hole_requires_matching_persistent_face_identity() {
+        let target = FeatureId::new("base");
+        let valid = FeatureDefinition::Hole {
+            target: target.clone(),
+            plane: SketchPlane::GlobalXy,
+            center: [5.0, 5.0],
+            diameter: ParameterValue::Scalar { value: 4.0, unit: ParameterUnit::Millimeter },
+            depth: ParameterValue::Scalar { value: 1.0, unit: ParameterUnit::Millimeter },
+            extent: PocketExtent::UpToFace,
+            termination_face: Some(TopologyReference {
+                source_feature: target.clone(),
+                kind: TopologyReferenceKind::Face,
+                persistent_name: "face:v1:top".into(),
+            }),
+        };
+        assert!(valid.validate().is_ok());
+        let wrong_source = FeatureDefinition::Hole {
+            termination_face: Some(TopologyReference {
+                source_feature: FeatureId::new("old-tip"),
+                kind: TopologyReferenceKind::Face,
+                persistent_name: "face:v1:top".into(),
+            }),
+            ..valid
+        };
+        assert!(wrong_source.validate().is_err());
+    }
+
+    #[test]
     fn hole_placed_plane_is_validated_and_legacy_documents_default_to_global_xy() {
         let hole = FeatureDefinition::Hole {
             target: FeatureId::new("base"),
