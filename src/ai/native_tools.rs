@@ -95,6 +95,22 @@ impl NativeEditProposal {
         if expression.trim().is_empty() {
             return Err("参数表达式不能为空。".into());
         }
+        match &target {
+            NativeEditTarget::NamedParameter { name } => {
+                if name.trim().is_empty()
+                    || !name.chars().all(|character| character.is_ascii_alphanumeric() || character == '_') {
+                    return Err("参数名只能包含英文字母、数字和下划线。".into());
+                }
+            }
+            NativeEditTarget::FeatureParameter { feature_id, field } => {
+                if !context.features.iter().any(|feature| feature.id == *feature_id) {
+                    return Err(format!("Feature Tree 中不存在特征 '{}'。", feature_id));
+                }
+                if !matches!(field.as_str(), "distance" | "angle" | "depth" | "spacing" | "radius" | "thickness") {
+                    return Err(format!("不允许 AI 修改特征参数字段 '{}'。", field));
+                }
+            }
+        }
         Ok(Self {
             document_id: context.document_id.clone(),
             expected_revision: context.document_revision,
@@ -120,6 +136,9 @@ impl NativeEditProposal {
     ) -> Result<NativeCadContextSnapshot, String> {
         if !self.approved {
             return Err("AI 修改提案尚未获得用户批准，拒绝执行。".into());
+        }
+        if self.expression.trim().is_empty() {
+            return Err("AI 修改提案的参数表达式为空，拒绝执行。".into());
         }
         if session.document.id != self.document_id {
             return Err("原生文档已切换，当前提案失效。请重新读取 Feature Tree。".into());
