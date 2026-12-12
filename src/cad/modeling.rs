@@ -3490,8 +3490,8 @@ impl NativeModelingSession {
         }
     }
 
-    /// Re-evaluate one edited topology modifier in isolation, then migrate all
-    /// downstream persistent selections through that exact OCCT Builder History.
+    /// Re-evaluate one edited feature in isolation, then compose its previous
+    /// and current OCCT output histories to migrate downstream persistent selections.
     /// The caller owns the surrounding document/cache transaction and rollback.
     fn recompute_and_migrate_edited_feature(
         &mut self,
@@ -3499,7 +3499,7 @@ impl NativeModelingSession {
         old_solid: Option<&Solid>,
     ) -> Result<(), String> {
         let node = self.document.features.get(feature_id)
-            .ok_or_else(|| format!("拓扑修改特征 '{}' 不存在。", feature_id.0))?;
+            .ok_or_else(|| format!("特征 '{}' 不存在。", feature_id.0))?;
         if node.suppressed { return Ok(()); }
         let has_downstream_bindings = self.document.topology_reference_bindings_for_source(feature_id)
             .into_iter().any(|(owner, _)| owner != *feature_id);
@@ -3512,7 +3512,7 @@ impl NativeModelingSession {
             super::evaluator::recompute_feature_output_with_cache(&self.document, feature_id, &mut cache)?;
         }
         let new_solid = self.cached_feature_solid_shallow(feature_id).ok_or_else(||
-            format!("拓扑修改特征 '{}' 没有产生 OCCT Solid。", feature_id.0)
+            format!("特征 '{}' 没有产生 OCCT Solid。", feature_id.0)
         )?;
         self.apply_topology_rebuild_history_for_feature(feature_id, old_solid, &new_solid)?;
         // The target-only evaluator has already produced the current modifier
