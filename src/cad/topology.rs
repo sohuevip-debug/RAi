@@ -153,6 +153,39 @@ pub fn transfer_edge_reference_through_history(
     capture_edge_reference(result_feature, &edge)
 }
 
+/// Transfer a face selection to a new feature atomically. No partial
+/// selection is returned if any source face is stale or ambiguous.
+pub fn transfer_face_references_through_history(
+    source_feature: &FeatureId,
+    result_feature: FeatureId,
+    source_solid: &Solid,
+    result_solid: &Solid,
+    references: &[TopologyReference],
+) -> Result<Vec<TopologyReference>, TopologyResolutionError> {
+    let faces = resolve_face_references_through_history(
+        source_feature, source_solid, result_solid, references,
+    )?;
+    faces.iter()
+        .map(|face| capture_face_reference(result_feature.clone(), face))
+        .collect()
+}
+
+/// Transfer an edge selection to a new feature atomically.
+pub fn transfer_edge_references_through_history(
+    source_feature: &FeatureId,
+    result_feature: FeatureId,
+    source_solid: &Solid,
+    result_solid: &Solid,
+    references: &[TopologyReference],
+) -> Result<Vec<TopologyReference>, TopologyResolutionError> {
+    let edges = resolve_edge_references_through_history(
+        source_feature, source_solid, result_solid, references,
+    )?;
+    edges.iter()
+        .map(|edge| capture_edge_reference(result_feature.clone(), edge))
+        .collect()
+}
+
 /// Resolve a set of persistent face references atomically. Duplicate references,
 /// stale topology, or ambiguous geometric matches reject the entire selection.
 pub fn resolve_face_references(
@@ -596,6 +629,34 @@ mod tests {
             &source_feature, &source, &result, &reference,
         ).unwrap();
         assert!(result.iter_face().any(|face| face.id() == resolved.id()));
+    }
+
+    #[test]
+    fn topology_selection_transfer_is_atomic_and_rejects_duplicate_names() {
+        let source = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
+        let result = source.fillet_edges(1.0, std::iter::once(source.iter_edge().next().unwrap())).unwrap();
+        let history = result.iter_history().collect::<Vec<_>>();
+        let source_id = FeatureId::new("extrude-base");
+        let result_id = FeatureId::new("fillet-1");
+        let references = source.iter_face()
+            .filter(|face| history.iter().any(|[_, source_id]| *source_id == face.id()))
+            .take(2)
+            .map(|face| capture_face_reference(source_id.clone(), face).unwrap())
+            .collect::<Vec<_>>();
+        if references.len() == 2 {
+            let transferred = transfer_face_references_through_history(
+                &source_id, result_id.clone(), &source, &result, &references,
+            ).unwrap();
+            assert_eq!(transferred.len(), 2);
+            assert!(transferred.iter().all(|reference| reference.source_feature == result_id));
+            assert!(matches!(
+                transfer_face_references_through_history(
+                    &source_id, result_id, &source, &result,
+                    &[references[0].clone(), references[0].clone()],
+                ),
+                Err(TopologyResolutionError::InvalidReference(_))
+            ));
+        }
     }
 
     #[test]
