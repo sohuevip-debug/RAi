@@ -17,7 +17,7 @@ fn pdf_text(out:&mut String,x:f64,y:f64,size:f64,value:&str)->Result<(),String>{
     let mut encoded=String::new();
     for ch in value.chars(){
         let n=ch as u32;
-        if n>255{return Err(format!("PDF base-font renderer cannot encode character U+{n:04X}; use ASCII/WinAnsi text or a future embedded Unicode font"));}
+        if n>127{return Err(format!("PDF base-font renderer currently accepts ASCII only; character U+{n:04X} requires an embedded Unicode font"));}
         match ch{'('=>encoded.push_str("\\("),')'=>encoded.push_str("\\)'),'\\'=>encoded.push_str("\\\\"),c if c.is_control()=>encoded.push(' '),c=>encoded.push(c)}
     }
     push(out,format_args!("BT /F1 {size:.3} Tf {x:.4} {y:.4} Td ({encoded}) Tj ET\n"));Ok(())
@@ -145,6 +145,14 @@ pub fn write_drawing_pdf(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proje
     build_pdf(streams,&spec.id,spec.model_revision)
 }
 
+fn pdf_literal(value:&str)->String{
+    let mut out=String::new();
+    for ch in value.chars(){match ch{
+        '('=>out.push_str("\\("),')'=>out.push_str("\\)"),'\\'=>out.push_str("\\\\"),
+        c if c.is_ascii_control()=>out.push(' '),c if c.is_ascii()=>out.push(c),_=>out.push('?')
+    }}
+    out
+}
 fn build_pdf(pages:Vec<(f64,f64,String)>,drawing_id:&str,revision:u64)->Result<Vec<u8>,String>{
     let max_id=4+pages.len()*2;let mut objects:Vec<Vec<u8>>=vec![Vec::new();max_id+1];
     objects[1]=b"<< /Type /Catalog /Pages 2 0 R >>".to_vec();
@@ -158,7 +166,7 @@ fn build_pdf(pages:Vec<(f64,f64,String)>,drawing_id:&str,revision:u64)->Result<V
     }
     objects[font_id]=b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_vec();
     let info_id=font_id+1;
-    objects[info_id]=format!("<< /Title (RAi engineering drawing) /Subject (Drawing {drawing_id}, model revision {revision}) /Producer (RAi native vector PDF exporter) >>").into_bytes();
+    objects[info_id]=format!("<< /Title (RAi engineering drawing) /Subject (Drawing {}, model revision {revision}) /Producer (RAi native vector PDF exporter) >>",pdf_literal(drawing_id)).into_bytes();
     let mut pdf=b"%PDF-1.4\n%RAi vector drawing\n".to_vec();let mut offsets=vec![0usize;objects.len()];
     for id in 1..objects.len(){offsets[id]=pdf.len();pdf.extend_from_slice(format!("{id} 0 obj\n").as_bytes());pdf.extend_from_slice(&objects[id]);pdf.extend_from_slice(b"\nendobj\n");}
     let xref=pdf.len();pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n",objects.len()).as_bytes());
