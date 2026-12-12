@@ -411,7 +411,7 @@ pub fn write_sheet_dxf(
     }
 
     let title_x = (sheet.width_mm - 160.0).max(12.0);
-    let title_y = 8.0;
+    let title_y = 10.0;
     let title_right = title_x + 150.0;
     let title_top = title_y + 28.0;
     for (a,b) in [
@@ -427,7 +427,7 @@ pub fn write_sheet_dxf(
         point(&mut annotations, 11, 21, 31, b[0], b[1]);
     }
     let title_rows = [
-        format!("DRAWING {}   REV {}", spec.title_block.drawing_number, spec.title_block.revision),
+        format!("DRAWING {}   REV {}   SHEET {}/{}", spec.title_block.drawing_number, spec.title_block.revision, sheet_number, plan.sheets.len()),
         spec.title_block.title.clone(),
         format!("MATERIAL {}", spec.title_block.material),
         format!("DRAWN BY {}   CHECKED BY {}", spec.title_block.drawn_by, spec.title_block.checked_by),
@@ -483,14 +483,6 @@ pub fn write_sheet_dxf(
         pair(&mut annotations, 1, format!("{view_id}  {scale_label}"));
         pair(&mut annotations, 50, "0.0");
     }
-    pair(&mut annotations, 0, "TEXT");
-    pair(&mut annotations, 100, "AcDbEntity");
-    pair(&mut annotations, 8, "VISIBLE");
-    pair(&mut annotations, 100, "AcDbText");
-    point(&mut annotations, 10, 20, 30, title_x+2.0, title_y+23.0);
-    pair(&mut annotations, 40, "2.5");
-    pair(&mut annotations, 1, format!("SHEET {}/{}", sheet_number, plan.sheets.len()));
-    pair(&mut annotations, 50, "0.0");
     let marker = "0\\nENDSEC\\n0\\nEOF\\n";
     let position = output.rfind(marker).ok_or_else(|| "generated DXF has no ENTITIES section terminator".to_string())?;
     output.insert_str(position, &annotations);
