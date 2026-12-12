@@ -5803,6 +5803,19 @@ mod tests {
         let mut session = downstream_session.expect("a remaining edge should accept a downstream Fillet");
         let second_fillet = session.document.bodies[&body_id].tip.clone().unwrap();
 
+        let mut broken = session.clone();
+        if let FeatureDefinition::Fillet { edges, .. } = &mut broken.document.features.get_mut(&second_fillet).unwrap().definition {
+            edges[0].persistent_name = "stale-suppression-selection".into();
+        }
+        let broken_document_before = broken.document.clone();
+        let broken_cache_before = broken.output_cache.borrow().stats();
+        let broken_history_before = broken.cached_feature_solid(&first_fillet).unwrap().iter_history().collect::<Vec<_>>();
+        assert!(broken.set_feature_suppressed(&first_fillet, true).is_err());
+        assert_eq!(broken.document, broken_document_before);
+        assert_eq!(broken.output_cache.borrow().stats(), broken_cache_before);
+        assert_eq!(broken.cached_feature_solid(&first_fillet).unwrap().iter_history().collect::<Vec<_>>(), broken_history_before,
+            "failed topology migration must restore the exact cached OCCT history");
+
         session.set_feature_suppressed(&first_fillet, true).expect("downstream edge should migrate to predecessor while suppressing");
         let FeatureDefinition::Fillet { edges, .. } = &session.document.features[&second_fillet].definition else {
             panic!("downstream Fillet must remain in the Feature Tree");
