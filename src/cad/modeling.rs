@@ -7692,7 +7692,7 @@ mod tests {
         session.update_datum_plane(DatumPlane {
             id: "datum-top-face".into(),
             name: "Top Face".into(),
-            origin: [0.0, 0.0, 7.0],
+            origin: [0.0, 0.0, 9.0],
             u_axis: [1.0, 0.0, 0.0],
             v_axis: [0.0, 1.0, 0.0],
         }).unwrap();
