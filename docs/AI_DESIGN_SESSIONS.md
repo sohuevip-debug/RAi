@@ -152,3 +152,12 @@ Each tool has a strict JSON Schema with unknown properties rejected. The dispatc
 
 
 The protocol also provides `parse_native_agent_tool_call(name, arguments_json)`, which independently validates untrusted provider payloads at runtime rather than relying on advertised JSON Schema alone. It rejects unknown tool names, extra properties, malformed types, empty edits, and unsupported feature fields before a typed request can reach the native model adapter.
+
+
+## Bounded multi-tool agent turns and approval barrier
+
+The native agent protocol now includes a bounded turn orchestrator. A provider adapter can submit up to eight tool calls from one model response; RAi parses each payload again, dispatches only the closed native tool catalog, and records structured per-call results against one captured document ID/revision.
+
+Read-only inspection and OCCT validation calls can complete within the turn. When a feature-edit batch proposal is returned, execution pauses in `AwaitingUserApproval`; all later tool calls are returned as deferred work. The orchestrator never approves or applies the proposal. The UI must display the proposal and downstream impact, obtain explicit user approval, and then call the existing revision-checked native proposal apply method. Deferred calls must be reconsidered after approval/recompute against a fresh document snapshot, not blindly replayed against the old revision.
+
+This creates a safe orchestration boundary for a future provider loop, but it is not itself an LLM client or autonomous engineering solver. Provider transport, conversation state, cancellation, token budgets, and UI review remain integration work.
