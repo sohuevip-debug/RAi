@@ -1,9 +1,9 @@
 //! RAi-owned geometric references and OCCT topology-history resolution.
 //!
 //! OCCT TShape IDs and explorer order are runtime identities, not serialized
-//! names. Edge and face tokens use conservative geometric signatures and
-//! reject ambiguous matches. Where cadrum exposes BRepTools_History lineage,
-//! face references can be transferred across a direct builder operation.
+//! names. Edge, face and vertex tokens use conservative geometric signatures
+//! and reject ambiguous matches. Direct OCCT Builder History transfers surviving
+//! or modified subshapes across Fillet, Chamfer and Shell without guessed matches.
 
 use cadrum::{Edge, Face, Solid, Tessellation, Vertex};
 use serde::{Deserialize, Serialize};
