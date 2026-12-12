@@ -9,7 +9,7 @@ use super::{
 use crate::cad::{CadDocument, FeatureState};
 use super::projection::{Point2, Point3, ProjectionResult};
 use crate::cad::{
-    resolve_face_reference, resolve_vertex_reference, FeatureOutputCache, FeatureId, TopologyReferenceKind,
+    resolve_edge_reference, resolve_face_reference, resolve_vertex_reference, FeatureOutputCache, FeatureId, TopologyReferenceKind,
     FeatureDefinition, ParameterUnit, ParameterValue, PocketExtent,
 };
 use std::collections::BTreeMap;
@@ -308,8 +308,76 @@ fn plan_projection_layout_with_lookup<'a>(
             projection.frame.right.x, projection.frame.right.y, projection.frame.right.z,
         );
         let mut semantic_suffix: Option<String> = None;
+        let mut angle_center_model: Option<cadrum::DVec3> = None;
         let resolved: Result<(f64, [cadrum::DVec3; 2], &'static str, Option<&'static str>), String> =
             match intent.kind {
+                DimensionKind::Angle => (|| -> Result<(f64, [cadrum::DVec3; 2], &'static str, Option<&'static str>), String> {
+                    if intent.references.len() != 2 || intent.references.iter().any(|r| r.kind != TopologyReferenceKind::Edge) {
+                        return Err("Angle dimension requires exactly two persistent OCCT Edge references.".into());
+                    }
+                    let mut edges = Vec::with_capacity(2);
+                    for reference in &intent.references {
+                        let feature = document.features.get(&reference.source_feature)
+                            .ok_or_else(|| format!("source feature '{}' does not exist", reference.source_feature.0))?;
+                        if feature.suppressed || feature.state != FeatureState::UpToDate {
+                            return Err(format!("source feature '{}' is suppressed or stale", reference.source_feature.0));
+                        }
+                        let solid = get_solid(&reference.source_feature)
+                            .ok_or_else(|| format!("source feature '{}' has no current OCCT solid output", reference.source_feature.0))?;
+                        edges.push(resolve_edge_reference(&reference.source_feature, solid, reference)
+                            .map_err(|error| error.to_string())?);
+                    }
+                    let endpoints = [
+                        (edges[0].start_point(), edges[0].start_tangent()),
+                        (edges[0].end_point(), -edges[0].end_tangent()),
+                    ];
+                    let other = [
+                        (edges[1].start_point(), edges[1].start_tangent()),
+                        (edges[1].end_point(), -edges[1].end_tangent()),
+                    ];
+                    let tolerance = projection.tolerance.max(1.0e-7);
+                    let mut shared = Vec::new();
+                    for (center, tangent_a) in endpoints {
+                        for (other_center, tangent_b) in other {
+                            if center.distance(other_center) <= tolerance {
+                                shared.push((center, tangent_a, tangent_b));
+                            }
+                        }
+                    }
+                    if shared.len() != 1 {
+                        return Err(format!("Angle edges must share exactly one unambiguous topological endpoint; found {}.", shared.len()));
+                    }
+                    let (center, tangent_a, tangent_b) = shared[0];
+                    let project_ray = |tangent: cadrum::DVec3| {
+                        let in_plane = tangent - direction * tangent.dot(direction);
+                        if !in_plane.is_finite() || in_plane.length_squared() <= 1.0e-16 {
+                            return Err("Angle edge tangent is degenerate or normal to the selected view plane.".to_owned());
+                        }
+                        let unit = in_plane.normalize();
+                        Ok([unit.dot(right), unit.dot(cadrum::DVec3::new(
+                            projection.frame.up.x, projection.frame.up.y, projection.frame.up.z
+                        ))])
+                    };
+                    let a = project_ray(tangent_a)?;
+                    let b = project_ray(tangent_b)?;
+                    let cross = a[0] * b[1] - a[1] * b[0];
+                    let dot = (a[0] * b[0] + a[1] * b[1]).clamp(-1.0, 1.0);
+                    let angle = cross.atan2(dot).abs();
+                    if !angle.is_finite() || angle <= 1.0e-8 || (std::f64::consts::PI-angle).abs() <= 1.0e-8 {
+                        return Err("Angle dimension requires two non-parallel projected edge directions.".into());
+                    }
+                    let ray_a = right * a[0] + cadrum::DVec3::new(
+                        projection.frame.up.x, projection.frame.up.y, projection.frame.up.z
+                    ) * a[1];
+                    let ray_b = right * b[0] + cadrum::DVec3::new(
+                        projection.frame.up.x, projection.frame.up.y, projection.frame.up.z
+                    ) * b[1];
+                    let witness_radius = 8.0 / view.scale.factor();
+                    angle_center_model = Some(center);
+                    Ok((angle.to_degrees(), [center + ray_a * witness_radius, center + ray_b * witness_radius],
+                        "Exact OCCT edge endpoint and endpoint tangent directions; smaller projected included angle", None))
+                })(),
+
                 DimensionKind::Radius | DimensionKind::Diameter => {
                     if intent.references.len() != 1 || intent.references[0].kind != TopologyReferenceKind::Face {
                         Err("Radius/diameter dimension requires exactly one persistent OCCT face reference.".into())
@@ -438,14 +506,43 @@ fn plan_projection_layout_with_lookup<'a>(
             (None, Some(authored)) => Some(authored.to_owned()),
             (None, None) => None,
         };
-        let formatted_text = format_length(value_mm, spec, intent.prefix.as_deref().or(analytic_prefix), suffix.as_deref());
-        let Some(anchor) = choose_dimension_anchor(
+        let formatted_text = if intent.kind == DimensionKind::Angle {
+            format!("{}{:.2}°{}", intent.prefix.as_deref().unwrap_or(""), value_mm, suffix.as_deref().unwrap_or(""))
+        } else {
+            format_length(value_mm, spec, intent.prefix.as_deref().or(analytic_prefix), suffix.as_deref())
+        };
+        let Some(mut anchor) = choose_dimension_anchor(
             sheet_points[0], sheet_points[1], view, &plan, &formatted_text, intent.placement,
         ) else {
             plan.problems.push(issue(DrawingProblemCode::AnnotationCollision, &intent.id,
                 "No collision-free dimension label position fits the printable sheet and requested placement preference."));
             continue;
         };
+        let angle_geometry = if let Some(center_model) = angle_center_model {
+            let center_2d = match projection.frame.project(Point3 { x: center_model.x, y: center_model.y, z: center_model.z }) {
+                Ok(point) => map_to_sheet(point, projection, view),
+                Err(error) => {
+                    plan.problems.push(issue(DrawingProblemCode::UnsupportedProjection, &intent.id, error));
+                    continue;
+                }
+            };
+            let angle_of = |point: [f64; 2]| (point[1] - center_2d[1]).atan2(point[0] - center_2d[0]);
+            let mut start_angle = angle_of(sheet_points[0]);
+            let mut end_angle = angle_of(sheet_points[1]);
+            let mut sweep = (end_angle - start_angle).rem_euclid(std::f64::consts::TAU);
+            if sweep > std::f64::consts::PI {
+                std::mem::swap(&mut start_angle, &mut end_angle);
+                sweep = std::f64::consts::TAU - sweep;
+            }
+            let middle = start_angle + sweep * 0.5;
+            anchor = [center_2d[0] + 13.0 * middle.cos(), center_2d[1] + 13.0 * middle.sin()];
+            Some(super::PlannedAngleGeometry {
+                center_mm: center_2d,
+                start_angle_rad: start_angle,
+                sweep_rad: sweep,
+                radius_mm: 8.0,
+            })
+        } else { None };
         plan.dimensions.push(PlannedDimension {
             dimension_id: intent.id.clone(),
             view_id: intent.view_id.clone(),
@@ -454,6 +551,7 @@ fn plan_projection_layout_with_lookup<'a>(
             formatted_text,
             anchor_mm: anchor,
             witness_points_mm: sheet_points,
+            angle_geometry,
             kind: intent.kind,
             basis: format!("{basis}; model {} revision {}", spec.model_document_id, spec.model_revision),
         });
