@@ -46,7 +46,8 @@ pub enum NativeAgentToolRequest {
     ProposeNativeModelingPlan { request_text: String },
     ProposeSketchConstraint { feature_id: String, constraint_id: String, kind: String, entities: Vec<String>, value: Option<f64>, unit: Option<String> },
     ProposeSketchGeometry { feature_id: String, entities: Vec<crate::cad::SketchEntity> },
-    ProposeCreateSketch { body_id: String, feature_id: String, name: String, plane: String, entities: Vec<crate::cad::SketchEntity> },\n    ProposeSketchSolidFeature { body_id: String, sketch_feature_id: String, operation: String, value: f64, symmetric: bool, axis: Option<crate::cad::AxisReference>, pocket_extent: Option<crate::cad::PocketExtent> },
+    ProposeCreateSketch { body_id: String, feature_id: String, name: String, plane: String, entities: Vec<crate::cad::SketchEntity> },
+    ProposeSketchSolidFeature { body_id: String, sketch_feature_id: String, operation: String, value: f64, symmetric: bool, axis: Option<crate::cad::AxisReference>, pocket_extent: Option<crate::cad::PocketExtent> },
     ValidateNativeDocument,
 }
 
@@ -61,7 +62,8 @@ pub enum NativeAgentToolResponse {
     FeatureBatchProposal(NativeFeatureEditBatch),
     SketchConstraintProposal(NativeSketchConstraintProposal),
     SketchGeometryProposal(NativeSketchGeometryProposal),
-    SketchCreationProposal(NativeSketchCreationProposal),\n    SketchSolidFeatureProposal(super::NativeSketchSolidProposal),
+    SketchCreationProposal(NativeSketchCreationProposal),
+    SketchSolidFeatureProposal(super::NativeSketchSolidProposal),
     ModelingPlanProposal { plan: super::FeaturePlan, graph: super::NativePlanGraph },
     Validation(NativeValidationReport),
 }
@@ -130,7 +132,19 @@ impl NativeAgentToolResponse {
                 "approved": proposal.is_approved(),
                 "applied": false
             }),
-            Self::SketchSolidFeatureProposal(proposal) => serde_json::json!({\n                "kind": "native_sketch_solid_feature_proposal",\n                "document_id": proposal.document_id,\n                "expected_revision": proposal.expected_revision,\n                "body_id": proposal.body_id,\n                "sketch_feature_id": proposal.sketch_feature_id,\n                "operation": proposal.operation,\n                "value": proposal.distance_or_angle,\n                "requires_user_approval": true,\n                "approved": proposal.is_approved(),\n                "applied": false\n            }),\n            Self::SketchCreationProposal(proposal) => serde_json::json!({
+            Self::SketchSolidFeatureProposal(proposal) => serde_json::json!({
+                "kind": "native_sketch_solid_feature_proposal",
+                "document_id": proposal.document_id,
+                "expected_revision": proposal.expected_revision,
+                "body_id": proposal.body_id,
+                "sketch_feature_id": proposal.sketch_feature_id,
+                "operation": proposal.operation,
+                "value": proposal.distance_or_angle,
+                "requires_user_approval": true,
+                "approved": proposal.is_approved(),
+                "applied": false
+            }),
+            Self::SketchCreationProposal(proposal) => serde_json::json!({
                 "kind": "native_sketch_creation_proposal",
                 "document_id": proposal.document_id,
                 "expected_revision": proposal.expected_revision,
