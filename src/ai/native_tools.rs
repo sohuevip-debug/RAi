@@ -797,6 +797,49 @@ impl NativeSketchSolidProposal {
                     return Err("Pocket 要求目标 Body 已有实体 Tip。".into());
                 }
             }
+            "countersink" => {
+                if axis.is_some() || pocket_extent.is_some() || symmetric {
+                    return Err("Countersink 不接受 axis、pocket_extent 或 symmetric。".into());
+                }
+                let hole_id = session.document.bodies.get(&body)
+                    .and_then(|item| item.tip.as_ref())
+                    .ok_or("Countersink 要求当前 Body Tip 是 Blind Hole。")?;
+                let hole = session.document.features.get(hole_id)
+                    .ok_or("Countersink 当前 Hole Tip 不存在。")?;
+                let (hole_plane, hole_center, hole_diameter) = match &hole.definition {
+                    FeatureDefinition::Hole {
+                        plane, center,
+                        diameter: crate::cad::ParameterValue::Scalar { value: diameter, unit: crate::cad::ParameterUnit::Millimeter },
+                        extent: crate::cad::PocketExtent::Blind,
+                        ..
+                    } => (plane, center, *diameter),
+                    _ => return Err("Countersink 必须直接关联当前 Body Tip 上已求值的 Blind Hole。".into()),
+                };
+                let FeatureDefinition::Sketch { sketch } = &node.definition else { unreachable!() };
+                if sketch.entities.len() != 1 {
+                    return Err("Countersink 直径输入草图必须且只能包含一个圆。".into());
+                }
+                let (center, radius_mm) = match &sketch.entities[0].geometry {
+                    crate::cad::SketchEntityGeometry::Circle {
+                        center,
+                        radius: crate::cad::ParameterValue::Scalar {
+                            value, unit: crate::cad::ParameterUnit::Millimeter
+                        },
+                    } if value.is_finite() && *value > 0.0 => (*center, *value),
+                    crate::cad::SketchEntityGeometry::Circle { .. } =>
+                        return Err("Countersink 大端圆半径必须是正毫米数值。".into()),
+                    _ => return Err("Countersink 直径输入必须是单圆草图。".into()),
+                };
+                if &sketch.plane != hole_plane || center != *hole_center {
+                    return Err("Countersink 大端圆必须与关联 Hole 使用相同平面和中心。".into());
+                }
+                if radius_mm * 2.0 <= hole_diameter + 1.0e-9 {
+                    return Err("Countersink 大端直径必须大于底孔直径。".into());
+                }
+                if !(60.0..=120.0).contains(&value) {
+                    return Err("Countersink 全角必须在 60°–120°。".into());
+                }
+            }
             "counterbore" => {
                 if axis.is_some() || pocket_extent.is_some() || symmetric {
                     return Err("Counterbore 不接受 axis、pocket_extent 或 symmetric。".into());
@@ -874,6 +917,25 @@ impl NativeSketchSolidProposal {
             "extrude" => { session.create_extrude_from_sketch_feature(&body, &sketch, self.distance_or_angle, self.symmetric)?; }
             "revolve" => { session.create_revolve_from_sketch_feature(&body, &sketch, self.axis.clone().ok_or("Revolve 轴缺失。")?, self.distance_or_angle)?; }
             "pocket" => { session.create_pocket_from_sketch_feature(&body, &sketch, self.distance_or_angle, self.pocket_extent.ok_or("Pocket extent 缺失。")?, None)?; }
+            "countersink" => {
+                let hole_id = session.document.bodies.get(&body)
+                    .and_then(|item| item.tip.clone())
+                    .ok_or("Countersink 当前 Body Tip 缺失。")?;
+                let outer_diameter_mm = {
+                    let node = session.document.features.get(&sketch).ok_or("Countersink 直径草图不存在。")?;
+                    let FeatureDefinition::Sketch { sketch: definition } = &node.definition else {
+                        return Err("Countersink 直径输入必须是 Sketch 特征。".into());
+                    };
+                    let crate::cad::SketchEntityGeometry::Circle { radius, .. } = &definition.entities[0].geometry else {
+                        return Err("Countersink 直径输入必须是单圆草图。".into());
+                    };
+                    let crate::cad::ParameterValue::Scalar { value: radius_mm, unit: crate::cad::ParameterUnit::Millimeter } = radius else {
+                        return Err("Countersink 大端圆半径必须是毫米数值。".into());
+                    };
+                    *radius_mm * 2.0
+                };
+                session.create_countersink_for_hole(&body, &hole_id, outer_diameter_mm, self.distance_or_angle)?;
+            }
             "counterbore" => {
                 let hole_id = session.document.bodies.get(&body)
                     .and_then(|item| item.tip.clone())
