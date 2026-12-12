@@ -168,6 +168,95 @@ impl NativeEditProposal {
     }
 }
 
+/// Multi-feature edit plan. All changes are committed as one native undo step
+/// and trigger one native recompute, never a sequence of partially visible edits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeFeatureEditBatch {
+    pub document_id: String,
+    pub expected_revision: u64,
+    pub changes: Vec<(String, String, String)>,
+    pub impacted_feature_ids: Vec<String>,
+    approved: bool,
+}
+
+impl NativeFeatureEditBatch {
+    pub fn new(
+        context: &NativeCadContextSnapshot,
+        changes: Vec<(String, String, String)>,
+    ) -> Result<Self, String> {
+        if changes.is_empty() {
+            return Err("批量修改至少需要一个特征参数。".into());
+        }
+        let mut changed = std::collections::BTreeSet::new();
+        for (feature_id, field, expression) in &changes {
+            if !changed.insert((feature_id.clone(), field.clone())) {
+                return Err(format!("重复的特征参数修改：{} / {}", feature_id, field));
+            }
+            if expression.trim().is_empty() {
+                return Err(format!("特征 '{}' 的表达式不能为空。", feature_id));
+            }
+            if !context.features.iter().any(|feature| feature.id == *feature_id) {
+                return Err(format!("Feature Tree 中不存在特征 '{}'。", feature_id));
+            }
+            if !matches!(field.as_str(), "distance" | "angle" | "depth" | "spacing" | "radius" | "thickness") {
+                return Err(format!("不允许修改特征参数字段 '{}'。", field));
+            }
+        }
+
+        // Compute the transitive downstream closure against the captured native graph.
+        let mut impacted: std::collections::BTreeSet<String> =
+            changes.iter().map(|(id, _, _)| id.clone()).collect();
+        loop {
+            let previous = impacted.len();
+            for feature in &context.features {
+                if !impacted.contains(&feature.id)
+                    && feature.dependencies.iter().any(|dependency| impacted.contains(dependency)) {
+                    impacted.insert(feature.id.clone());
+                }
+            }
+            if previous == impacted.len() { break; }
+        }
+        Ok(Self {
+            document_id: context.document_id.clone(),
+            expected_revision: context.document_revision,
+            changes,
+            impacted_feature_ids: impacted.into_iter().collect(),
+            approved: false,
+        })
+    }
+
+    pub fn approve(&mut self) {
+        self.approved = true;
+    }
+
+    pub fn is_approved(&self) -> bool {
+        self.approved
+    }
+
+    pub fn apply(
+        &self,
+        session: &mut NativeModelingSession,
+    ) -> Result<NativeCadContextSnapshot, String> {
+        if !self.approved {
+            return Err("批量修改尚未获得用户批准，拒绝执行。".into());
+        }
+        if session.document.id != self.document_id {
+            return Err("原生文档已切换，批量修改提案失效。".into());
+        }
+        if session.document.revision != self.expected_revision {
+            return Err(format!(
+                "原生文档版本已变化（提案基于 {}, 当前为 {}），拒绝执行批量修改。",
+                self.expected_revision, session.document.revision
+            ));
+        }
+        let changes = self.changes.iter().map(|(id, field, expression)| {
+            (FeatureId::new(id.clone()), field.clone(), expression.clone())
+        }).collect();
+        session.set_feature_parameter_expressions_batch_and_recompute(changes)?;
+        NativeCadContextSnapshot::capture(session)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
