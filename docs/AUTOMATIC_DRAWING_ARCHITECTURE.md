@@ -311,3 +311,15 @@ values or witness points; those remain resolved from the live OCCT topology.
 Text extents still use the same conservative scalar-width estimate as the audit.
 Renderer-specific font metrics, leader-line crossing detection, and global
 multi-view annotation optimization remain open work.
+
+
+## Dimension leader collision handling
+
+The dimension placement pass also checks leader geometry against prior annotations:
+candidate leaders are rejected when they cross an existing leader, pass through an
+existing label rectangle, or cross an existing dimension witness segment. Inside-view
+placement now searches the inward side first while preserving shortest-offset-first
+ordering; it no longer reverses the full candidate list and accidentally prefers the
+largest offsets. The renderer-independent audit still checks label overlap and sheet
+bounds; a future audit pass should independently verify leader crossings for plans
+loaded from external serialized sources.
