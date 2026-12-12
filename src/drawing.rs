@@ -344,7 +344,8 @@ impl DrawingSpec {
                 let valid_edges = dimension.references.len() == 2
                     && dimension.references.iter().all(|reference|
                         reference.kind == crate::cad::TopologyReferenceKind::Edge)
-                    && dimension.references[0] != dimension.references[1];
+                    && dimension.references[0] != dimension.references[1]
+                    && dimension.references[0].source_feature == dimension.references[1].source_feature;
                 if !valid_edges {
                     problems.push(DrawingProblem::error(DrawingProblemCode::InvalidReferenceCount, Some(&dimension.id),
                         "Angle dimensions require exactly two distinct persistent OCCT Edge references; vertex pairs are not angle evidence."));
@@ -524,6 +525,14 @@ mod tests {
             .any(|problem| problem.code == DrawingProblemCode::InvalidReferenceCount));
 
         spec.dimensions[0].references[1] = spec.dimensions[0].references[0].clone();
+        assert!(spec.validate_for_model("part-001", 7).iter()
+            .any(|problem| problem.code == DrawingProblemCode::InvalidReferenceCount));
+
+        spec.dimensions[0].references[1] = TopologyReference {
+            source_feature: FeatureId::new("other-feature"),
+            kind: TopologyReferenceKind::Edge,
+            persistent_name: "edge-c".into(),
+        };
         assert!(spec.validate_for_model("part-001", 7).iter()
             .any(|problem| problem.code == DrawingProblemCode::InvalidReferenceCount));
 
