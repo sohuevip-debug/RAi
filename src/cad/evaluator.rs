@@ -458,7 +458,16 @@ fn evaluate_sketch(
     match &feature.definition {
         FeatureDefinition::Sketch { sketch } => {
             sketch.validate()?;
-            Ok(FeatureOutput::Sketch(sketch.clone()))
+            if sketch.constraints.is_empty() {
+                return Ok(FeatureOutput::Sketch(sketch.clone()));
+            }
+            // Constraints must drive the geometry consumed by downstream OCCT
+            // features. Keep the persisted definition untouched; the solved
+            // sketch is a deterministic transient evaluator output.
+            let (solved, _report) = super::solver::solve_sketch(sketch)
+                .map_err(|error| format!("Sketch '{}' constraint solve failed: {error}", feature.id.0))?;
+            solved.validate()?;
+            Ok(FeatureOutput::Sketch(solved))
         }
         _ => Err(format!("Feature '{}' is not a Sketch.", feature.id.0)),
     }
@@ -954,6 +963,41 @@ mod tests {
         sketch::{SketchEntity, SketchEntityGeometry, SketchPlane},
     };
 
+
+    #[test]
+    fn sketch_evaluator_passes_constraint_solved_geometry_to_downstream_features() {
+        let sketch = SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![SketchEntity {
+                id: "base".into(),
+                geometry: SketchEntityGeometry::Line {
+                    start: [0.0, 0.0],
+                    end: [20.0, 3.0],
+                },
+            }],
+            constraints: vec![super::super::sketch::SketchConstraint {
+                id: "base-horizontal".into(),
+                kind: super::super::sketch::SketchConstraintKind::Horizontal,
+                entities: vec!["base".into()],
+                value: None,
+            }],
+        };
+        let feature = FeatureNode {
+            id: FeatureId::new("sketch-constrained"),
+            body: BodyId::new("body-main"),
+            name: "Constrained Sketch".into(),
+            definition: FeatureDefinition::Sketch { sketch },
+            suppressed: false,
+            state: FeatureState::UpToDate,
+            last_error: None,
+        };
+        let output = evaluate_sketch(&feature, &HashMap::new(), &CadrumKernel).unwrap();
+        let FeatureOutput::Sketch(solved) = output else { panic!("expected solved sketch output"); };
+        let SketchEntityGeometry::Line { start, end } = &solved.entities[0].geometry else {
+            panic!("expected line geometry");
+        };
+        assert!((start[1] - end[1]).abs() < 1.0e-6);
+    }
 
     #[test]
     fn named_parameter_expressions_resolve_to_typed_feature_values() {
