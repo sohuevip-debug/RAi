@@ -395,6 +395,20 @@ impl DrawingSpec {
                 problem.message,
             )
         }));
+        let mut existing_ids = self.views.iter().map(|item| item.id.as_str())
+            .chain(self.dimensions.iter().map(|item| item.id.as_str()))
+            .chain(self.notes.iter().map(|item| item.id.as_str()))
+            .collect::<BTreeSet<_>>();
+        for item_id in gdt.datums.iter().map(|item| item.id.as_str())
+            .chain(gdt.frames.iter().map(|item| item.id.as_str())) {
+            if !existing_ids.insert(item_id) {
+                problems.push(DrawingProblem::error(
+                    DrawingProblemCode::DuplicateIdentifier,
+                    Some(item_id),
+                    "GD&T item identifier conflicts with another drawing item.",
+                ));
+            }
+        }
         problems
     }
 }
@@ -559,6 +573,10 @@ mod tests {
             problem.code == DrawingProblemCode::InvalidGdtIntent
                 && problem.message.contains("unknown view")
         ));
+        let mut conflicting = gdt.clone();
+        conflicting.datums[0].id = "front".into();
+        assert!(spec.validate_for_model_with_gdt("part-001", 7, &conflicting).iter()
+            .any(|problem| problem.code == DrawingProblemCode::DuplicateIdentifier));
         assert!(!spec.validate_for_model("part-001", 7).iter()
             .any(|problem| problem.code == DrawingProblemCode::InvalidGdtIntent));
     }
