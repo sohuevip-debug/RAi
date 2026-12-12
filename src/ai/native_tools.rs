@@ -1031,6 +1031,49 @@ mod sketch_solid_proposal_tests {
 
 
     #[test]
+    fn approved_counterbore_sketch_proposal_creates_native_occt_feature() {
+        let mut session = NativeModelingSession::new();
+        let body = session.create_body("agent-counterbore-body", "Counterbore Body").unwrap();
+        let base_sketch_id = FeatureId::new("agent-counterbore-base-sketch");
+        let base_sketch = crate::cad::parse_profile_text(
+            "L,0,0,20,0\nL,20,0,20,10\nL,20,10,0,10\nL,0,10,0,0"
+        ).unwrap();
+        session.create_sketch_on_body(&body, base_sketch_id.clone(), "Base Profile", base_sketch).unwrap();
+        session.create_extrude_from_sketch_feature(&body, &base_sketch_id, 8.0, false).unwrap();
+
+        let circle_id = FeatureId::new("agent-counterbore-circle");
+        let circle = crate::cad::SketchDefinition {
+            plane: crate::cad::SketchPlane::GlobalXy,
+            entities: vec![crate::cad::SketchEntity {
+                id: "counterbore-circle".into(),
+                geometry: crate::cad::SketchEntityGeometry::Circle {
+                    center: [10.0, 5.0],
+                    radius: crate::cad::ParameterValue::Scalar {
+                        value: 4.0,
+                        unit: crate::cad::ParameterUnit::Millimeter,
+                    },
+                },
+            }],
+            constraints: Vec::new(),
+        };
+        session.create_sketch_on_body(&body, circle_id.clone(), "Counterbore Circle", circle).unwrap();
+        let mut proposal = NativeSketchSolidProposal::new(
+            &session, body.0.clone(), circle_id.0.clone(), "counterbore",
+            2.0, false, None, None,
+        ).unwrap();
+        assert!(!proposal.is_approved());
+        assert!(proposal.apply(&mut session).is_err());
+        proposal.approve();
+        let snapshot = proposal.apply(&mut session).unwrap();
+        assert_eq!(snapshot.document_id, session.document.id);
+        let tip = session.document.bodies[&body].tip.as_ref().unwrap();
+        assert!(matches!(
+            &session.document.features[tip].definition,
+            FeatureDefinition::Counterbore { diameter: crate::cad::ParameterValue::Scalar { value: 8.0, .. }, .. }
+        ));
+    }
+
+    #[test]
     fn datum_backed_sketch_proposal_solves_and_preserves_stable_plane_reference() {
         let mut session = NativeModelingSession::new();
         let body = session.create_body("datum-sketch-body", "Datum Sketch Body").unwrap();
