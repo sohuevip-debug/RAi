@@ -977,6 +977,60 @@ mod tests {
     }
 
     #[test]
+    fn edited_modifier_rebinds_mixed_face_edge_vertex_outputs_by_composed_history() {
+        let source = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
+        let source_feature = FeatureId::new("extrude-rebuild-source");
+        let selected = source.iter_edge().next().unwrap();
+        let old_output = source.fillet_edges(1.0, std::iter::once(selected)).unwrap();
+        let new_output = source.fillet_edges(1.5, std::iter::once(selected)).unwrap();
+        let old_history = old_output.iter_history().collect::<Vec<_>>();
+        let new_history = new_output.iter_history().collect::<Vec<_>>();
+
+        let edge_reference = old_output.iter_edge().find_map(|edge| {
+            let ancestors: std::collections::BTreeSet<_> = old_history.iter()
+                .filter_map(|[post, source]| (*post == edge.id()).then_some(*source)).collect();
+            if ancestors.len() != 1 { return None; }
+            let source_id = *ancestors.iter().next().unwrap();
+            let descendants: std::collections::BTreeSet<_> = new_history.iter()
+                .filter_map(|[post, source]| (*source == source_id && new_output.iter_edge().any(|item| item.id() == *post)).then_some(*post)).collect();
+            (descendants.len() == 1).then(|| capture_edge_reference(source_feature.clone(), edge).unwrap())
+        }).expect("at least one edge must have unique common builder ancestry");
+        let face_reference = old_output.iter_face().find_map(|face| {
+            let ancestors: std::collections::BTreeSet<_> = old_history.iter()
+                .filter_map(|[post, source]| (*post == face.id()).then_some(*source)).collect();
+            if ancestors.len() != 1 { return None; }
+            let source_id = *ancestors.iter().next().unwrap();
+            let descendants: std::collections::BTreeSet<_> = new_history.iter()
+                .filter_map(|[post, source]| (*source == source_id && new_output.iter_face().any(|item| item.id() == *post)).then_some(*post)).collect();
+            (descendants.len() == 1).then(|| capture_face_reference(source_feature.clone(), face).unwrap())
+        }).expect("at least one face must have unique common builder ancestry");
+        let vertex_reference = old_output.iter_vertex().find_map(|vertex| {
+            let ancestors: std::collections::BTreeSet<_> = old_history.iter()
+                .filter_map(|[post, source]| (*post == vertex.id()).then_some(*source)).collect();
+            if ancestors.len() != 1 { return None; }
+            let source_id = *ancestors.iter().next().unwrap();
+            let descendants: std::collections::BTreeSet<_> = new_history.iter()
+                .filter_map(|[post, source]| (*source == source_id && new_output.iter_vertex().any(|item| item.id() == *post)).then_some(*post)).collect();
+            (descendants.len() == 1).then(|| capture_vertex_reference(source_feature.clone(), vertex).unwrap())
+        }).expect("at least one vertex must have unique common builder ancestry");
+
+        let replacements = transfer_topology_references_between_outputs(
+            &source_feature, &old_output, &new_output,
+            &[edge_reference.clone(), face_reference.clone(), vertex_reference.clone()],
+        ).unwrap();
+        assert_eq!(replacements.len(), 3);
+        for original in [&edge_reference, &face_reference, &vertex_reference] {
+            let replacement = &replacements[&original.persistent_name];
+            assert_eq!(replacement.source_feature, source_feature);
+            match replacement.kind {
+                TopologyReferenceKind::Edge => { resolve_edge_reference(&source_feature, &new_output, replacement).unwrap(); }
+                TopologyReferenceKind::Face => { resolve_face_reference(&source_feature, &new_output, replacement).unwrap(); }
+                TopologyReferenceKind::Vertex => { resolve_vertex_reference(&source_feature, &new_output, replacement).unwrap(); }
+            }
+        }
+    }
+
+    #[test]
     fn topology_selection_transfer_is_atomic_and_rejects_duplicate_names() {
         let source = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
         let result = source.fillet_edges(1.0, std::iter::once(source.iter_edge().next().unwrap())).unwrap();
