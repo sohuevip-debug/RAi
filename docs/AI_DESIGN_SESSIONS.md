@@ -303,3 +303,14 @@ as one undoable document transaction. It does not create a second sketch store
 or produce solid geometry. The new Sketch is now a first-class native Feature
 Tree object; solid-producing operations remain separate native operations that
 must declare their dependencies and use the existing OCCT evaluator.
+
+## Existing Sketch to native solid feature
+
+The native modeling layer now supports consuming a first-class Sketch Feature by stable ID instead of copying its SketchDefinition into a second node:
+
+- create_extrude_from_sketch_feature creates the first solid-producing Extrude on a Body that contains one or more Sketch Features but no solid history.
+- create_revolve_from_sketch_feature creates the first Revolve from an existing Sketch Feature under the same Body.
+- create_pocket_from_sketch_feature appends a Pocket to the current solid Tip and references the existing Sketch Feature directly.
+
+Each operation verifies Sketch type and Body ownership, persists the real profile dependency in FeatureDefinition, performs a native document transaction, and recomputes through the existing evaluator/OCCT path with rollback on failure. Undo removes the solid feature while retaining the pre-existing Sketch. These are native modeling APIs; the closed AI provider tool catalog does not yet expose dedicated Extrude/Revolve/Pocket-from-Sketch calls, so this work does not claim that the LLM can invoke these operations directly yet.
+
