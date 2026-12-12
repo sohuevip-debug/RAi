@@ -283,12 +283,13 @@ impl DrawingReleaseLedger {
             return Err("GD&T pre-release audit contains error-severity findings".into());
         }
         let drawing_findings = super::validation::audit_drawing_plan(spec, plan, projections);
-        let audit_bytes = serde_json::to_vec(&(drawing_findings, gdt_findings))
-            .map_err(|error| format!("cannot serialize combined drawing/GD&T audit: {error}"))?;
         let gdt_bytes = serde_json::to_vec(&(gdt, placed))
             .map_err(|error| format!("cannot serialize GD&T release evidence: {error}"))?;
+        let gdt_sha256 = sha256(&gdt_bytes);
+        let audit_bytes = serde_json::to_vec(&(drawing_findings, gdt_findings, &gdt_sha256))
+            .map_err(|error| format!("cannot serialize combined drawing/GD&T audit evidence: {error}"))?;
         ledger.audit_sha256 = sha256(&audit_bytes);
-        ledger.gdt_sha256 = Some(sha256(&gdt_bytes));
+        ledger.gdt_sha256 = Some(gdt_sha256);
         let check = ledger.events.first_mut().ok_or_else(|| "checked ledger has no check event".to_owned())?;
         check.evidence_sha256 = ledger.audit_sha256.clone();
         check.event_sha256 = event_hash(
@@ -325,11 +326,12 @@ impl DrawingReleaseLedger {
         }
         let spec_bytes = serde_json::to_vec(spec).map_err(|error| error.to_string())?;
         let plan_bytes = serde_json::to_vec(plan).map_err(|error| error.to_string())?;
-        let audit_bytes = serde_json::to_vec(&(drawing_findings, gdt_findings)).map_err(|error| error.to_string())?;
         let gdt_bytes = serde_json::to_vec(&(gdt, placed)).map_err(|error| error.to_string())?;
+        let gdt_sha256 = sha256(&gdt_bytes);
+        let audit_bytes = serde_json::to_vec(&(drawing_findings, gdt_findings, &gdt_sha256)).map_err(|error| error.to_string())?;
         if sha256(&spec_bytes) != self.spec_sha256 || sha256(&plan_bytes) != self.plan_sha256
             || sha256(&audit_bytes) != self.audit_sha256
-            || Some(sha256(&gdt_bytes)) != self.gdt_sha256
+            || Some(gdt_sha256) != self.gdt_sha256
             || sha256(artifact) != self.artifact_sha256 {
             return Err("drawing/GD&T release payload differs from committed SHA-256 evidence".into());
         }
@@ -349,7 +351,7 @@ impl DrawingReleaseLedger {
             || !valid_digest(&self.plan_sha256)
             || !valid_digest(&self.audit_sha256)
             || !valid_digest(&self.artifact_sha256)
-            || self.gdt_sha256.as_deref().is_some_and(|digest| !valid_digest(digest))
+            || self.gdt_sha256.as_deref().map_or(false, |digest| !valid_digest(digest))
             || self.events.is_empty()
             || self.events.len() > 3
         {
