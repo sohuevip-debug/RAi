@@ -340,6 +340,16 @@ impl DrawingSpec {
                 problems.push(DrawingProblem::error(DrawingProblemCode::InvalidReferenceCount, Some(&dimension.id),
                     format!("{label} require exactly one persistent OCCT face reference.")));
             }
+            if dimension.kind == DimensionKind::Angle {
+                let valid_edges = dimension.references.len() == 2
+                    && dimension.references.iter().all(|reference|
+                        reference.kind == crate::cad::TopologyReferenceKind::Edge)
+                    && dimension.references[0] != dimension.references[1];
+                if !valid_edges {
+                    problems.push(DrawingProblem::error(DrawingProblemCode::InvalidReferenceCount, Some(&dimension.id),
+                        "Angle dimensions require exactly two distinct persistent OCCT Edge references; vertex pairs are not angle evidence."));
+                }
+            }
         }
         for note in &self.notes {
             if note.id.trim().is_empty() {
@@ -480,6 +490,27 @@ mod tests {
         let problems = valid_spec().validate_for_model("other-part", 8);
         assert!(problems.iter().any(|p| p.code == DrawingProblemCode::WrongModel));
         assert!(problems.iter().any(|p| p.code == DrawingProblemCode::StaleModelRevision));
+    }
+
+    #[test]
+    fn angle_intent_requires_two_distinct_persistent_edge_references() {
+        let mut spec = valid_spec();
+        spec.dimensions[0].kind = DimensionKind::Angle;
+        spec.dimensions[0].references = vec![
+            TopologyReference { source_feature: FeatureId::new("pad"), kind: TopologyReferenceKind::Edge, persistent_name: "edge-a".into() },
+            TopologyReference { source_feature: FeatureId::new("pad"), kind: TopologyReferenceKind::Edge, persistent_name: "edge-b".into() },
+        ];
+        assert!(!spec.validate_for_model("part-001", 7).iter()
+            .any(|problem| problem.code == DrawingProblemCode::InvalidReferenceCount));
+
+        spec.dimensions[0].references[1] = spec.dimensions[0].references[0].clone();
+        assert!(spec.validate_for_model("part-001", 7).iter()
+            .any(|problem| problem.code == DrawingProblemCode::InvalidReferenceCount));
+
+        spec.dimensions[0].references[1].persistent_name = "vertex-b".into();
+        spec.dimensions[0].references[1].kind = TopologyReferenceKind::Vertex;
+        assert!(spec.validate_for_model("part-001", 7).iter()
+            .any(|problem| problem.code == DrawingProblemCode::InvalidReferenceCount));
     }
 
     #[test]
