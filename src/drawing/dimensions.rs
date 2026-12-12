@@ -247,6 +247,46 @@ fn choose_dimension_anchor(
     None
 }
 
+fn choose_angle_anchor(
+    center: [f64;2], start: f64, sweep: f64, radius: f64,
+    view: &super::PlannedView, plan: &DrawingPlan, text: &str,
+    preference: super::PlacementPreference,
+) -> Option<[f64;2]> {
+    let sheet=plan.sheets.iter().find(|sheet|sheet.number==view.sheet_number)?;
+    let middle=start+sweep*0.5;
+    let radial=[middle.cos(),middle.sin()];
+    let tangent=[-radial[1],radial[0]];
+    let title=[(sheet.width_mm-160.0).max(12.0),10.0,sheet.width_mm-10.0,38.0];
+    let note=[12.0,10.0,(sheet.width_mm-160.0).max(12.0),38.0];
+    let existing:Vec<_>=plan.dimensions.iter().filter(|d|d.sheet_number==view.sheet_number).collect();
+    for distance in [4.0,8.0,12.0,18.0,24.0,32.0] {
+        for side in match preference {
+            super::PlacementPreference::InsideView => [-1.0,1.0],
+            _ => [1.0,-1.0],
+        } {
+            for along in [0.0,8.0,-8.0,16.0,-16.0] {
+                let anchor=[
+                    center[0]+radial[0]*(radius+distance)*side+tangent[0]*along,
+                    center[1]+radial[1]*(radius+distance)*side+tangent[1]*along,
+                ];
+                let rect=label_rect(anchor,text);
+                if rect[0]<12.0||rect[1]<12.0||rect[2]>sheet.width_mm-12.0||rect[3]>sheet.height_mm-12.0
+                    ||rects_overlap(rect,title)||rects_overlap(rect,note) {continue;}
+                let hits_existing=existing.iter().any(|other| {
+                    rects_overlap(rect,label_rect(other.anchor_mm,&other.formatted_text))
+                        ||segment_intersects_rect(center,anchor,label_rect(other.anchor_mm,&other.formatted_text))
+                });
+                if hits_existing {continue;}
+                let inside=rects_overlap(rect,view.bounds_mm);
+                if matches!(preference,super::PlacementPreference::OutsideView)&&inside {continue;}
+                if matches!(preference,super::PlacementPreference::InsideView)&&!inside {continue;}
+                return Some(anchor);
+            }
+        }
+    }
+    None
+}
+
 /// Resolve dimensions using the live OCCT outputs retained by the native evaluator.
 /// Linear dimensions require two unique vertices; coordinate dimensions require one.
 /// Unsupported analytic dimension kinds remain explicit errors until their OCCT
@@ -515,9 +555,11 @@ fn plan_projection_layout_with_lookup<'a>(
         } else {
             format_length(value_mm, spec, intent.prefix.as_deref().or(analytic_prefix), suffix.as_deref())
         };
-        let Some(mut anchor) = choose_dimension_anchor(
-            sheet_points[0], sheet_points[1], view, &plan, &formatted_text, intent.placement,
-        ) else {
+        let Some(mut anchor) = (if angle_center_model.is_some() {
+            Some([0.0,0.0]) // replaced by an arc-aware candidate after projection
+        } else {
+            choose_dimension_anchor(sheet_points[0], sheet_points[1], view, &plan, &formatted_text, intent.placement)
+        }) else {
             plan.problems.push(issue(DrawingProblemCode::AnnotationCollision, &intent.id,
                 "No collision-free dimension label position fits the printable sheet and requested placement preference."));
             continue;
@@ -538,8 +580,14 @@ fn plan_projection_layout_with_lookup<'a>(
                 std::mem::swap(&mut start_angle, &mut end_angle);
                 sweep = std::f64::consts::TAU - sweep;
             }
-            let middle = start_angle + sweep * 0.5;
-            anchor = [center_2d[0] + 13.0 * middle.cos(), center_2d[1] + 13.0 * middle.sin()];
+            let Some(angle_anchor) = choose_angle_anchor(
+                center_2d,start_angle,sweep,8.0,view,&plan,&formatted_text,intent.placement,
+            ) else {
+                plan.problems.push(issue(DrawingProblemCode::AnnotationCollision,&intent.id,
+                    "No collision-free angular arc label position fits the printable sheet and requested placement preference."));
+                continue;
+            };
+            anchor = angle_anchor;
             Some(super::PlannedAngleGeometry {
                 center_mm: center_2d,
                 start_angle_rad: start_angle,
