@@ -1,7 +1,7 @@
 //! Safe, revision-bound native CAD context and edit proposals for AI agents.
 //! This is an adapter over the existing Feature Tree and NativeModelingSession APIs;
 //! it never creates geometry outside the native OCCT-backed evaluator.
-use crate::cad::{FeatureId, NativeModelingSession};
+use crate::cad::{FeatureDefinition, FeatureId, NativeModelingSession, SketchConstraint, SketchDefinition};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeBodyContext {
@@ -340,5 +340,91 @@ mod tests {
             NativeEditTarget::NamedParameter { name: "width".into() },
             "  ",
         ).is_err());
+    }
+}
+
+
+/// A revision-bound, solver-backed sketch constraint proposal. It previews against
+/// a copy of the native Sketch, then commits the solved definition through the
+/// existing native document transaction and OCCT recompute path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeSketchConstraintProposal {
+    pub document_id: String,
+    pub expected_revision: u64,
+    pub feature_id: String,
+    pub constraint_id: String,
+    pub solve_report: crate::cad::solver::SketchSolveReport,
+    solved_sketch: SketchDefinition,
+    approved: bool,
+}
+
+impl NativeSketchConstraintProposal {
+    pub fn new(
+        session: &NativeModelingSession,
+        feature_id: impl Into<String>,
+        constraint: SketchConstraint,
+    ) -> Result<Self, String> {
+        let feature_id = feature_id.into();
+        let id = FeatureId::new(feature_id.clone());
+        let node = session.document.features.get(&id)
+            .ok_or_else(|| format!("Feature Tree 中不存在草图特征 '{}'.", feature_id))?;
+        let FeatureDefinition::Sketch { sketch } = &node.definition else {
+            return Err(format!("特征 '{}' 不是 Sketch，拒绝添加草图约束。", feature_id));
+        };
+        if constraint.id.trim().is_empty()
+            || sketch.constraints.iter().any(|existing| existing.id == constraint.id) {
+            return Err("草图约束 ID 不能为空且不能重复。".into());
+        }
+        let constraint_id = constraint.id.clone();
+        let mut candidate = sketch.clone();
+        candidate.constraints.push(constraint);
+        candidate.validate()?;
+        // Use RAi's configured native sketch solver (EZPZ first, MitCad fallback).
+        // No geometry kernel or document state is created by the AI proposal.
+        let (solved_sketch, solve_report) = crate::cad::solver::solve_sketch(&candidate)?;
+        solved_sketch.validate()?;
+        Ok(Self {
+            document_id: session.document.id.clone(),
+            expected_revision: session.document.revision,
+            feature_id,
+            constraint_id,
+            solve_report,
+            solved_sketch,
+            approved: false,
+        })
+    }
+
+    pub fn approve(&mut self) {
+        self.approved = true;
+    }
+
+    pub fn is_approved(&self) -> bool {
+        self.approved
+    }
+
+    /// Commit the solver result as one native Feature Tree edit. The native
+    /// evaluator rebuilds downstream features through OCCT; failures roll back.
+    pub fn apply(
+        &self,
+        session: &mut NativeModelingSession,
+    ) -> Result<NativeCadContextSnapshot, String> {
+        if !self.approved {
+            return Err("草图约束提案尚未获得用户批准，拒绝执行。".into());
+        }
+        if session.document.id != self.document_id
+            || session.document.revision != self.expected_revision {
+            return Err("原生文档已变化，草图约束提案已过期；请重新读取 Sketch 后再规划。".into());
+        }
+        let feature_id = FeatureId::new(self.feature_id.clone());
+        let node = session.document.features.get(&feature_id)
+            .ok_or_else(|| format!("草图特征 '{}' 已不存在。", self.feature_id))?;
+        if !matches!(node.definition, FeatureDefinition::Sketch { .. }) {
+            return Err("目标特征已不再是 Sketch，拒绝应用过期提案。".into());
+        }
+        session.edit_feature_definitions_all_bodies(vec![(
+            feature_id,
+            FeatureDefinition::Sketch { sketch: self.solved_sketch.clone() },
+        )])?;
+        NativeCadContextSnapshot::capture(session)
     }
 }
