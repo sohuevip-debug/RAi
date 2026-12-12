@@ -1154,7 +1154,7 @@ mod tests {
         let body = session.create_body("topology-tool-body", "Topology Tool Body").unwrap();
         let sketch_id = crate::cad::FeatureId::new("topology-tool-sketch");
         let sketch = crate::cad::parse_profile_text(
-            "L,0,0,20,0\\nL,20,0,20,10\\nL,20,10,0,10\\nL,0,10,0,0"
+            "L,0,0,20,0\nL,20,0,20,10\nL,20,10,0,10\nL,0,10,0,0"
         ).unwrap();
         session.create_sketch_on_body(&body, sketch_id.clone(), "Profile", sketch).unwrap();
         session.create_extrude_from_sketch_feature(&body, &sketch_id, 12.0, false).unwrap();
