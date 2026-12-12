@@ -5791,6 +5791,8 @@ mod tests {
             let ancestors: std::collections::BTreeSet<_> = first_history.iter()
                 .filter_map(|[post, source]| (*post == edge.id()).then_some(*source)).collect();
             if ancestors.len() != 1 { continue; }
+            let predecessor_edge_id = *ancestors.iter().next().unwrap();
+            if !base.iter_edge().any(|candidate| candidate.id() == predecessor_edge_id) { continue; }
             let Ok(reference) = capture_edge_reference(first_fillet.clone(), edge) else { continue; };
             let mut candidate = session.clone();
             if candidate.create_fillet_on_body(&body_id, &[reference], 0.5).is_ok() {
