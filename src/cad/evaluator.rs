@@ -867,11 +867,11 @@ fn evaluate_countersink(
         Some(FeatureOutput::Sketch(_)) => return Err("Countersink target must be a solid Hole feature.".into()),
         None => return Err(format!("Countersink target '{}' has not been evaluated.", target.0)),
     };
-    let (origin, u_axis, _, normal) = plane.frame()?;
+    let (origin, u_axis, v_axis, normal) = plane.frame()?;
     let center_world = [
-        origin[0] + u_axis[0] * center[0] + plane.frame()?.2[0] * center[1],
-        origin[1] + u_axis[1] * center[0] + plane.frame()?.2[1] * center[1],
-        origin[2] + u_axis[2] * center[0] + plane.frame()?.2[2] * center[1],
+        origin[0] + u_axis[0] * center[0] + v_axis[0] * center[1],
+        origin[1] + u_axis[1] * center[0] + v_axis[1] * center[1],
+        origin[2] + u_axis[2] * center[0] + v_axis[2] * center[1],
     ];
     let axis_direction = [-normal[0], -normal[1], -normal[2]];
     let radial_frame = SketchPlane::Placed {
