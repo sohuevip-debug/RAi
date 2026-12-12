@@ -726,7 +726,7 @@ fn evaluate_hole(
     inputs: &HashMap<FeatureId, FeatureOutput>,
     kernel: &dyn CadKernel,
 ) -> Result<FeatureOutput, String> {
-    let FeatureDefinition::Hole { target, center, diameter, depth, extent } = &feature.definition else {
+    let FeatureDefinition::Hole { target, plane, center, diameter, depth, extent } = &feature.definition else {
         return Err(format!("Feature '{}' is not a Hole.", feature.id.0));
     };
     if center.iter().any(|value| !value.is_finite()) {
@@ -750,7 +750,6 @@ fn evaluate_hole(
         Some(FeatureOutput::Sketch(_)) => return Err("Hole target must be a solid feature.".into()),
         None => return Err(format!("Hole target '{}' has not been evaluated.", target.0)),
     };
-    let FeatureDefinition::Hole { plane, .. } = &feature.definition else { unreachable!() };
     let sketch = SketchDefinition {
         plane: plane.clone(),
         entities: vec![SketchEntity {
