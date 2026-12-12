@@ -8,6 +8,8 @@ pub mod plan_graph;
 pub mod native_tools;
 pub mod agent_context;
 pub mod agent_protocol;
+pub mod provider;
+pub use provider::{OpenAiCompatibleClient, OpenAiCompatibleConfig, ProviderToolCall, ProviderTurn};
 pub use agent_context::{AgentContextIssue, AgentContextIssueKind, NativeAgentBrief};
 pub use native_tools::{NativeBodyContext, NativeCadContextSnapshot, NativeEditProposal, NativeEditTarget, NativeFeatureContext, NativeFeatureEditBatch, NativeSketchConstraintProposal, NativeSketchContext};
 pub use plan_graph::{NativePlanGraph, NativePlanNode, PlanGraphError};
