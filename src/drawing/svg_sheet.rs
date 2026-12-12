@@ -43,7 +43,7 @@ pub fn write_sheet_svg(
     spec:&DrawingSpec,plan:&DrawingPlan,projections:&[ProjectionResult],sheet_number:u8,
     options:super::svg::SvgExportOptions,
 )->Result<String,String>{
-    if spec.id!=plan.drawing_id||spec.model_document_id!=plan.model_document_id||spec.model_revision!=plan.model_revision{
+    let audit = super::validation::audit_drawing_plan(spec, plan, projections);\n    if !audit.is_empty() {\n        return Err(format!("drawing pre-release audit failed: {}", audit.iter().map(|p| p.message.as_str()).collect::<Vec<_>>().join("; ")));\n    }\n    if spec.id!=plan.drawing_id||spec.model_document_id!=plan.model_document_id||spec.model_revision!=plan.model_revision{
         return Err("drawing specification and plan identity/revision do not match".into());
     }
     if !plan.is_complete(){return Err("cannot export an incomplete drawing plan".into());}
