@@ -178,13 +178,13 @@ fn feature_parameter_expressions(definition: &FeatureDefinition) -> Vec<&str> {
 }
 
 /// Dirty only features whose named inputs changed, plus their downstream consumers.
-fn mark_parameter_affected_features(document: &mut CadDocument, before: &CadDocument) -> Result<(), String> {
+fn mark_parameter_affected_features(document: &mut CadDocument, before: &CadDocument) -> Result<BTreeSet<FeatureId>, String> {
     let old_values = before.resolved_parameter_quantities()?;
     let new_values = document.resolved_parameter_quantities()?;
     let mut changed: BTreeSet<String> = old_values.keys().chain(new_values.keys())
         .filter(|name| old_values.get(*name) != new_values.get(*name))
         .cloned().collect();
-    if changed.is_empty() { return Ok(()); }
+    if changed.is_empty() { return Ok(BTreeSet::new()); }
 
     loop {
         let mut added = Vec::new();
@@ -213,8 +213,8 @@ fn mark_parameter_affected_features(document: &mut CadDocument, before: &CadDocu
         }
         if affected.len() == before_count { break; }
     }
-    for id in affected {
-        if let Some(feature) = document.features.get_mut(&id) {
+    for id in &affected {
+        if let Some(feature) = document.features.get_mut(id) {
             if feature.suppressed {
                 feature.state = FeatureState::Suppressed;
             } else {
@@ -223,7 +223,7 @@ fn mark_parameter_affected_features(document: &mut CadDocument, before: &CadDocu
             }
         }
     }
-    Ok(())
+    Ok(affected)
 }
 
 impl NativeModelingSession {
@@ -255,9 +255,23 @@ impl NativeModelingSession {
             Some(revision) => revision,
             None => { self.document = before; return Err("文档 revision 溢出，拒绝修改参数。".into()); }
         };
-        if let Err(error) = mark_parameter_affected_features(&mut self.document, &before) {
+        let affected = match mark_parameter_affected_features(&mut self.document, &before) {
+            Ok(affected) => affected,
+            Err(error) => { self.document = before; return Err(error); }
+        };
+        let history_sensitive: Vec<_> = affected.iter().filter(|feature_id| {
+            self.document.features.get(*feature_id).map(|node| matches!(
+                &node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. }
+            )).unwrap_or(false)
+                && self.document.topology_reference_bindings_for_source(feature_id)
+                    .iter().any(|(owner, _)| owner != *feature_id)
+        }).cloned().collect();
+        if !history_sensitive.is_empty() {
             self.document = before;
-            return Err(error);
+            return Err(format!(
+                "命名参数会改变具有下游拓扑引用的修饰特征 {:?}；为避免缺少跨输入几何的直接 OCCT 历史而错误迁移，请通过对应特征的参数编辑事务修改。",
+                history_sensitive.iter().map(|id| id.0.as_str()).collect::<Vec<_>>()
+            ));
         }
         self.undo.push(before);
         self.redo.clear();
