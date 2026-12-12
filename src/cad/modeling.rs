@@ -214,7 +214,48 @@ impl NativeModelingSession {
         Ok(())
     }
 
+    /// Update a named parameter and atomically rebuild every Body through the OCCT evaluator.
+    /// On any recompute failure the document, undo history, and visible geometry remain unchanged.
+    pub fn set_parameter_expression_and_recompute(
+        &mut self, name: impl Into<String>, expression: impl Into<String>,
+    ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
+        let before = self.document.clone();
+        self.set_parameter_expression(name, expression)?;
+        match self.rebuild_current_body_solids().and_then(|solids| {
+            self.mark_recomputed_features()?;
+            Ok(solids)
+        }) {
+            Ok(solids) => Ok(solids),
+            Err(error) => {
+                self.document = before;
+                self.undo.pop();
+                self.output_cache.borrow_mut().clear();
+                Err(format!("参数修改重算失败，已回滚：{error}"))
+            }
+        }
+    }
+
     /// Remove a named parameter only when no remaining expression depends on it.
+    /// Remove a named parameter and atomically rebuild all dependent Bodies.
+    pub fn remove_parameter_and_recompute(
+        &mut self, name: &str,
+    ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
+        let before = self.document.clone();
+        self.remove_parameter(name)?;
+        match self.rebuild_current_body_solids().and_then(|solids| {
+            self.mark_recomputed_features()?;
+            Ok(solids)
+        }) {
+            Ok(solids) => Ok(solids),
+            Err(error) => {
+                self.document = before;
+                self.undo.pop();
+                self.output_cache.borrow_mut().clear();
+                Err(format!("删除参数后的重算失败，已回滚：{error}"))
+            }
+        }
+    }
+
     pub fn remove_parameter(&mut self, name: &str) -> Result<(), String> {
         if !self.document.parameters.contains_key(name) {
             return Err(format!("参数 '{}' 不存在。", name));
