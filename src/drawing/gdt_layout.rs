@@ -170,6 +170,53 @@ fn overlap(a: [f64;4], b: [f64;4]) -> bool {
     a[0] < b[2]-1.0e-6 && b[0] < a[2]-1.0e-6 && a[1] < b[3]-1.0e-6 && b[1] < a[3]-1.0e-6
 }
 
+const ANNOTATION_EPS: f64 = 1.0e-6;
+
+fn segment_intersects_segment(a: [f64;2], b: [f64;2], c: [f64;2], d: [f64;2]) -> bool {
+    let orient = |p:[f64;2], q:[f64;2], r:[f64;2]| {
+        (q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0])
+    };
+    let on_segment = |p:[f64;2], q:[f64;2], r:[f64;2]| {
+        q[0] >= p[0].min(r[0])-ANNOTATION_EPS && q[0] <= p[0].max(r[0])+ANNOTATION_EPS
+            && q[1] >= p[1].min(r[1])-ANNOTATION_EPS && q[1] <= p[1].max(r[1])+ANNOTATION_EPS
+    };
+    let (o1,o2,o3,o4)=(orient(a,b,c),orient(a,b,d),orient(c,d,a),orient(c,d,b));
+    if ((o1>ANNOTATION_EPS && o2< -ANNOTATION_EPS)||(o1< -ANNOTATION_EPS && o2>ANNOTATION_EPS))
+        && ((o3>ANNOTATION_EPS && o4< -ANNOTATION_EPS)||(o3< -ANNOTATION_EPS && o4>ANNOTATION_EPS)) { return true; }
+    (o1.abs()<=ANNOTATION_EPS && on_segment(a,c,b))
+        || (o2.abs()<=ANNOTATION_EPS && on_segment(a,d,b))
+        || (o3.abs()<=ANNOTATION_EPS && on_segment(c,a,d))
+        || (o4.abs()<=ANNOTATION_EPS && on_segment(c,b,d))
+}
+
+fn segment_intersects_rect(a:[f64;2], b:[f64;2], rect:[f64;4]) -> bool {
+    let inside=|p:[f64;2]| p[0]>=rect[0]-ANNOTATION_EPS && p[0]<=rect[2]+ANNOTATION_EPS
+        && p[1]>=rect[1]-ANNOTATION_EPS && p[1]<=rect[3]+ANNOTATION_EPS;
+    if inside(a)||inside(b) { return true; }
+    let corners=[[rect[0],rect[1]],[rect[2],rect[1]],[rect[2],rect[3]],[rect[0],rect[3]]];
+    (0..4).any(|i| segment_intersects_segment(a,b,corners[i],corners[(i+1)%4]))
+}
+
+fn dimension_geometry_segments(dimension:&super::PlannedDimension)->Vec<[[f64;2];2]> {
+    if let Some(arc)=&dimension.angle_geometry {
+        let mut segments=Vec::with_capacity(24);
+        let mut previous=[arc.center_mm[0]+arc.radius_mm*arc.start_angle_rad.cos(),
+            arc.center_mm[1]+arc.radius_mm*arc.start_angle_rad.sin()];
+        for i in 1..=24 {
+            let angle=arc.start_angle_rad+arc.sweep_rad*i as f64/24.0;
+            let next=[arc.center_mm[0]+arc.radius_mm*angle.cos(),arc.center_mm[1]+arc.radius_mm*angle.sin()];
+            segments.push([previous,next]); previous=next;
+        }
+        return segments;
+    }
+    let [a,b]=dimension.witness_points_mm;
+    let midpoint=[(a[0]+b[0])*0.5,(a[1]+b[1])*0.5];
+    let offset=[dimension.anchor_mm[0]-midpoint[0],dimension.anchor_mm[1]-midpoint[1]];
+    let p0=[a[0]+offset[0],a[1]+offset[1]];
+    let p1=[b[0]+offset[0],b[1]+offset[1]];
+    vec![[a,p0],[b,p1],[p0,p1]]
+}
+
 /// Audit serialized GD&T placements against sheet limits, views, dimensions,
 /// title block and reserved note band before rendering/release.
 pub fn audit_gdt_annotations(
@@ -284,6 +331,33 @@ pub fn audit_gdt_annotations(
                 let label = [dimension.anchor_mm[0]-width/2.0,dimension.anchor_mm[1]-1.5,dimension.anchor_mm[0]+width/2.0,dimension.anchor_mm[1]+1.5];
                 if overlap(*rect,label) {
                     out.push(DrawingProblem::error(DrawingProblemCode::AnnotationCollision, Some(id), format!("GD&T annotation overlaps dimension '{}'",dimension.dimension_id)));
+                }
+            }
+            // Rectangles alone miss crossing leaders and extension lines. Check the
+            // complete dimension geometry against the GD&T symbol/frame and leader.
+            let gdt_leader = placed.datums.iter().find(|item| item.datum_id == *id)
+                .map(|item| [item.anchor_mm,item.center_mm])
+                .or_else(|| placed.frames.iter().find(|item| item.frame_id == *id)
+                    .map(|item| [item.anchor_mm,item.origin_mm]));
+            for dimension in plan.dimensions.iter().filter(|d| d.sheet_number == *sheet_number) {
+                let width=(dimension.formatted_text.chars().count().max(1) as f64*1.5).max(4.0);
+                let label=[dimension.anchor_mm[0]-width/2.0,dimension.anchor_mm[1]-1.5,
+                    dimension.anchor_mm[0]+width/2.0,dimension.anchor_mm[1]+1.5];
+                let geometry=dimension_geometry_segments(dimension);
+                if geometry.iter().any(|segment| segment_intersects_rect(segment[0],segment[1],*rect)) {
+                    out.push(DrawingProblem::error(DrawingProblemCode::AnnotationCollision,Some(id),
+                        format!("GD&T annotation '{}' is crossed by dimension '{}' geometry",id,dimension.dimension_id)));
+                }
+                if let Some([leader_start,leader_end])=gdt_leader {
+                    if segment_intersects_rect(leader_start,leader_end,label) {
+                        out.push(DrawingProblem::error(DrawingProblemCode::AnnotationCollision,Some(id),
+                            format!("GD&T leader '{}' crosses dimension '{}' text",id,dimension.dimension_id)));
+                    }
+                    if geometry.iter().any(|segment|
+                        segment_intersects_segment(leader_start,leader_end,segment[0],segment[1])) {
+                        out.push(DrawingProblem::error(DrawingProblemCode::AnnotationCollision,Some(id),
+                            format!("GD&T leader '{}' crosses dimension '{}' lines",id,dimension.dimension_id)));
+                    }
                 }
             }
         }
