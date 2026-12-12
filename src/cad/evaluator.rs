@@ -14,7 +14,7 @@ use super::{
     document::CadDocument,
     feature::{BodyId, BooleanOperation, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, PocketExtent},
     profile::{build_profile_edges, build_profile_edges_on_plane, evaluate_profile},
-    sketch::{SketchDefinition, SketchEntityGeometry, SketchPlane},
+    sketch::{SketchConstraintKind, SketchDefinition, SketchEntityGeometry, SketchPlane},
     topology::{resolve_edge_references, resolve_face_reference},
 };
 
@@ -631,6 +631,19 @@ fn resolve_feature_parameters(definition: &mut FeatureDefinition, values: &BTree
         Fillet { radius, .. } => resolve_parameter(radius, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "圆角半径")?,
         Chamfer { distance, .. } => resolve_parameter(distance, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "倒角距离")?,
         Shell { thickness, .. } => resolve_parameter(thickness, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "抽壳壁厚")?,
+        Sketch { sketch } => {
+            for constraint in &mut sketch.constraints {
+                if let Some(ParameterValue::Expression(_)) = constraint.value {
+                    let (unit, dimension, label) = match constraint.kind {
+                        SketchConstraintKind::Angle => (ParameterUnit::Radian, super::expression::Dimension::Angle, "草图角度约束"),
+                        SketchConstraintKind::Distance | SketchConstraintKind::Radius | SketchConstraintKind::Diameter =>
+                            (ParameterUnit::Millimeter, super::expression::Dimension::Length, "草图尺寸约束"),
+                        _ => return Err(format!("几何约束 '{}' 不允许驱动数值表达式。", constraint.id)),
+                    };
+                    resolve_parameter(constraint.value.as_mut().expect("checked Some"), unit, dimension, values, label)?;
+                }
+            }
+        }
         _ => {}
     }
     Ok(())
@@ -1003,6 +1016,43 @@ mod tests {
             panic!("expected line geometry");
         };
         assert!((start[1] - end[1]).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn sketch_constraint_expressions_resolve_with_dimension_checks() {
+        use super::super::sketch::{SketchConstraint, SketchConstraintKind, SketchEntity};
+        let values = BTreeMap::from([
+            ("wall".to_string(), super::super::expression::ExpressionQuantity {
+                value: 12.0, dimension: super::super::expression::Dimension::Length,
+            }),
+            ("angle".to_string(), super::super::expression::ExpressionQuantity {
+                value: std::f64::consts::FRAC_PI_2, dimension: super::super::expression::Dimension::Angle,
+            }),
+        ]);
+        let mut definition = FeatureDefinition::Sketch {
+            sketch: SketchDefinition {
+                plane: SketchPlane::GlobalXy,
+                entities: vec![SketchEntity {
+                    id: "circle".into(),
+                    geometry: SketchEntityGeometry::Circle {
+                        center: [0.0, 0.0],
+                        radius: ParameterValue::Scalar { value: 5.0, unit: ParameterUnit::Millimeter },
+                    },
+                }],
+                constraints: vec![
+                    SketchConstraint { id: "radius".into(), kind: SketchConstraintKind::Radius,
+                        entities: vec!["circle".into()], value: Some(ParameterValue::Expression("wall".into())) },
+                    SketchConstraint { id: "angle".into(), kind: SketchConstraintKind::Angle,
+                        entities: vec!["a".into(), "b".into()], value: Some(ParameterValue::Expression("angle".into())) },
+                ],
+            },
+        };
+        resolve_feature_parameters(&mut definition, &values).unwrap();
+        let FeatureDefinition::Sketch { sketch } = definition else { panic!("expected sketch"); };
+        assert!(matches!(sketch.constraints[0].value,
+            Some(ParameterValue::Scalar { value: 12.0, unit: ParameterUnit::Millimeter })));
+        assert!(matches!(sketch.constraints[1].value,
+            Some(ParameterValue::Scalar { value, unit: ParameterUnit::Radian }) if (value - std::f64::consts::FRAC_PI_2).abs() < 1.0e-9));
     }
 
     #[test]
