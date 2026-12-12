@@ -89,6 +89,10 @@ pub fn plan_projection_layout(
     projections: &[ProjectionResult],
 ) -> DrawingPlan {
     let mut problems = spec.validate_for_model(&spec.model_document_id, spec.model_revision);
+    for dimension in &spec.dimensions {
+        problems.push(problem(DrawingProblemCode::UnresolvedTopologyReference, Some(&dimension.id),
+            "Dimension intent requires persistent topology resolution against the live OCCT model; no value was guessed.".into()));
+    }
     let mut by_view = BTreeMap::new();
     for projection in projections {
         if projection.model_document_id != spec.model_document_id
