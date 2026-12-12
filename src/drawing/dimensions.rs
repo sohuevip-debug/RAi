@@ -6,6 +6,7 @@ use super::{
     plan_projection_layout, DimensionKind, DrawingPlan, DrawingProblem, DrawingProblemCode,
     DrawingSpec, PlannedDimension, ProblemSeverity,
 };
+use crate::cad::{CadDocument, FeatureState};
 use super::projection::{Point2, Point3, ProjectionResult};
 use crate::cad::{
     resolve_vertex_reference, FeatureOutputCache, TopologyReferenceKind,
@@ -83,9 +84,15 @@ fn outward_anchor(a: [f64;2], b: [f64;2], view: &super::PlannedView) -> [f64;2] 
 pub fn plan_projection_layout_with_cache(
     spec: &DrawingSpec,
     projections: &[ProjectionResult],
+    document: &CadDocument,
     cache: &FeatureOutputCache,
 ) -> DrawingPlan {
     let mut plan = plan_projection_layout(spec, projections);
+    if document.id != spec.model_document_id || document.revision != spec.model_revision {
+        plan.problems.push(issue(DrawingProblemCode::StaleModelRevision, &spec.id,
+            "Live native document identity/revision does not match the drawing specification."));
+        return plan;
+    }
     let dimension_ids: std::collections::BTreeSet<&str> =
         spec.dimensions.iter().map(|dimension| dimension.id.as_str()).collect();
     plan.problems.retain(|problem| !(
@@ -108,6 +115,11 @@ pub fn plan_projection_layout_with_cache(
         let resolved = intent.references.iter().map(|reference| {
             if reference.kind != TopologyReferenceKind::Vertex {
                 return Err("this dimension implementation currently requires vertex topology references".to_owned());
+            }
+            let feature = document.features.get(&reference.source_feature)
+                .ok_or_else(|| format!("source feature '{}' does not exist in the live native document", reference.source_feature.0))?;
+            if feature.suppressed || feature.state != FeatureState::UpToDate {
+                return Err(format!("source feature '{}' is suppressed or not recomputed for the current revision", reference.source_feature.0));
             }
             let solid = cache.get_solid(&reference.source_feature)
                 .ok_or_else(|| format!("source feature '{}' has no current OCCT solid output", reference.source_feature.0))?;
@@ -216,7 +228,7 @@ mod tests {
     }
 
     #[test]
-    fn outward_dimension_offset_is_outside_the_view_bounds() {
+    fn outward_dimension_offset_is_eight_millimeters_from_the_midpoint() {
         let view = super::super::PlannedView {
             view_id: "front".into(), sheet_number: 1, center_mm: [50.0,50.0],
             bounds_mm: [20.0,20.0,80.0,80.0],
@@ -225,7 +237,7 @@ mod tests {
         };
         let anchor = outward_anchor([30.0,40.0],[70.0,40.0],&view);
         assert!((anchor[1]-40.0).abs() == 8.0);
-        assert!(anchor[1] < 20.0 || anchor[1] > 80.0 || anchor[0] < 20.0 || anchor[0] > 80.0 || anchor[1] < 40.0);
+        assert!((anchor[0]-50.0).abs() < 1.0e-9);
     }
 
     #[test]
@@ -264,7 +276,8 @@ mod tests {
             }],
         };
         let cache = FeatureOutputCache::default();
-        let plan = plan_projection_layout_with_cache(&spec, &[projection], &cache);
+        let document = CadDocument::new("m", "Model", crate::cad::CadLengthUnit::Millimeter);
+        let plan = plan_projection_layout_with_cache(&spec, &[projection], &document, &cache);
         assert!(!plan.is_complete());
         assert!(plan.problems.iter().any(|problem|
             problem.code == DrawingProblemCode::UnresolvedTopologyReference
