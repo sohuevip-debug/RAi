@@ -255,6 +255,8 @@ impl NativeModelingSession {
             (FeatureDefinition::Pocket { depth, .. }, "depth")
             | (FeatureDefinition::LinearPocketPattern { depth, .. }, "depth")
             | (FeatureDefinition::CircularPocketPattern { depth, .. }, "depth") => depth,
+            (FeatureDefinition::Hole { diameter, .. }, "diameter") => diameter,
+            (FeatureDefinition::Hole { depth, .. }, "depth") => depth,
             (FeatureDefinition::LinearPocketPattern { spacing, .. }, "spacing") => spacing,
             (FeatureDefinition::Fillet { radius, .. }, "radius") => radius,
             (FeatureDefinition::Chamfer { distance, .. }, "distance") => distance,
@@ -329,6 +331,7 @@ impl NativeModelingSession {
                 | (FeatureDefinition::Pocket { .. }, "depth")
                 | (FeatureDefinition::LinearPocketPattern { .. }, "depth" | "spacing")
                 | (FeatureDefinition::CircularPocketPattern { .. }, "depth")
+                | (FeatureDefinition::Hole { .. }, "diameter" | "depth")
                 | (FeatureDefinition::Fillet { .. }, "radius")
                 | (FeatureDefinition::Chamfer { .. }, "distance")
                 | (FeatureDefinition::Shell { .. }, "thickness")
@@ -351,6 +354,8 @@ impl NativeModelingSession {
                     (FeatureDefinition::Pocket { depth, .. }, "depth")
                     | (FeatureDefinition::LinearPocketPattern { depth, .. }, "depth")
                     | (FeatureDefinition::CircularPocketPattern { depth, .. }, "depth") => depth,
+                    (FeatureDefinition::Hole { diameter, .. }, "diameter") => diameter,
+                    (FeatureDefinition::Hole { depth, .. }, "depth") => depth,
                     (FeatureDefinition::LinearPocketPattern { spacing, .. }, "spacing") => spacing,
                     (FeatureDefinition::Fillet { radius, .. }, "radius") => radius,
                     (FeatureDefinition::Chamfer { distance, .. }, "distance") => distance,
