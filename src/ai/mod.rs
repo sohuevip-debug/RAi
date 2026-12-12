@@ -7,6 +7,7 @@ pub mod native_validation;
 pub mod plan_graph;
 pub mod native_tools;
 pub mod agent_context;
+pub mod agent_protocol;
 pub use agent_context::{AgentContextIssue, AgentContextIssueKind, NativeAgentBrief};
 pub use native_tools::{NativeBodyContext, NativeCadContextSnapshot, NativeEditProposal, NativeEditTarget, NativeFeatureContext, NativeFeatureEditBatch, NativeSketchConstraintProposal, NativeSketchContext};
 pub use plan_graph::{NativePlanGraph, NativePlanNode, PlanGraphError};
@@ -18,3 +19,5 @@ pub use design::{
 };
 pub use planner::{FeaturePlan, PlanError, plan_from_text};
 pub use request::{LengthUnit, LoftSectionParameters, ModelingIntent, ModelingRequest};
+
+pub use agent_protocol::{dispatch_native_agent_tool, native_agent_tool_schema, NativeAgentToolRequest, NativeAgentToolResponse, NATIVE_AGENT_TOOL_NAMES};
