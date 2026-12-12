@@ -125,6 +125,12 @@ pub fn plan_projection_layout(
     let cell_height = (usable_height - GAP_MM) / 2.0;
     let mut sheets = Vec::new();
     let mut planned_views = Vec::new();
+    let capacity = spec.sheet.max_sheets as usize * VIEWS_PER_SHEET;
+    if spec.views.len() > capacity {
+        problems.push(problem(DrawingProblemCode::LayoutOverflow, Some(&spec.id),
+            format!("{} requested views exceed the configured capacity of {} sheets ({} views).",
+                spec.views.len(), spec.sheet.max_sheets, capacity)));
+    }
 
     for (index, intent) in spec.views.iter().enumerate() {
         let Some(projection) = by_view.get(intent.id.as_str()) else {
