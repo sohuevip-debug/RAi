@@ -205,6 +205,50 @@ impl DrawingReleaseLedger {
     pub fn artifact_sha256(&self) -> &str { &self.artifact_sha256 }
     pub fn events(&self) -> &[ReleaseEvent] { &self.events }
 
+    /// Return the chain head for storage in an independent, access-controlled
+    /// audit system. The external anchor is what makes tail deletion detectable.
+    pub fn head_digest(&self) -> Option<&str> {
+        self.events.last().map(|event| event.event_sha256.as_str())
+    }
+
+    /// Verify the ledger against the actual current inputs and exported bytes.
+    pub fn verify_package(
+        &self,
+        spec: &DrawingSpec,
+        plan: &DrawingPlan,
+        artifact: &[u8],
+        projections: &[ProjectionResult],
+    ) -> Result<(), String> {
+        self.verify_integrity()?;
+        if spec.id != self.drawing_id
+            || spec.model_document_id != self.model_document_id
+            || spec.model_revision != self.model_revision
+            || plan.drawing_id != self.drawing_id
+            || plan.model_document_id != self.model_document_id
+            || plan.model_revision != self.model_revision
+        {
+            return Err("release package identity or model revision does not match supplied inputs".into());
+        }
+        let spec_bytes = serde_json::to_vec(spec)
+            .map_err(|error| format!("cannot serialize drawing spec: {error}"))?;
+        let plan_bytes = serde_json::to_vec(plan)
+            .map_err(|error| format!("cannot serialize drawing plan: {error}"))?;
+        let audit = super::validation::audit_drawing_plan(spec, plan, projections);
+        if audit.iter().any(|finding| finding.severity == super::ProblemSeverity::Error) {
+            return Err("current drawing audit contains error-severity findings".into());
+        }
+        let audit_bytes = serde_json::to_vec(&audit)
+            .map_err(|error| format!("cannot serialize drawing audit: {error}"))?;
+        if sha256(&spec_bytes) != self.spec_sha256
+            || sha256(&plan_bytes) != self.plan_sha256
+            || sha256(&audit_bytes) != self.audit_sha256
+            || sha256(artifact) != self.artifact_sha256
+        {
+            return Err("drawing release package payload differs from its committed SHA-256 evidence".into());
+        }
+        Ok(())
+    }
+
     /// Re-check event order, transition legality, evidence digests, and every
     /// hash link. This detects tampering but does not authenticate identities.
     pub fn verify_integrity(&self) -> Result<(), String> {
@@ -326,5 +370,15 @@ mod tests {
         ledger.append(ReleaseAction::Check, "checker", "2026-12-12T10:00:00Z", "c".repeat(64)).unwrap();
         ledger.events[0].actor = "tampered".into();
         assert!(ledger.verify_integrity().is_err());
+    }
+
+    #[test]
+    fn external_head_anchor_is_stable_and_changes_with_appended_events() {
+        let mut ledger = empty_ledger();
+        ledger.append(ReleaseAction::Check, "checker", "2026-12-12T10:00:00Z", "c".repeat(64)).unwrap();
+        let checked_head = ledger.head_digest().unwrap().to_owned();
+        ledger.approve("approver", "2026-12-12T11:00:00Z").unwrap();
+        assert_ne!(ledger.head_digest().unwrap(), checked_head);
+        assert_eq!(ledger.head_digest().unwrap(), ledger.events().last().unwrap().event_sha256);
     }
 }
