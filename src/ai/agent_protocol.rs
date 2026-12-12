@@ -18,6 +18,7 @@ pub const NATIVE_AGENT_TOOL_NAMES: &[&str] = &[
     "propose_sketch_geometry",
     "propose_create_sketch",
     "propose_sketch_solid_feature",
+    "propose_topology_modifier",
     "propose_native_modeling_plan",
     "validate_native_document",
 ];
@@ -32,6 +33,7 @@ pub fn native_agent_tool_schema(name: &str) -> Option<&'static str> {
         "propose_sketch_geometry" => Some(r#"{"type":"object","properties":{"feature_id":{"type":"string","minLength":1},"entities":{"type":"array","minItems":1,"maxItems":128,"items":{"type":"object","properties":{"id":{"type":"string","minLength":1},"kind":{"type":"string","enum":["point","line","circle","arc"]},"point":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"start":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"end":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"center":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"radius":{"type":["number","null"]},"start_angle":{"type":["number","null"]},"end_angle":{"type":["number","null"]}},"required":["id","kind","point","start","end","center","radius","start_angle","end_angle"],"additionalProperties":false}}},"required":["feature_id","entities"],"additionalProperties":false}"#),
         "propose_create_sketch" => Some(r#"{"type":"object","properties":{"body_id":{"type":"string","minLength":1},"feature_id":{"type":"string","minLength":1},"name":{"type":"string","minLength":1},"plane":{"type":"string","description":"global_xy/global_yz/global_zx or datum:<existing Datum Plane ID> returned by inspect_native_model","pattern":"^(global_xy|global_yz|global_zx|datum:[A-Za-z0-9_-]{1,128})$"},"entities":{"type":"array","minItems":1,"maxItems":128,"items":{"type":"object","properties":{"id":{"type":"string","minLength":1},"kind":{"type":"string","enum":["point","line","circle","arc"]},"point":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"start":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"end":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"center":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"radius":{"type":["number","null"]},"start_angle":{"type":["number","null"]},"end_angle":{"type":["number","null"]}},"required":["id","kind","point","start","end","center","radius","start_angle","end_angle"],"additionalProperties":false}}},"required":["body_id","feature_id","name","plane","entities"],"additionalProperties":false}"#),
         "propose_sketch_solid_feature" => Some(r#"{"type":"object","properties":{"body_id":{"type":"string","minLength":1},"sketch_feature_id":{"type":"string","minLength":1},"operation":{"type":"string","enum":["extrude","revolve","pocket"]},"value":{"type":"number"},"symmetric":{"type":"boolean"},"axis_origin":{"type":["array","null"],"items":{"type":"number"},"minItems":3,"maxItems":3},"axis_direction":{"type":["array","null"],"items":{"type":"number"},"minItems":3,"maxItems":3},"local_axis_origin":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"local_axis_direction":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"pocket_extent":{"type":["string","null"],"enum":["blind","through_all",null]}},"required":["body_id","sketch_feature_id","operation","value","symmetric","axis_origin","axis_direction","local_axis_origin","local_axis_direction","pocket_extent"],"additionalProperties":false}"#),
+        "propose_topology_modifier" => Some(r#"{"type":"object","properties":{"body_id":{"type":"string","minLength":1},"source_feature_id":{"type":"string","minLength":1},"operation":{"type":"string","enum":["fillet","chamfer","shell"]},"references":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"string","minLength":1}},"value_mm":{"type":"number","exclusiveMinimum":0,"maximum":1000000}},"required":["body_id","source_feature_id","operation","references","value_mm"],"additionalProperties":false}"#),
         "propose_native_modeling_plan" => Some(r#"{"type":"object","properties":{"request_text":{"type":"string","minLength":1}},"required":["request_text"],"additionalProperties":false}"#),
         "validate_native_document" => Some(r#"{"type":"object","properties":{},"additionalProperties":false}"#),
         _ => None,
@@ -48,6 +50,7 @@ pub enum NativeAgentToolRequest {
     ProposeSketchGeometry { feature_id: String, entities: Vec<crate::cad::SketchEntity> },
     ProposeCreateSketch { body_id: String, feature_id: String, name: String, plane: String, entities: Vec<crate::cad::SketchEntity> },
     ProposeSketchSolidFeature { body_id: String, sketch_feature_id: String, operation: String, value: f64, symmetric: bool, axis: Option<crate::cad::AxisReference>, pocket_extent: Option<crate::cad::PocketExtent> },
+    ProposeTopologyModifier { body_id: String, source_feature_id: String, operation: String, references: Vec<crate::cad::TopologyReference>, value_mm: f64 },
     ValidateNativeDocument,
 }
 
@@ -64,6 +67,7 @@ pub enum NativeAgentToolResponse {
     SketchGeometryProposal(NativeSketchGeometryProposal),
     SketchCreationProposal(NativeSketchCreationProposal),
     SketchSolidFeatureProposal(super::NativeSketchSolidProposal),
+    TopologyModifierProposal(super::NativeTopologyModifierProposal),
     ModelingPlanProposal { plan: super::FeaturePlan, graph: super::NativePlanGraph },
     Validation(NativeValidationReport),
 }
@@ -128,6 +132,24 @@ impl NativeAgentToolResponse {
                 "feature_id": proposal.feature_id,
                 "entities": proposal.entities,
                 "solver": format!("{:?}", proposal.solve_report),
+                "requires_user_approval": true,
+                "approved": proposal.is_approved(),
+                "applied": false
+            }),
+            Self::TopologyModifierProposal(proposal) => serde_json::json!({
+                "kind": "native_topology_modifier_proposal",
+                "document_id": proposal.document_id,
+                "expected_revision": proposal.expected_revision,
+                "body_id": proposal.body_id,
+                "source_feature_id": proposal.source_feature_id,
+                "operation": proposal.operation,
+                "reference_count": proposal.references.len(),
+                "references": proposal.references.iter().map(|reference| serde_json::json!({
+                    "kind": format!("{:?}", reference.kind),
+                    "source_feature_id": reference.source_feature.0,
+                    "persistent_name": reference.persistent_name,
+                })).collect::<Vec<_>>(),
+                "value_mm": proposal.value_mm,
                 "requires_user_approval": true,
                 "approved": proposal.is_approved(),
                 "applied": false
@@ -392,6 +414,37 @@ pub fn parse_native_agent_tool_call(
             }
             Ok(NativeAgentToolRequest::ProposeSketchSolidFeature { body_id, sketch_feature_id, operation, value, symmetric, axis, pocket_extent })
         }
+        "propose_topology_modifier" => {
+            let fields = ["body_id","source_feature_id","operation","references","value_mm"];
+            if object.len() != fields.len() || fields.iter().any(|key| !object.contains_key(*key)) {
+                return Err("拓扑修改工具字段不完整或包含未知字段。".into());
+            }
+            let string = |key: &str| object[key].as_str().filter(|value| !value.trim().is_empty())
+                .map(str::to_string).ok_or_else(|| format!("{key} 必须是非空字符串。"));
+            let body_id = string("body_id")?;
+            let source_feature_id = string("source_feature_id")?;
+            let operation = string("operation")?;
+            if !matches!(operation.as_str(), "fillet" | "chamfer" | "shell") {
+                return Err("operation 仅支持 fillet/chamfer/shell。".into());
+            }
+            let value_mm = object["value_mm"].as_f64()
+                .filter(|value| value.is_finite() && *value > 0.0 && *value <= 1.0e6)
+                .ok_or("value_mm 必须是有限正数且不超过 1,000,000。")?;
+            let items = object["references"].as_array().ok_or("references 必须是数组。")?;
+            if items.is_empty() || items.len() > 64 { return Err("references 必须包含 1 至 64 个 Token。".into()); }
+            let kind = if operation == "shell" { crate::cad::TopologyReferenceKind::Face } else { crate::cad::TopologyReferenceKind::Edge };
+            let mut references = Vec::with_capacity(items.len());
+            for (index, item) in items.iter().enumerate() {
+                let persistent_name = item.as_str().filter(|value| !value.trim().is_empty())
+                    .ok_or_else(|| format!("references[{index}] 必须是非空 Token。"))?;
+                references.push(crate::cad::TopologyReference {
+                    source_feature: crate::cad::FeatureId::new(source_feature_id.clone()),
+                    kind,
+                    persistent_name: persistent_name.to_string(),
+                });
+            }
+            Ok(NativeAgentToolRequest::ProposeTopologyModifier { body_id, source_feature_id, operation, references, value_mm })
+        }
         "propose_native_modeling_plan" => {
             if object.len() != 1 || !object.contains_key("request_text") {
                 return Err("原生建模计划工具只接受 request_text 字段。".into());
@@ -516,6 +569,10 @@ pub fn dispatch_native_agent_tool(
         NativeAgentToolRequest::ProposeSketchSolidFeature { body_id, sketch_feature_id, operation, value, symmetric, axis, pocket_extent } => {
             let proposal = super::NativeSketchSolidProposal::new(session, body_id, sketch_feature_id, operation, value, symmetric, axis, pocket_extent)?;
             Ok(NativeAgentToolResponse::SketchSolidFeatureProposal(proposal))
+        }
+        NativeAgentToolRequest::ProposeTopologyModifier { body_id, source_feature_id, operation, references, value_mm } => {
+            let proposal = super::NativeTopologyModifierProposal::new(session, body_id, source_feature_id, operation, references, value_mm)?;
+            Ok(NativeAgentToolResponse::TopologyModifierProposal(proposal))
         }
         NativeAgentToolRequest::ProposeNativeModelingPlan { request_text } => {
             let plan = super::plan_from_text_with_selection(&request_text, &[])
@@ -654,6 +711,7 @@ pub fn execute_native_agent_turn(
                 | NativeAgentToolResponse::SketchGeometryProposal(_)
                 | NativeAgentToolResponse::SketchCreationProposal(_)
                 | NativeAgentToolResponse::SketchSolidFeatureProposal(_)
+                | NativeAgentToolResponse::TopologyModifierProposal(_)
                 | NativeAgentToolResponse::ModelingPlanProposal { .. })
         );
         results.push(NativeAgentToolResult {
@@ -683,7 +741,7 @@ mod tests {
 
     #[test]
     fn tool_catalog_is_closed_and_schemas_reject_unknown_fields() {
-        assert_eq!(NATIVE_AGENT_TOOL_NAMES.len(), 8);
+        assert_eq!(NATIVE_AGENT_TOOL_NAMES.len(), 9);
         for name in NATIVE_AGENT_TOOL_NAMES {
             assert!(native_agent_tool_schema(name).is_some());
         }
