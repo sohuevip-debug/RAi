@@ -381,6 +381,7 @@ pub struct NativeSketchConstraintProposal {
     pub expected_revision: u64,
     pub feature_id: String,
     pub constraint_id: String,
+    pub constraint: SketchConstraint,
     pub solve_report: crate::cad::solver::SketchSolveReport,
     solved_sketch: SketchDefinition,
     approved: bool,
@@ -405,7 +406,7 @@ impl NativeSketchConstraintProposal {
         }
         let constraint_id = constraint.id.clone();
         let mut candidate = sketch.clone();
-        candidate.constraints.push(constraint);
+        candidate.constraints.push(constraint.clone());
         candidate.validate()?;
         // Use RAi's configured native sketch solver (EZPZ first, MitCad fallback).
         // No geometry kernel or document state is created by the AI proposal.
@@ -416,6 +417,7 @@ impl NativeSketchConstraintProposal {
             expected_revision: session.document.revision,
             feature_id,
             constraint_id,
+            constraint,
             solve_report,
             solved_sketch,
             approved: false,
