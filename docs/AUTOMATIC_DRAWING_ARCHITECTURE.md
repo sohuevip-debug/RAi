@@ -421,5 +421,5 @@ independent serialized-plan audit validates arc finiteness, sweep, radius,
 printable bounds, and approximated arc segments against note/title-block bands,
 dimension labels, and other dimension linework. Legacy serialized plans without
 angle geometry remain incomplete for Angle dimensions. This is native angular
-dimension support for the currently supported shared-endpoint edge cases, not
+dimension support for the currently supported shared-topological-vertex edge cases, not
 a claim of complete ISO/ASME annotation-style coverage.
