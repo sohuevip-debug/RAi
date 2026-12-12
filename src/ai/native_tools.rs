@@ -1219,11 +1219,11 @@ mod sketch_solid_proposal_tests {
             &session.document.features[&hole_id].definition,
             FeatureDefinition::Hole {
                 center,
-                diameter: crate::cad::ParameterValue::Scalar { value: 4.0, .. },
-                depth: crate::cad::ParameterValue::Scalar { value: 6.0, .. },
+                diameter: crate::cad::ParameterValue::Scalar { value: diameter, .. },
+                depth: crate::cad::ParameterValue::Scalar { value: depth, .. },
                 extent: crate::cad::PocketExtent::Blind,
                 ..
-            } if *center == [10.0, 5.0]
+            } if *center == [10.0, 5.0] && *diameter == 4.0 && *depth == 6.0
         ));
     }
 
@@ -1269,10 +1269,11 @@ mod sketch_solid_proposal_tests {
             &session.document.features[&countersink_id].definition,
             FeatureDefinition::Countersink {
                 target, center,
-                outer_diameter: crate::cad::ParameterValue::Scalar { value: 8.0, .. },
-                included_angle: crate::cad::ParameterValue::Scalar { value: 90.0, .. },
+                outer_diameter: crate::cad::ParameterValue::Scalar { value: outer_diameter, .. },
+                included_angle: crate::cad::ParameterValue::Scalar { value: included_angle, .. },
                 ..
             } if target == &hole_id && *center == [10.0, 5.0]
+                && *outer_diameter == 8.0 && *included_angle == 90.0
         ));
     }
 
