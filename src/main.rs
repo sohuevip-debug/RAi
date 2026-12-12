@@ -5356,8 +5356,6 @@ impl eframe::App for RaiApp {
             if reject_agent { self.reject_agent_proposal(); }
             if approve_sketch_agent { self.approve_agent_sketch_proposal(); }
             if reject_sketch_agent { self.reject_agent_sketch_proposal(); }
-            if approve_sketch_agent { self.approve_agent_sketch_proposal(); }
-            if reject_sketch_agent { self.reject_agent_sketch_proposal(); }
             if parse_plan {
                 match ai::plan_from_text_with_selection(&self.ai_prompt, &self.native_selected_edge_references) {
                     Ok(plan) => {
