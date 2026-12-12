@@ -1202,7 +1202,8 @@ impl NativeModelingSession {
                 impacted_features.extend(self.document.mark_dirty_from(feature_id).map_err(|error| error.to_string())?);
             }
             let affected_for_history = impacted_features.clone();
-            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.revision = self.document.revision.checked_add(1)
+                .ok_or_else(|| "文档 revision 溢出，拒绝提交特征定义编辑。".to_owned())?;
             self.document.validate().map_err(|error| error.to_string())?;
 
             if let Some(feature_id) = history_edits.first() {
