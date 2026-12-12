@@ -1316,7 +1316,7 @@ impl NativeModelingSession {
         depth_mm: f64,
         extent: PocketExtent,
     ) -> Result<Solid, String> {
-        if !matches!(plane, SketchPlane::Placed { .. }) {
+        if !matches!(&plane, SketchPlane::Placed { .. }) {
             return Err("Face-attached Hole requires an explicit Placed local frame.".into());
         }
         self.create_hole_on_body_internal(body_id, plane, Some(attachment_face), center, diameter_mm, depth_mm, extent)
