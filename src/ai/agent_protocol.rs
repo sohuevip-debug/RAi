@@ -14,6 +14,7 @@ use super::{
 pub const NATIVE_AGENT_TOOL_NAMES: &[&str] = &[
     "inspect_native_model",
     "propose_feature_parameter_batch",
+    "propose_native_modeling_plan",
     "validate_native_document",
 ];
 
@@ -23,6 +24,7 @@ pub fn native_agent_tool_schema(name: &str) -> Option<&'static str> {
     match name {
         "inspect_native_model" => Some(r#"{"type":"object","properties":{},"additionalProperties":false}"#),
         "propose_feature_parameter_batch" => Some(r#"{"type":"object","properties":{"changes":{"type":"array","minItems":1,"items":{"type":"object","properties":{"feature_id":{"type":"string","minLength":1},"field":{"type":"string","enum":["distance","angle","depth","spacing","radius","thickness"]},"expression":{"type":"string","minLength":1}},"required":["feature_id","field","expression"],"additionalProperties":false}}},"required":["changes"],"additionalProperties":false}"#),
+        "propose_native_modeling_plan" => Some(r#"{"type":"object","properties":{"request_text":{"type":"string","minLength":1}},"required":["request_text"],"additionalProperties":false}"#),
         "validate_native_document" => Some(r#"{"type":"object","properties":{},"additionalProperties":false}"#),
         _ => None,
     }
@@ -33,6 +35,7 @@ pub fn native_agent_tool_schema(name: &str) -> Option<&'static str> {
 pub enum NativeAgentToolRequest {
     InspectNativeModel,
     ProposeFeatureParameterBatch { changes: Vec<(String, String, String)> },
+    ProposeNativeModelingPlan { request_text: String },
     ValidateNativeDocument,
 }
 
@@ -45,6 +48,7 @@ pub enum NativeAgentToolResponse {
         snapshot: NativeCadContextSnapshot,
     },
     FeatureBatchProposal(NativeFeatureEditBatch),
+    ModelingPlanProposal { plan: super::FeaturePlan, graph: super::NativePlanGraph },
     Validation(NativeValidationReport),
 }
 
@@ -86,6 +90,20 @@ impl NativeAgentToolResponse {
                 "requires_user_approval": true,
                 "approved": proposal.is_approved(),
                 "applied": false,
+            }),
+            Self::ModelingPlanProposal { plan, graph } => serde_json::json!({
+                "kind": "native_modeling_plan_proposal",
+                "source_text": plan.request.source_text,
+                "request": plan.request,
+                "feature_steps": plan.feature_steps,
+                "estimated_volume_mm3": plan.volume_mm3,
+                "assumptions": plan.request.assumptions,
+                "dependency_graph": graph.nodes.iter().map(|node| serde_json::json!({
+                    "id": node.id, "operation": node.operation, "depends_on": node.depends_on
+                })).collect::<Vec<_>>(),
+                "requires_native_preview": true,
+                "requires_user_design_approval": true,
+                "applied": false
             }),
             Self::Validation(report) => serde_json::json!({
                 "kind": "native_occt_validation",
@@ -131,6 +149,20 @@ pub fn parse_native_agent_tool_call(
             } else {
                 Ok(NativeAgentToolRequest::ValidateNativeDocument)
             }
+        }
+        "propose_native_modeling_plan" => {
+            if object.len() != 1 || !object.contains_key("request_text") {
+                return Err("原生建模计划工具只接受 request_text 字段。".into());
+            }
+            let request_text = object["request_text"].as_str()
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| "request_text 必须是非空字符串。".to_string())?;
+            if request_text.len() > 12_000 {
+                return Err("request_text 超过 12,000 字节限制。".into());
+            }
+            Ok(NativeAgentToolRequest::ProposeNativeModelingPlan {
+                request_text: request_text.to_string()
+            })
         }
         "propose_feature_parameter_batch" => {
             if object.len() != 1 || !object.contains_key("changes") {
@@ -184,6 +216,13 @@ pub fn dispatch_native_agent_tool(
             let snapshot = NativeCadContextSnapshot::capture(session)?;
             let proposal = NativeFeatureEditBatch::new(&snapshot, changes)?;
             Ok(NativeAgentToolResponse::FeatureBatchProposal(proposal))
+        }
+        NativeAgentToolRequest::ProposeNativeModelingPlan { request_text } => {
+            let plan = super::plan_from_text_with_selection(&request_text, &[])
+                .map_err(|error| format!("RAi 原生建模计划解析失败：{error}"))?;
+            let graph = super::NativePlanGraph::from_request(&plan.request, &plan.selected_topology)
+                .map_err(|error| format!("原生 Feature 依赖图校验失败：{error}"))?;
+            Ok(NativeAgentToolResponse::ModelingPlanProposal { plan, graph })
         }
         NativeAgentToolRequest::ValidateNativeDocument => {
             Ok(NativeAgentToolResponse::Validation(validate_native_document(session)?))
