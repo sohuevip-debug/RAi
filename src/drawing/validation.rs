@@ -1,5 +1,5 @@
 //! Renderer-independent pre-release audit for native engineering drawings.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use super::{DrawingPlan, DrawingProblem, DrawingProblemCode, DrawingSpec, ProblemSeverity};
 use super::projection::{Curve2, ProjectionResult};
 
@@ -42,6 +42,7 @@ fn dimension_segments(d:&super::PlannedDimension)->[[[f64;2];2];3]{
  let p0=[a[0]+offset[0],a[1]+offset[1]];let p1=[b[0]+offset[0],b[1]+offset[1]];
  [[a,p0],[b,p1],[p0,p1]]
 }
+fn note_label_rect(y:f64,width:f64)->[f64;4]{[12.0,y-1.25,12.0+width,y+1.25]}
 
 /// Audit the full drawing before export/release. Checks revision identity,
 /// projection coverage, printable bounds, view overlap, unresolved dimensions,
@@ -156,12 +157,29 @@ pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proj
             }
             let left=(sheet.width_mm-160.0).max(12.0);
             let text=format!("NOTE {}: {}",n.id,n.text);
-            if text.chars().count() as f64*1.6>left-24.0||note_y>38.0 {
+            let note_width=text.chars().count() as f64*1.6;
+            let note_rect=note_label_rect(note_y,note_width);
+            if let Some(dimension_labels)=labels.get(sheet_number){
+                for (dimension_id,label_rect) in dimension_labels {
+                    if overlap(note_rect,*label_rect){
+                        out.push(issue(DrawingProblemCode::AnnotationCollision,Some(dimension_id),format!("dimension label overlaps note '{}' on sheet {}",n.id,sheet_number)));
+                    }
+                }
+            }
+            if note_width>left-24.0||note_y>38.0 {
                 out.push(issue(DrawingProblemCode::LayoutOverflow,Some(&n.id),format!("note exceeds reserved note band on sheet {sheet_number}")));
             }
             note_y+=4.5;
         }
     }
+    // Keep diagnostics stable and actionable: the same serialized leader can
+    // intersect several of another dimension's segments, but one pair should
+    // produce one collision finding rather than a flood of duplicates.
+    let mut collision_keys=BTreeSet::new();
+    out.retain(|problem|{
+        if problem.code!=DrawingProblemCode::AnnotationCollision{return true;}
+        collision_keys.insert((problem.item_id.clone(),problem.message.clone()))
+    });
     out
 }
 #[cfg(test)]mod tests{
@@ -175,6 +193,12 @@ pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proj
         assert_eq!(segments[1],[[10.0,0.0],[10.0,10.0]]);
         assert_eq!(segments[2],[[0.0,10.0],[10.0,10.0]]);
         assert!(segment_hits_rect([0.0,5.0],[20.0,5.0],[8.0,0.0,12.0,10.0]));
+    }
+    #[test]fn note_label_bounds_match_reserved_note_band(){
+        let note=note_label_rect(14.0,40.0);
+        assert_eq!(note,[12.0,12.75,52.0,15.25]);
+        assert!(overlap(note,[40.0,13.0,60.0,15.0]));
+        assert!(!overlap(note,[53.0,13.0,60.0,15.0]));
     }
     #[test]fn rejects_non_finite_annotation_points(){
         assert!(!finite_point([f64::NAN,12.0]));
