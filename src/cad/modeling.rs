@@ -3338,6 +3338,40 @@ impl NativeModelingSession {
         self.output_cache.borrow().get_solid(feature_id).cloned()
     }
 
+    /// Diagnose a Feature Tree selection against its currently cached source solid.
+    /// This is read-only: it never triggers recompute or guesses a replacement.
+    pub fn validate_topology_reference_binding(
+        &self,
+        owner_feature: &FeatureId,
+        reference: &TopologyReference,
+    ) -> Result<(), String> {
+        let is_bound = self.document.topology_reference_bindings_for_source(&reference.source_feature)
+            .iter()
+            .any(|(owner, candidate)| owner == owner_feature && candidate == reference);
+        if !is_bound {
+            return Err(format!(
+                "Topology selection is not stored by feature '{}'.",
+                owner_feature.0
+            ));
+        }
+        let source = self.cached_feature_solid(&reference.source_feature)
+            .ok_or_else(|| format!(
+                "Source feature '{}' has no cached OCCT solid; recompute before inspecting this selection.",
+                reference.source_feature.0
+            ))?;
+        match reference.kind {
+            TopologyReferenceKind::Edge => super::topology::resolve_edge_reference(
+                &reference.source_feature, &source, reference,
+            ).map(|_| ()).map_err(|error| format!("Edge reference is stale or ambiguous: {error:?}")),
+            TopologyReferenceKind::Face => super::topology::resolve_face_reference(
+                &reference.source_feature, &source, reference,
+            ).map(|_| ()).map_err(|error| format!("Face reference is stale or ambiguous: {error:?}")),
+            TopologyReferenceKind::Vertex => Err(
+                "Vertex references are not yet resolvable: OCCT vertex naming/history support is required.".into()
+            ),
+        }
+    }
+
     pub fn remap_topology_references_through_history(
         &mut self,
         source_feature: &FeatureId,
