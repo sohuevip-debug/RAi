@@ -494,7 +494,6 @@ impl NativeModelingSession {
                 }
                 if previous == affected.len() { break; }
             }
-            let affected_for_history = affected.clone();
             for id in affected {
                 if let Some(node) = self.document.features.get_mut(&id) {
                     if node.suppressed {
@@ -1184,7 +1183,6 @@ impl NativeModelingSession {
                     .definition = definition.clone();
                 impacted_features.extend(self.document.mark_dirty_from(feature_id).map_err(|error| error.to_string())?);
             }
-            let affected_for_history = impacted_features.clone();
             self.document.revision = self.document.revision.checked_add(1)
                 .ok_or_else(|| "文档 revision 溢出，拒绝提交特征定义编辑。".to_owned())?;
             self.document.validate().map_err(|error| error.to_string())?;
