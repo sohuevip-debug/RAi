@@ -157,7 +157,9 @@ pub fn write_drawing_svg_sheets(
     spec:&DrawingSpec,plan:&DrawingPlan,projections:&[ProjectionResult],options:super::svg::SvgExportOptions,
 )->Result<Vec<(u8,String)>,String>{
     let mut outputs=Vec::with_capacity(plan.sheets.len());
-    for sheet in &plan.sheets{
+    let mut sheets:Vec<_>=plan.sheets.iter().collect();
+    sheets.sort_by_key(|sheet|sheet.number);
+    for sheet in sheets{
         outputs.push((sheet.number,write_sheet_svg(spec,plan,projections,sheet.number,options)?));
     }
     if outputs.is_empty(){return Err("drawing plan contains no sheets".into());}
