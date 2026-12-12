@@ -456,7 +456,7 @@ impl CadDocument {
         let ordered = self.topological_order().map_err(|message| CadDocumentError {
             code: "FEATURE_GRAPH_CYCLE", message,
         })?;
-        let mut active = Vec::new();
+        let mut ordered_features = Vec::new();
         let mut skipped_suppressed = Vec::new();
         for id in ordered {
             let feature = &self.features[&id];
@@ -474,9 +474,9 @@ impl CadDocument {
             }
             // Suppressed solid operations remain in evaluation order as
             // pass-through nodes so downstream features keep stable references.
-            active.push(id);
+            ordered_features.push(id);
         }
-        Ok(RecomputePlan { ordered_features: active, skipped_suppressed })
+        Ok(RecomputePlan { ordered_features, skipped_suppressed })
     }
 
     /// Build a dependency-closed partial recompute scope for one changed feature.
@@ -825,7 +825,7 @@ mod tests {
         document.features.insert(FeatureId::new("profile-a"), sketch_node("profile-a", &body));
         document.features.insert(FeatureId::new("profile-b"), sketch_node("profile-b", &body));
         document.features.insert(FeatureId::new("extrude-a"), extrude_node("extrude-a", &body, "base-sketch"));
-        let mut suppressed = FeatureNode {
+        let suppressed = FeatureNode {
             id: FeatureId::new("pocket-suppressed"),
             body: body.clone(),
             name: "Suppressed Pocket".into(),
@@ -840,7 +840,6 @@ mod tests {
             state: FeatureState::Suppressed,
             last_error: None,
         };
-        suppressed.suppressed = true;
         document.features.insert(suppressed.id.clone(), suppressed);
         document.features.insert(FeatureId::new("pocket-downstream"), FeatureNode {
             id: FeatureId::new("pocket-downstream"),
