@@ -335,7 +335,7 @@ impl DrawingSpec {
             }
             if matches!(dimension.kind, DimensionKind::Radius | DimensionKind::Diameter)
                 && (dimension.references.len() != 1
-                    || dimension.references.first().is_none_or(|reference| reference.kind != crate::cad::TopologyReferenceKind::Face)) {
+                    || dimension.references.first().map_or(true, |reference| reference.kind != crate::cad::TopologyReferenceKind::Face)) {
                 problems.push(DrawingProblem::error(DrawingProblemCode::InvalidReferenceCount, Some(&dimension.id),
                     "Radius/diameter dimensions require exactly one persistent OCCT face reference."));
             }
