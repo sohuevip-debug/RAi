@@ -609,7 +609,7 @@ mod tests {
         assert_eq!(values["depth"].value, 10.0);
         assert_eq!(values["depth"].dimension, super::super::expression::Dimension::Length);
         document.parameters.insert("depth_plus".into(), "wall + 2 mm".into());
-        assert_eq!(document.resolved_parameters().unwrap()["depth_plus"].value, 22.0);
+        assert_eq!(document.resolved_parameter_quantities().unwrap()["depth_plus"].value, 22.0);
         assert!(document.validate().is_ok());
     }
 
