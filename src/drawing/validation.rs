@@ -29,7 +29,7 @@ fn overlap(a:[f64;4],b:[f64;4])->bool{a[0]<b[2]-EPS&&b[0]<a[2]-EPS&&a[1]<b[3]-EP
 /// uses a conservative 1.5 mm per Unicode scalar estimate; final font metrics
 /// remain the renderer's responsibility.
 pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[ProjectionResult])->Vec<DrawingProblem>{
-    let mut out=spec.validate_for_model(&plan.model_document_id,plan.model_revision);
+    let mut out=spec.validate_for_model(&plan.model_document_id,plan.model_revision);\n    if !plan.is_complete(){out.push(issue(DrawingProblemCode::LayoutOverflow,Some(&spec.id),"drawing plan is incomplete"));}
     if spec.id!=plan.drawing_id||spec.model_document_id!=plan.model_document_id||spec.model_revision!=plan.model_revision{
         out.push(issue(DrawingProblemCode::WrongModel,Some(&spec.id),"drawing specification and plan identity/revision do not match"));return out;
     }
@@ -68,7 +68,7 @@ pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proj
             ||d.anchor_mm[0]<10.0||d.anchor_mm[0]>s.width_mm-10.0||d.anchor_mm[1]<10.0||d.anchor_mm[1]>s.height_mm-10.0;
         if invalid{out.push(issue(DrawingProblemCode.LayoutOverflow,Some(&d.dimension_id),"dimension witness or anchor lies outside printable sheet"));continue;}
         let width=(d.formatted_text.chars().count().max(1) as f64*1.5).max(4.0);
-        let cx=(pts[0][0]+pts[1][0])/2.0;let cy=(pts[0][1]+pts[1][1])/2.0;
+        let cx=d.anchor_mm[0];let cy=d.anchor_mm[1];
         let label=[cx-width/2.0,cy-1.5,cx+width/2.0,cy+1.5];labels.entry(d.sheet_number).or_default().push((d.dimension_id.clone(),label));
         let tx=(s.width_mm-160.0).max(12.0);
         if overlap(label,[tx,10.0,tx+150.0,38.0]){out.push(issue(DrawingProblemCode.AnnotationCollision,Some(&d.dimension_id),"dimension label collides with title block"));}
