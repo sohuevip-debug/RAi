@@ -1210,4 +1210,25 @@ mod tests {
             Ok(NativeAgentToolResponse::TopologyModifierProposal(proposal)) if !proposal.is_approved()));
     }
 
+    #[test]
+    fn counterbore_tool_accepts_only_a_single_circle_sketch_operation_shape() {
+        let schema: serde_json::Value = serde_json::from_str(
+            native_agent_tool_schema("propose_sketch_solid_feature").unwrap()
+        ).unwrap();
+        assert!(schema["properties"]["operation"]["enum"].as_array().unwrap()
+            .iter().any(|value| value == "counterbore"));
+        let request = parse_native_agent_tool_call(
+            "propose_sketch_solid_feature",
+            r#"{"body_id":"body-main","sketch_feature_id":"counterbore-circle","operation":"counterbore","value":3.0,"symmetric":false,"axis_origin":null,"axis_direction":null,"local_axis_origin":null,"local_axis_direction":null,"pocket_extent":null}"#,
+        ).unwrap();
+        assert!(matches!(request, NativeAgentToolRequest::ProposeSketchSolidFeature {
+            operation, value: 3.0, symmetric: false, axis: None, pocket_extent: None, ..
+        } if operation == "counterbore"));
+        assert!(parse_native_agent_tool_call(
+            "propose_sketch_solid_feature",
+            r#"{"body_id":"body-main","sketch_feature_id":"counterbore-circle","operation":"counterbore","value":3.0,"symmetric":false,"axis_origin":null,"axis_direction":null,"local_axis_origin":null,"local_axis_direction":null,"pocket_extent":"blind"}"#,
+        ).is_err());
+    }
+
+
 }
