@@ -99,6 +99,14 @@ impl NativeAgentBrief {
             };
             lines.push(format!("SKETCH {} {}", sketch.feature_id, solver));
         }
+        for plane in &snapshot.datum_planes {
+            lines.push(format!(
+                "DATUM_PLANE {} name={:?} origin_mm={:?} u_axis={:?} v_axis={:?} parent={} offset_mm={:?} rotation_deg={:?}",
+                plane.id, plane.name, plane.origin_mm, plane.u_axis, plane.v_axis,
+                plane.attachment_parent.as_deref().unwrap_or("none"),
+                plane.attachment_offset_mm, plane.attachment_rotation_degrees
+            ));
+        }
         for (name, expression) in &snapshot.named_parameters {
             lines.push(format!("PARAM {} = {}", name, expression));
         }
