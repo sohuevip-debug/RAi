@@ -836,14 +836,14 @@ impl NativeSketchSolidProposal {
                     .ok_or("Countersink 当前 Hole Tip 不存在。")?;
                 let (hole_plane, hole_center, hole_diameter, hole_depth) = match &hole.definition {
                     FeatureDefinition::Hole {
-                        plane, center,
-                        diameter: crate::cad::ParameterValue::Scalar { value: diameter, unit: crate::cad::ParameterUnit::Millimeter },
-                        depth: crate::cad::ParameterValue::Scalar { value: depth, unit: crate::cad::ParameterUnit::Millimeter },
+                        plane, center, diameter, depth,
                         extent: crate::cad::PocketExtent::Blind,
                         ..
-                    } => (plane, center, *diameter, *depth),
-                    _ => return Err("Countersink 必须直接关联当前 Body Tip 上已求值的 Blind Hole。".into()),
+                    } => (plane, center, diameter, depth),
+                    _ => return Err("Countersink 必须直接关联当前 Body Tip 上的 Blind Hole。".into()),
                 };
+                hole_diameter.validate_positive("底孔直径")?;
+                hole_depth.validate_positive("底孔深度")?;
                 let FeatureDefinition::Sketch { sketch } = &node.definition else { unreachable!() };
                 if sketch.entities.len() != 1 {
                     return Err("Countersink 直径输入草图必须且只能包含一个圆。".into());
@@ -862,16 +862,21 @@ impl NativeSketchSolidProposal {
                 if &sketch.plane != hole_plane || center != *hole_center {
                     return Err("Countersink 大端圆必须与关联 Hole 使用相同平面和中心。".into());
                 }
-                if radius_mm * 2.0 <= hole_diameter + 1.0e-9 {
-                    return Err("Countersink 大端直径必须大于底孔直径。".into());
-                }
                 if !(60.0..=120.0).contains(&value) {
                     return Err("Countersink 全角必须在 60°–120°。".into());
                 }
-                let cone_depth = (radius_mm * 2.0 - hole_diameter) * 0.5
-                    / (value.to_radians() * 0.5).tan();
-                if !cone_depth.is_finite() || cone_depth >= hole_depth - 1.0e-9 {
-                    return Err("Countersink 锥深必须小于关联 Blind Hole 的深度。".into());
+                if let (
+                    crate::cad::ParameterValue::Scalar { value: hole_diameter, unit: crate::cad::ParameterUnit::Millimeter },
+                    crate::cad::ParameterValue::Scalar { value: hole_depth, unit: crate::cad::ParameterUnit::Millimeter },
+                ) = (hole_diameter, hole_depth) {
+                    if radius_mm * 2.0 <= *hole_diameter + 1.0e-9 {
+                        return Err("Countersink 大端直径必须大于底孔直径。".into());
+                    }
+                    let cone_depth = (radius_mm * 2.0 - *hole_diameter) * 0.5
+                        / (value.to_radians() * 0.5).tan();
+                    if !cone_depth.is_finite() || cone_depth >= *hole_depth - 1.0e-9 {
+                        return Err("Countersink 锥深必须小于关联 Blind Hole 的深度。".into());
+                    }
                 }
             }
             "counterbore" => {
