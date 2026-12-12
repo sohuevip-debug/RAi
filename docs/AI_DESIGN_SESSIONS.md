@@ -149,3 +149,6 @@ The agent layer now exposes a closed tool catalog through `src/ai/agent_protocol
 Each tool has a strict JSON Schema with unknown properties rejected. The dispatcher accepts typed requests after provider-side JSON parsing/schema validation; it has no provider SDK dependency. The catalog is deliberately closed and does not expose shell, filesystem, arbitrary document mutation, raw B-Rep input, or a generic code-execution tool.
 
 **Safety boundary:** dispatching a batch only creates a proposal. The application must present the diff/impact and obtain explicit user approval before calling the proposal's native apply method. The proposal itself rechecks document ID and revision. Validation is read-only and establishes geometric integrity only, not engineering fitness or standards compliance. This protocol is an in-process integration seam; network transport, provider credentials, conversation orchestration, and UI approval wiring remain separate work.
+
+
+The protocol also provides `parse_native_agent_tool_call(name, arguments_json)`, which independently validates untrusted provider payloads at runtime rather than relying on advertised JSON Schema alone. It rejects unknown tool names, extra properties, malformed types, empty edits, and unsupported feature fields before a typed request can reach the native model adapter.
