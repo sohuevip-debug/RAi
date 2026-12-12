@@ -122,7 +122,7 @@ impl CadDocument {
 
     /// Evaluate named parameters in dependency order. Forward references are
     /// supported; unresolved references and cycles fail deterministically.
-    pub fn resolved_parameters(&self) -> Result<BTreeMap<String, super::expression::ExpressionQuantity>, String> {
+    pub fn resolved_parameter_quantities(&self) -> Result<BTreeMap<String, super::expression::ExpressionQuantity>, String> {
         let mut pending = self.parameters.clone();
         let mut resolved = BTreeMap::new();
         while !pending.is_empty() {
@@ -142,6 +142,14 @@ impl CadDocument {
             }
         }
         Ok(resolved)
+    }
+
+    /// Backwards-compatible value-only projection of named parameters.
+    /// New modeling code should use resolved_parameter_quantities() to preserve units.
+    pub fn resolved_parameters(&self) -> Result<BTreeMap<String, f64>, String> {
+        Ok(self.resolved_parameter_quantities()?.into_iter()
+            .map(|(name, quantity)| (name, quantity.value))
+            .collect())
     }
 
     /// Resolve a Datum Plane through its attachment chain into a world-space frame.
@@ -211,7 +219,7 @@ impl CadDocument {
                 return Err(fail("PARAMETER_EXPRESSION_EMPTY", format!("Parameter '{}' has an empty expression.", name)));
             }
         }
-        self.resolved_parameters().map_err(|message| fail("PARAMETER_EXPRESSION_INVALID", message))?;
+        self.resolved_parameter_quantities().map_err(|message| fail("PARAMETER_EXPRESSION_INVALID", message))?;
         for (id, plane) in &self.datum_planes {
             if id != &plane.id {
                 return Err(fail("DATUM_PLANE_ID_MISMATCH", format!("Datum Plane map key '{}' does not match its ID '{}'.", id, plane.id)));
@@ -595,7 +603,7 @@ mod tests {
         let mut document = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
         document.parameters.insert("wall".into(), "2 cm".into());
         document.parameters.insert("depth".into(), "wall / 2".into());
-        let values = document.resolved_parameters().unwrap();
+        let values = document.resolved_parameter_quantities().unwrap();
         assert_eq!(values["wall"].value, 20.0);
         assert_eq!(values["wall"].dimension, super::super::expression::Dimension::Length);
         assert_eq!(values["depth"].value, 10.0);
