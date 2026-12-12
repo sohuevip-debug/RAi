@@ -274,6 +274,23 @@ mod tests {
     use super::super::projection::{Curve2, Point3};
 
     #[test]
+    fn standard_view_batch_produces_six_revision_bound_views() {
+        let solid = cadrum::Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(10.0));
+        let views = OcctHlrView::compute_standard_views(
+            &solid, "model-a", 9,
+            Point3 { x: 0.0, y: 0.0, z: 0.0 }, 1.0e-6,
+        ).expect("all six standard OCCT views should compute");
+        assert_eq!(views.len(), 6);
+        let ids = views.iter().map(|view| view.view_id.as_str()).collect::<Vec<_>>();
+        assert_eq!(ids, vec!["front", "top", "right", "left", "bottom", "isometric"]);
+        assert!(views.iter().all(|view| {
+            view.model_document_id == "model-a"
+                && view.model_revision == 9
+                && view.validate_for_model("model-a", 9, &view.view_id).is_empty()
+        }));
+    }
+
+    #[test]
     fn exact_occt_section_transfers_to_section_projection() {
         let solid = cadrum::Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(10.0));
         let frame = ProjectionFrame {
