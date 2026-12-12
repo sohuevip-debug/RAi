@@ -6266,7 +6266,6 @@ impl eframe::App for RaiApp {
                                     | cad::FeatureDefinition::Countersink { .. }
                                     | cad::FeatureDefinition::LinearPocketPattern { .. }
                                     | cad::FeatureDefinition::CircularPocketPattern { .. }
-                                    | cad::FeatureDefinition::Boolean { .. }
                                     | cad::FeatureDefinition::Fillet { .. }
                                     | cad::FeatureDefinition::Chamfer { .. }
                                     | cad::FeatureDefinition::Shell { .. }
