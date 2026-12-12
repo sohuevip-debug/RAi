@@ -293,7 +293,7 @@ and it does not infer constraints automatically. This geometry-edit tool targets
 
 The `propose_create_sketch` tool creates a new Sketch Feature on an existing
 native Body. It requires a real Body ID from model inspection, a unique Feature
-ID, a name, and an explicit global XY/YZ/ZX datum plane. Geometry is parsed by
+ID, a name, and either a global XY/YZ/ZX plane or an existing document-owned Datum Plane ID (`datum:<id>`). Datum-backed proposals are solved in the resolved world frame but persist the stable plane reference, so changing the Datum Plane can drive downstream recompute. Geometry is parsed by
 the same strict point/line/circle/arc parser used for edits to existing sketches.
 
 RAi validates and solves the candidate definition before it can be approved.
