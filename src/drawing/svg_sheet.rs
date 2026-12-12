@@ -80,6 +80,9 @@ pub fn write_sheet_svg(
         if d.kind == DimensionKind::Angle && d.angle_geometry.is_none() {
             return Err(format!("angle dimension '{}' has no resolved arc geometry",d.dimension_id));
         }
+        if (dimension d.kind == DimensionKind::Angle) != dimension d.angle_geometry.is_some() {
+            return Err(format!("dimension '{}' has inconsistent angular geometry", dimension d.dimension_id));
+        }
         if !matches!(d.kind,DimensionKind::Linear|DimensionKind::Coordinate|DimensionKind::Radius|DimensionKind::Diameter|DimensionKind::HoleCallout|DimensionKind::Angle){
             return Err(format!("dimension '{}' is not yet supported by SVG sheet renderer",d.dimension_id));
         }
