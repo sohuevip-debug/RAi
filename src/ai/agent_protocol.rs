@@ -483,7 +483,7 @@ pub fn parse_native_agent_tool_call(
                     .ok_or_else(|| format!("changes[{}].feature_id 必须是非空字符串。", index))?;
                 let field = entry["field"].as_str()
                     .ok_or_else(|| format!("changes[{}].field 必须是字符串。", index))?;
-                if !matches!(field, "distance" | "angle" | "depth" | "spacing" | "radius" | "thickness") {
+                if !matches!(field, "distance" | "angle" | "depth" | "diameter" | "spacing" | "radius" | "thickness") {
                     return Err(format!("changes[{}].field '{}' 不在允许列表中。", index, field));
                 }
                 let expression = entry["expression"].as_str()
