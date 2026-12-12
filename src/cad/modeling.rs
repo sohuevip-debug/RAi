@@ -912,6 +912,7 @@ impl NativeModelingSession {
         datum_plane_id: &str,
         edit: impl FnOnce(&mut CadDocument) -> Result<(), String>,
     ) -> Result<(), String> {
+        let cache_before = self.output_cache.borrow().clone();
         let before = self.document.clone();
         let result = (|| {
             edit(&mut self.document)?;
@@ -950,7 +951,7 @@ impl NativeModelingSession {
             }
             Err(error) => {
                 self.document = before;
-                self.output_cache.borrow_mut().clear();
+                *self.output_cache.borrow_mut() = cache_before;
                 Err(error)
             }
         }
@@ -977,6 +978,7 @@ impl NativeModelingSession {
             return Err(format!("Body '{}' 的特征 ID 与现有文档冲突。", body_id.0));
         }
         let sketch = polygon_sketch(&points)?;
+        let cache_before = self.output_cache.borrow().clone();
         let before = self.document.clone();
         let result = (|| {
             self.document.bodies.insert(body_id.clone(), Body {
@@ -1011,7 +1013,7 @@ impl NativeModelingSession {
             }
             Err(error) => {
                 self.document = before;
-                self.output_cache.borrow_mut().clear();
+                *self.output_cache.borrow_mut() = cache_before;
                 Err(error)
             }
         }
@@ -1035,6 +1037,7 @@ impl NativeModelingSession {
         if self.document.features.contains_key(&sketch_id) || self.document.features.contains_key(&extrude_id) {
             return Err(format!("Body '{}' 的特征 ID 与现有文档冲突。", body_id.0));
         }
+        let cache_before = self.output_cache.borrow().clone();
         let before = self.document.clone();
         let result = (|| {
             self.document.bodies.insert(body_id.clone(), Body {
@@ -1071,7 +1074,7 @@ impl NativeModelingSession {
             }
             Err(error) => {
                 self.document = before;
-                self.output_cache.borrow_mut().clear();
+                *self.output_cache.borrow_mut() = cache_before;
                 Err(error)
             }
         }
@@ -1200,6 +1203,7 @@ impl NativeModelingSession {
         if self.document.features.contains_key(&feature_id) {
             return Err(format!("Feature ID '{}' 已存在。", feature_id.0));
         }
+        let cache_before = self.output_cache.borrow().clone();
         let before = self.document.clone();
         let result = (|| {
             self.document.features.insert(feature_id.clone(), FeatureNode {
@@ -1222,7 +1226,7 @@ impl NativeModelingSession {
             }
             Err(error) => {
                 self.document = before;
-                self.output_cache.borrow_mut().clear();
+                *self.output_cache.borrow_mut() = cache_before;
                 Err(error)
             }
         }
@@ -1258,6 +1262,7 @@ impl NativeModelingSession {
             depth: ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter },
             extent, termination_face,
         };
+        let cache_before = self.output_cache.borrow().clone();
         let before = self.document.clone();
         let result = (|| {
             self.document.features.insert(sketch_id, sketch_node);
@@ -1272,7 +1277,7 @@ impl NativeModelingSession {
             }
             Err(error) => {
                 self.document = before;
-                self.output_cache.borrow_mut().clear();
+                *self.output_cache.borrow_mut() = cache_before;
                 Err(error)
             }
         }
@@ -1822,6 +1827,7 @@ impl NativeModelingSession {
             return Err(format!("Body '{}' 已有实体特征；Extrude 只能作为首个实体特征。", body_id.0));
         }
         let extrude_id = self.next_pocket_feature_id(&format!("{}-extrude", body_id.0));
+        let cache_before = self.output_cache.borrow().clone();
         let before = self.document.clone();
         let result = (|| {
             self.document.features.insert(extrude_id.clone(), FeatureNode {
@@ -1855,7 +1861,7 @@ impl NativeModelingSession {
             }
             Err(error) => {
                 self.document = before;
-                self.output_cache.borrow_mut().clear();
+                *self.output_cache.borrow_mut() = cache_before;
                 Err(error)
             }
         }
@@ -1879,6 +1885,7 @@ impl NativeModelingSession {
         }
         let sketch_id = self.next_pocket_feature_id(&format!("{}-revolve-sketch", body_id.0));
         let revolve_id = self.next_pocket_feature_id(&format!("{}-revolve", body_id.0));
+        let cache_before = self.output_cache.borrow().clone();
         let before = self.document.clone();
         let result = (|| {
             self.document.features.insert(sketch_id.clone(), FeatureNode {
@@ -1914,7 +1921,7 @@ impl NativeModelingSession {
             }
             Err(error) => {
                 self.document = before;
-                self.output_cache.borrow_mut().clear();
+                *self.output_cache.borrow_mut() = cache_before;
                 Err(error)
             }
         }
@@ -1947,6 +1954,7 @@ impl NativeModelingSession {
             return Err(format!("Body '{}' 已有实体特征；Revolve 只能作为首个实体特征。", body_id.0));
         }
         let revolve_id = self.next_pocket_feature_id(&format!("{}-revolve", body_id.0));
+        let cache_before = self.output_cache.borrow().clone();
         let before = self.document.clone();
         let result = (|| {
             self.document.features.insert(revolve_id.clone(), FeatureNode {
@@ -1980,7 +1988,7 @@ impl NativeModelingSession {
             }
             Err(error) => {
                 self.document = before;
-                self.output_cache.borrow_mut().clear();
+                *self.output_cache.borrow_mut() = cache_before;
                 Err(error)
             }
         }
@@ -2115,6 +2123,7 @@ impl NativeModelingSession {
             self.next_pocket_feature_id(&format!("{}-loft-section-{}", body_id.0, index + 1))
         }).collect();
         let loft_id = self.next_pocket_feature_id(&format!("{}-loft", body_id.0));
+        let cache_before = self.output_cache.borrow().clone();
         let before = self.document.clone();
         let result = (|| {
             for (index, (id, sketch)) in section_ids.iter().cloned().zip(sections).enumerate() {
@@ -2147,7 +2156,7 @@ impl NativeModelingSession {
             }
             Err(error) => {
                 self.document = before;
-                self.output_cache.borrow_mut().clear();
+                *self.output_cache.borrow_mut() = cache_before;
                 Err(error)
             }
         }
@@ -2302,6 +2311,7 @@ impl NativeModelingSession {
         let profile_id = self.next_pocket_feature_id(&format!("{}-sweep-profile", body_id.0));
         let path_id = self.next_pocket_feature_id(&format!("{}-sweep-path", body_id.0));
         let sweep_id = self.next_pocket_feature_id(&format!("{}-sweep", body_id.0));
+        let cache_before = self.output_cache.borrow().clone();
         let before = self.document.clone();
         let result = (|| {
             for (id, name, sketch) in [
@@ -2337,7 +2347,7 @@ impl NativeModelingSession {
             }
             Err(error) => {
                 self.document = before;
-                self.output_cache.borrow_mut().clear();
+                *self.output_cache.borrow_mut() = cache_before;
                 Err(error)
             }
         }
@@ -2680,6 +2690,7 @@ impl NativeModelingSession {
         }
         let sketch_id = self.next_pocket_feature_id(&format!("{}-linear-pattern-sketch", body_id.0));
         let pattern_id = self.next_pocket_feature_id(&format!("{}-linear-pattern", body_id.0));
+        let cache_before = self.output_cache.borrow().clone();
         let before = self.document.clone();
         let result = (|| {
             self.document.features.insert(sketch_id.clone(), FeatureNode {
@@ -2705,7 +2716,7 @@ impl NativeModelingSession {
         })();
         match result {
             Ok(solid) => { self.undo.push(before); self.redo.clear(); self.active_body_id = Some(body_id.clone()); Ok(solid) }
-            Err(error) => { self.document = before; self.output_cache.borrow_mut().clear(); Err(error) }
+            Err(error) => { self.document = before; *self.output_cache.borrow_mut() = cache_before; Err(error) }
         }
     }
 
@@ -2728,6 +2739,7 @@ impl NativeModelingSession {
         }
         let sketch_id = self.next_pocket_feature_id(&format!("{}-circular-pattern-sketch", body_id.0));
         let pattern_id = self.next_pocket_feature_id(&format!("{}-circular-pattern", body_id.0));
+        let cache_before = self.output_cache.borrow().clone();
         let before = self.document.clone();
         let result = (|| {
             self.document.features.insert(sketch_id.clone(), FeatureNode {
@@ -2751,7 +2763,7 @@ impl NativeModelingSession {
         })();
         match result {
             Ok(solid) => { self.undo.push(before); self.redo.clear(); self.active_body_id = Some(body_id.clone()); Ok(solid) }
-            Err(error) => { self.document = before; self.output_cache.borrow_mut().clear(); Err(error) }
+            Err(error) => { self.document = before; *self.output_cache.borrow_mut() = cache_before; Err(error) }
         }
     }
 
@@ -3687,6 +3699,7 @@ impl NativeModelingSession {
         removal_order.extend(original_plan.skipped_suppressed.iter().cloned());
         removal_order.retain(|id| impacted.contains(id));
         removal_order.reverse();
+        let cache_before = self.output_cache.borrow().clone();
         let before = self.document.clone();
         let result = (|| {
             for id in &removal_order { self.document.features.remove(id); }
@@ -3728,7 +3741,7 @@ impl NativeModelingSession {
             }
             Err(error) => {
                 self.document = before;
-                self.output_cache.borrow_mut().clear();
+                *self.output_cache.borrow_mut() = cache_before;
                 Err(error)
             }
         }
