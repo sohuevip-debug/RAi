@@ -77,6 +77,13 @@ fn nurbs_points(curve:&Curve2,tolerance:f64)->Result<Vec<[f64;2]>,String>{
     for (k,m) in knots.iter().zip(multiplicities) {
         for _ in 0..*m { expanded.push(*k); }
     }
+    if expanded.len()!=poles.len()+*degree as usize+1 {
+        return Err("NURBS expanded knot vector has an invalid length".into());
+    }
+    let n=poles.len()-1;
+    if *first < expanded[*degree as usize]-1.0e-12 || *last > expanded[n+1]+1.0e-12 {
+        return Err("NURBS trim interval lies outside the active knot domain".into());
+    }
     let effective_weights=if *rational {weights.to_vec()} else {Vec::new()};
     let eval=|t:f64| {
         let u=if *reversed {*last-t*(*last-*first)}else{*first+t*(*last-*first)};
