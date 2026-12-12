@@ -3690,10 +3690,6 @@ impl NativeModelingSession {
         if node.suppressed == suppressed {
             return self.current_body_solids();
         }
-        if self.document.topology_reference_bindings_for_source(feature_id)
-            .iter().any(|(owner, _)| owner != feature_id) {
-            return Err("该特征存在下游持久拓扑引用；当前抑制/恢复事务尚无可组合的反向 OCCT 历史，拒绝破坏引用。".into());
-        }
         let predecessor = node.definition.suppressed_solid_predecessor()
             .cloned()
             .ok_or_else(|| "该特征没有可安全旁路的前序实体输入，暂不支持抑制。".to_owned())?;
@@ -3704,21 +3700,58 @@ impl NativeModelingSession {
         {
             return Err("前序依赖不是可用的实体特征，拒绝抑制。".into());
         }
-        // Keep Body Tip and every downstream dependency unchanged. The evaluator
-        // emits the predecessor solid as this node's output while suppressed.
+        let has_downstream_bindings = self.document.topology_reference_bindings_for_source(feature_id)
+            .iter().any(|(owner, _)| owner != feature_id);
+        let old_output = if has_downstream_bindings {
+            Some(self.cached_feature_solid_shallow(feature_id).ok_or_else(|| format!(
+                "特征 '{}' 存在下游拓扑引用，但缺少修改前的 OCCT Solid 缓存；拒绝抑制/恢复。", feature_id.0
+            ))?)
+        } else { None };
 
         let before = self.document.clone();
-        // Geometry recompute is transactional too: a rejected restore must
-        // not discard the last known-good OCCT outputs for the suppressed model.
+        // Geometry and reference migration are one transaction: a failed history
+        // mapping must restore both the document and the exact cached OCCT outputs.
         let cache_before = self.output_cache.borrow().clone();
         let result = (|| {
             self.document.features.get_mut(feature_id)
                 .ok_or_else(|| format!("找不到特征：{}", feature_id.0))?
                 .suppressed = suppressed;
-            // Body Tip remains the terminal feature; suppressed nodes are
-            // represented as pass-through outputs in the evaluator.
-            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.revision = self.document.revision.checked_add(1)
+                .ok_or_else(|| "文档 revision 溢出，拒绝抑制/恢复。".to_owned())?;
             self.document.validate().map_err(|error| error.to_string())?;
+
+            if let Some(old_output) = old_output.as_ref() {
+                // Recompute only this node first. Rebuilding downstream features
+                // before rebinding would try to resolve their old tokens on new geometry.
+                {
+                    let mut cache = self.output_cache.borrow_mut();
+                    super::evaluator::recompute_feature_output_with_cache(&self.document, feature_id, &mut cache)?;
+                }
+                let new_output = self.cached_feature_solid_shallow(feature_id).ok_or_else(|| format!(
+                    "特征 '{}' 抑制/恢复后没有产生 OCCT Solid。", feature_id.0
+                ))?;
+                let references_by_name: std::collections::BTreeMap<_, _> = self.document
+                    .topology_reference_bindings_for_source(feature_id)
+                    .into_iter()
+                    .filter(|(owner, _)| owner != feature_id)
+                    .map(|(_, reference)| (reference.persistent_name.clone(), reference))
+                    .collect();
+                if !references_by_name.is_empty() {
+                    let references: Vec<_> = references_by_name.into_values().collect();
+                    let replacements = if suppressed {
+                        super::topology::transfer_topology_references_to_predecessor(
+                            feature_id, old_output, &new_output, &references,
+                        )?
+                    } else {
+                        super::topology::transfer_topology_references_from_predecessor(
+                            feature_id, old_output, &new_output, &references,
+                        )?
+                    };
+                    self.document.remap_topology_references(feature_id, feature_id, &replacements)
+                        .map_err(|error| error.to_string())?;
+                }
+            }
+
             let solids = self.rebuild_current_body_solids()?;
             self.mark_recomputed_features()?;
             Ok(solids)
