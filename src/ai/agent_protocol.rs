@@ -1049,4 +1049,45 @@ mod tests {
         assert!(session.document.bodies[&body].tip.is_none());
     }
 
+
+    #[test]
+    fn create_sketch_tool_accepts_existing_datum_plane_reference() {
+        let mut session = NativeModelingSession::new();
+        let body = session.create_body("agent-datum-body", "Agent Datum Body").unwrap();
+        session.create_datum_plane(crate::cad::DatumPlane {
+            id: "agent-offset-plane".into(),
+            name: "Agent Offset Plane".into(),
+            origin: [0.0, 0.0, 40.0],
+            u_axis: [1.0, 0.0, 0.0],
+            v_axis: [0.0, 1.0, 0.0],
+        }).unwrap();
+        let arguments = serde_json::json!({
+            "body_id": body.0,
+            "feature_id": "agent-datum-sketch",
+            "name": "Datum Profile",
+            "plane": "datum:agent-offset-plane",
+            "entities": [{
+                "id": "origin",
+                "kind": "point",
+                "point": [0.0, 0.0],
+                "start": null,
+                "end": null,
+                "center": null,
+                "radius": null,
+                "start_angle": null,
+                "end_angle": null
+            }]
+        }).to_string();
+        let request = parse_native_agent_tool_call("propose_create_sketch", &arguments).unwrap();
+        let response = dispatch_native_agent_tool(&session, request).unwrap();
+        match response {
+            NativeAgentToolResponse::SketchCreationProposal(proposal) => {
+                assert!(!proposal.is_approved());
+                assert!(matches!(&proposal.sketch.plane,
+                    crate::cad::SketchPlane::Datum(id) if id == "agent-offset-plane"));
+            }
+            other => panic!("unexpected response: {other:?}"),
+        }
+    }
+
 }
