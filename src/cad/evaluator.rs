@@ -1515,6 +1515,7 @@ mod tests {
         let body_id = BodyId::new("body-cache");
         let sketch_id = FeatureId::new("sketch-cache");
         let extrude_id = FeatureId::new("extrude-cache");
+        let orphan_sketch_id = FeatureId::new("orphan-sketch-cache");
         let sketch = SketchDefinition {
             plane: SketchPlane::GlobalXy,
             entities: vec![
@@ -1534,6 +1535,20 @@ mod tests {
             definition: FeatureDefinition::Sketch { sketch },
             suppressed: false, state: FeatureState::UpToDate, last_error: None,
         });
+        document.features.insert(orphan_sketch_id.clone(), FeatureNode {
+            id: orphan_sketch_id.clone(), body: BodyId::new("body-cache"), name: "Unconsumed sketch".into(),
+            definition: FeatureDefinition::Sketch { sketch: SketchDefinition {
+                plane: SketchPlane::GlobalXy,
+                entities: vec![
+                    SketchEntity { id: "a".into(), geometry: SketchEntityGeometry::Line { start: [30.0, 0.0], end: [40.0, 0.0] } },
+                    SketchEntity { id: "b".into(), geometry: SketchEntityGeometry::Line { start: [40.0, 0.0], end: [40.0, 8.0] } },
+                    SketchEntity { id: "c".into(), geometry: SketchEntityGeometry::Line { start: [40.0, 8.0], end: [30.0, 8.0] } },
+                    SketchEntity { id: "d".into(), geometry: SketchEntityGeometry::Line { start: [30.0, 8.0], end: [30.0, 0.0] } },
+                ],
+                constraints: Vec::new(),
+            }},
+            suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
         document.features.insert(extrude_id.clone(), FeatureNode {
             id: extrude_id.clone(), body: body_id, name: "Extrude".into(),
             definition: FeatureDefinition::Extrude {
@@ -1547,11 +1562,11 @@ mod tests {
         let mut cache = FeatureOutputCache::default();
         let first = recompute_document_with_cache(&document, &mut cache).unwrap();
         assert!(first.is_valid());
-        assert_eq!(cache.stats(), FeatureOutputCacheStats { hits: 0, misses: 2, retained_outputs: 2 });
+        assert_eq!(cache.stats(), FeatureOutputCacheStats { hits: 0, misses: 3, retained_outputs: 3 });
 
         let second = recompute_document_with_cache(&document, &mut cache).unwrap();
         assert!(second.is_valid());
-        assert_eq!(cache.stats(), FeatureOutputCacheStats { hits: 2, misses: 0, retained_outputs: 2 });
+        assert_eq!(cache.stats(), FeatureOutputCacheStats { hits: 3, misses: 0, retained_outputs: 3 });
 
         let FeatureDefinition::Extrude { distance, .. } =
             &mut document.features.get_mut(&extrude_id).unwrap().definition else {
@@ -1560,8 +1575,26 @@ mod tests {
         *distance = ParameterValue::Scalar { value: 12.0, unit: ParameterUnit::Millimeter };
         let edited = recompute_document_with_cache(&document, &mut cache).unwrap();
         assert!(edited.is_valid());
-        assert_eq!(cache.stats(), FeatureOutputCacheStats { hits: 1, misses: 1, retained_outputs: 2 });
+        assert_eq!(cache.stats(), FeatureOutputCacheStats { hits: 2, misses: 1, retained_outputs: 3 });
         assert!(edited.volume() > second.volume());
+
+        // Suppressed/unreachable outputs must be evicted after a successful
+        // recompute so stale OCCT shapes do not accumulate in long sessions.
+        document.features.get_mut(&orphan_sketch_id).unwrap().suppressed = true;
+        document.features.get_mut(&orphan_sketch_id).unwrap().state = FeatureState::Suppressed;
+        recompute_document_with_cache(&document, &mut cache).unwrap();
+        assert_eq!(cache.stats(), FeatureOutputCacheStats {
+            hits: 2, misses: 0, retained_outputs: 2,
+        });
+
+        // Restoring the orphan requires one fresh evaluation; the stable
+        // active feature chain remains reusable.
+        document.features.get_mut(&orphan_sketch_id).unwrap().suppressed = false;
+        document.features.get_mut(&orphan_sketch_id).unwrap().state = FeatureState::Dirty;
+        recompute_document_with_cache(&document, &mut cache).unwrap();
+        assert_eq!(cache.stats(), FeatureOutputCacheStats {
+            hits: 2, misses: 1, retained_outputs: 3,
+        });
 
         let accepted_stats = cache.stats();
         let FeatureDefinition::Extrude { distance, .. } =
