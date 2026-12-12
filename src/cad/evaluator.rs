@@ -320,6 +320,7 @@ enum FeatureEvaluatorKind {
     Pocket,
     Hole,
     Counterbore,
+    Countersink,
     LinearPocketPattern,
     CircularPocketPattern,
     Fillet,
@@ -357,6 +358,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
         registry.register(FeatureEvaluatorKind::Pocket, evaluate_pocket);
         registry.register(FeatureEvaluatorKind::Hole, evaluate_hole);
         registry.register(FeatureEvaluatorKind::Counterbore, evaluate_counterbore);
+        registry.register(FeatureEvaluatorKind::Countersink, evaluate_countersink);
         registry.register(FeatureEvaluatorKind::LinearPocketPattern, evaluate_linear_pocket_pattern);
         registry.register(FeatureEvaluatorKind::CircularPocketPattern, evaluate_circular_pocket_pattern);
         registry.register(FeatureEvaluatorKind::Fillet, evaluate_fillet);
@@ -395,6 +397,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                 FeatureDefinition::Pocket { .. } => FeatureEvaluatorKind::Pocket,
                 FeatureDefinition::Hole { .. } => FeatureEvaluatorKind::Hole,
                 FeatureDefinition::Counterbore { .. } => FeatureEvaluatorKind::Counterbore,
+                FeatureDefinition::Countersink { .. } => FeatureEvaluatorKind::Countersink,
                 FeatureDefinition::LinearPocketPattern { .. } => FeatureEvaluatorKind::LinearPocketPattern,
                 FeatureDefinition::CircularPocketPattern { .. } => FeatureEvaluatorKind::CircularPocketPattern,
                 FeatureDefinition::Fillet { .. } => FeatureEvaluatorKind::Fillet,
@@ -825,6 +828,98 @@ fn evaluate_counterbore(
         return Err("OCCT Counterbore did not produce a valid positive-volume B-Rep.".into());
     }
     Ok(FeatureOutput::Solid(solid))
+}
+
+/// Evaluate a true conical countersink cutter by revolving a trapezoidal
+/// radial/axial section around the pilot-hole axis, then subtracting it with OCCT.
+fn evaluate_countersink(
+    feature: &FeatureNode,
+    inputs: &HashMap<FeatureId, FeatureOutput>,
+    kernel: &dyn CadKernel,
+) -> Result<FeatureOutput, String> {
+    let FeatureDefinition::Countersink {
+        target, plane, center, hole_diameter, outer_diameter, included_angle,
+    } = &feature.definition else {
+        return Err(format!("Feature '{}' is not a Countersink.", feature.id.0));
+    };
+    if center.iter().any(|value| !value.is_finite()) {
+        return Err("Countersink center coordinates must be finite.".into());
+    }
+    let scalar_mm = |value: &ParameterValue, label: &str| -> Result<f64, String> {
+        match value {
+            ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
+                if value.is_finite() && *value > 0.0 => Ok(*value),
+            _ => Err(format!("Countersink {label} must be a positive millimeter scalar.")),
+        }
+    };
+    let hole_diameter_mm = scalar_mm(hole_diameter, "pilot-hole diameter")?;
+    let outer_diameter_mm = scalar_mm(outer_diameter, "outer diameter")?;
+    let angle_degrees = match included_angle {
+        ParameterValue::Scalar { value, unit: ParameterUnit::Degree }
+            if value.is_finite() && (0.0 < *value && *value < 180.0) => *value,
+        _ => return Err("Countersink included angle must be a degree scalar between 0° and 180°.".into()),
+    };
+    if outer_diameter_mm <= hole_diameter_mm + 1.0e-9 {
+        return Err("Countersink outer diameter must exceed pilot-hole diameter.".into());
+    }
+    let target_solid = match inputs.get(target) {
+        Some(FeatureOutput::Solid(solid)) => solid,
+        Some(FeatureOutput::Sketch(_)) => return Err("Countersink target must be a solid Hole feature.".into()),
+        None => return Err(format!("Countersink target '{}' has not been evaluated.", target.0)),
+    };
+    let (origin, u_axis, _, normal) = plane.frame()?;
+    let center_world = [
+        origin[0] + u_axis[0] * center[0] + plane.frame()?.2[0] * center[1],
+        origin[1] + u_axis[1] * center[0] + plane.frame()?.2[1] * center[1],
+        origin[2] + u_axis[2] * center[0] + plane.frame()?.2[2] * center[1],
+    ];
+    let axis_direction = [-normal[0], -normal[1], -normal[2]];
+    let radial_frame = SketchPlane::Placed {
+        origin: center_world,
+        u_axis,
+        v_axis: axis_direction,
+    };
+    let axial_depth = (outer_diameter_mm - hole_diameter_mm) * 0.5
+        / (angle_degrees.to_radians() * 0.5).tan();
+    if !axial_depth.is_finite() || axial_depth <= 0.0 {
+        return Err("Countersink cone depth is invalid.".into());
+    }
+    let outer_radius = outer_diameter_mm * 0.5;
+    let hole_radius = hole_diameter_mm * 0.5;
+    let points = [
+        [0.0, 0.0],
+        [outer_radius, 0.0],
+        [hole_radius, axial_depth],
+        [0.0, axial_depth],
+    ];
+    let mut entities = Vec::with_capacity(4);
+    for index in 0..4 {
+        entities.push(SketchEntity {
+            id: format!("countersink-section-{index}"),
+            geometry: SketchEntityGeometry::Line {
+                start: points[index],
+                end: points[(index + 1) % 4],
+            },
+        });
+    }
+    let section = SketchDefinition {
+        plane: radial_frame,
+        entities,
+        constraints: Vec::new(),
+    };
+    section.validate()?;
+    let cutter = kernel.revolve_sketch(
+        &section, center_world, axis_direction, std::f64::consts::TAU,
+    )?;
+    if !cutter.is_valid() || !cutter.volume().is_finite() || cutter.volume() <= 0.0 {
+        return Err("OCCT Countersink revolve did not produce a valid positive-volume cutter.".into());
+    }
+    let result = kernel.boolean_solids(target_solid, &cutter, BooleanOperation::Cut)?;
+    if !result.is_valid() || !result.volume().is_finite() || result.volume() <= 0.0
+        || result.volume() >= target_solid.volume() {
+        return Err("OCCT Countersink Boolean cut did not produce a valid reduced B-Rep.".into());
+    }
+    Ok(FeatureOutput::Solid(result))
 }
 
 fn evaluate_pocket(
