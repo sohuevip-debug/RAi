@@ -734,7 +734,7 @@ mod sketch_solid_proposal_tests {
         let body = session.create_body("agent-solid-body", "Agent Body").unwrap();
         let sketch_id = FeatureId::new("agent-solid-sketch");
         let sketch = crate::cad::parse_profile_text(
-            "L,0,0,20,0\\nL,20,0,20,10\\nL,20,10,0,10\\nL,0,10,0,0"
+            "L,0,0,20,0\nL,20,0,20,10\nL,20,10,0,10\nL,0,10,0,0"
         ).unwrap();
         session.create_sketch_on_body(&body, sketch_id.clone(), "Profile", sketch).unwrap();
         let mut proposal = NativeSketchSolidProposal::new(
