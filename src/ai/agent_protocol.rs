@@ -7,7 +7,7 @@ use crate::cad::NativeModelingSession;
 
 use super::{
     NativeAgentBrief, NativeCadContextSnapshot, NativeFeatureEditBatch,
-    NativeSketchConstraintProposal, NativeValidationReport, validate_native_document,
+    NativeSketchConstraintProposal, NativeSketchGeometryProposal, NativeValidationReport, validate_native_document,
 };
 
 /// Stable tool identifiers exposed to an LLM/provider adapter.
@@ -15,6 +15,7 @@ pub const NATIVE_AGENT_TOOL_NAMES: &[&str] = &[
     "inspect_native_model",
     "propose_feature_parameter_batch",
     "propose_sketch_constraint",
+    "propose_sketch_geometry",
     "propose_native_modeling_plan",
     "validate_native_document",
 ];
@@ -26,6 +27,7 @@ pub fn native_agent_tool_schema(name: &str) -> Option<&'static str> {
         "inspect_native_model" => Some(r#"{"type":"object","properties":{},"required":[],"additionalProperties":false}"#),
         "propose_feature_parameter_batch" => Some(r#"{"type":"object","properties":{"changes":{"type":"array","minItems":1,"items":{"type":"object","properties":{"feature_id":{"type":"string","minLength":1},"field":{"type":"string","enum":["distance","angle","depth","spacing","radius","thickness"]},"expression":{"type":"string","minLength":1}},"required":["feature_id","field","expression"],"additionalProperties":false}}},"required":["changes"],"additionalProperties":false}"#),
         "propose_sketch_constraint" => Some(r#"{"type":"object","properties":{"feature_id":{"type":"string","minLength":1},"constraint_id":{"type":"string","minLength":1},"kind":{"type":"string","enum":["coincident","horizontal","vertical","distance","radius","diameter","angle","parallel","perpendicular","equal","tangent","concentric","fixed"]},"entities":{"type":"array","minItems":1,"maxItems":2,"items":{"type":"string","minLength":1}},"value":{"type":["number","null"]},"unit":{"type":["string","null"],"enum":["mm","cm","m","deg","rad",null]}},"required":["feature_id","constraint_id","kind","entities","value","unit"],"additionalProperties":false}"#),
+        "propose_sketch_geometry" => Some(r#"{"type":"object","properties":{"feature_id":{"type":"string","minLength":1},"entities":{"type":"array","minItems":1,"maxItems":128,"items":{"type":"object","properties":{"id":{"type":"string","minLength":1},"kind":{"type":"string","enum":["point","line","circle","arc"]},"point":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"start":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"end":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"center":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"radius":{"type":["number","null"]},"start_angle":{"type":["number","null"]},"end_angle":{"type":["number","null"]}},"required":["id","kind","point","start","end","center","radius","start_angle","end_angle"],"additionalProperties":false}}},"required":["feature_id","entities"],"additionalProperties":false}"#),
         "propose_native_modeling_plan" => Some(r#"{"type":"object","properties":{"request_text":{"type":"string","minLength":1}},"required":["request_text"],"additionalProperties":false}"#),
         "validate_native_document" => Some(r#"{"type":"object","properties":{},"additionalProperties":false}"#),
         _ => None,
@@ -39,6 +41,7 @@ pub enum NativeAgentToolRequest {
     ProposeFeatureParameterBatch { changes: Vec<(String, String, String)> },
     ProposeNativeModelingPlan { request_text: String },
     ProposeSketchConstraint { feature_id: String, constraint_id: String, kind: String, entities: Vec<String>, value: Option<f64>, unit: Option<String> },
+    ProposeSketchGeometry { feature_id: String, entities: Vec<crate::cad::SketchEntity> },
     ValidateNativeDocument,
 }
 
@@ -52,6 +55,7 @@ pub enum NativeAgentToolResponse {
     },
     FeatureBatchProposal(NativeFeatureEditBatch),
     SketchConstraintProposal(NativeSketchConstraintProposal),
+    SketchGeometryProposal(NativeSketchGeometryProposal),
     ModelingPlanProposal { plan: super::FeaturePlan, graph: super::NativePlanGraph },
     Validation(NativeValidationReport),
 }
@@ -104,6 +108,17 @@ impl NativeAgentToolResponse {
                 "constraint_kind": format!("{:?}", proposal.constraint.kind),
                 "entity_ids": proposal.constraint.entities,
                 "driving_value": proposal.constraint.value,
+                "solver": format!("{:?}", proposal.solve_report),
+                "requires_user_approval": true,
+                "approved": proposal.is_approved(),
+                "applied": false
+            }),
+            Self::SketchGeometryProposal(proposal) => serde_json::json!({
+                "kind": "native_sketch_geometry_proposal",
+                "document_id": proposal.document_id,
+                "expected_revision": proposal.expected_revision,
+                "feature_id": proposal.feature_id,
+                "entities": proposal.entities,
                 "solver": format!("{:?}", proposal.solve_report),
                 "requires_user_approval": true,
                 "approved": proposal.is_approved(),
@@ -216,6 +231,58 @@ pub fn parse_native_agent_tool_call(
                 feature_id, constraint_id, kind, entities, value, unit
             })
         }
+        "propose_sketch_geometry" => {
+            if object.len() != 2 || !object.contains_key("feature_id") || !object.contains_key("entities") {
+                return Err("草图几何工具只接受 feature_id 和 entities。".into());
+            }
+            let feature_id = object["feature_id"].as_str()
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| "feature_id 必须是非空字符串。".to_string())?.to_string();
+            let items = object["entities"].as_array()
+                .ok_or_else(|| "entities 必须是数组。".to_string())?;
+            if items.is_empty() || items.len() > 128 {
+                return Err("entities 必须包含 1 到 128 项。".into());
+            }
+            let mut entities = Vec::with_capacity(items.len());
+            for (index, item) in items.iter().enumerate() {
+                let entry = item.as_object().ok_or_else(|| format!("entities[{index}] 必须是 object。"))?;
+                let fields = ["id","kind","point","start","end","center","radius","start_angle","end_angle"];
+                if entry.len() != fields.len() || fields.iter().any(|key| !entry.contains_key(*key)) {
+                    return Err(format!("entities[{index}] 必须且只能包含 id/kind/point/start/end/center/radius/start_angle/end_angle。"));
+                }
+                let id = entry["id"].as_str().filter(|v| !v.trim().is_empty())
+                    .ok_or_else(|| format!("entities[{index}].id 必须是非空字符串。"))?.to_string();
+                let kind = entry["kind"].as_str().ok_or_else(|| format!("entities[{index}].kind 必须是字符串。"))?;
+                let point = |key: &str| -> Result<Option<[f64;2]>, String> {
+                    if entry[key].is_null() { return Ok(None); }
+                    let values = entry[key].as_array().ok_or_else(|| format!("{key} 必须是二元坐标或 null。"))?;
+                    if values.len()!=2 { return Err(format!("{key} 必须是二元坐标。")); }
+                    let x=values[0].as_f64().filter(|v|v.is_finite()).ok_or_else(||format!("{key}[0] 必须是有限数值。"))?;
+                    let y=values[1].as_f64().filter(|v|v.is_finite()).ok_or_else(||format!("{key}[1] 必须是有限数值。"))?;
+                    Ok(Some([x,y]))
+                };
+                let scalar = |key: &str| -> Result<Option<f64>, String> {
+                    if entry[key].is_null() { return Ok(None); }
+                    entry[key].as_f64().filter(|v|v.is_finite()).map(Some)
+                        .ok_or_else(||format!("{key} 必须是有限数值或 null。"))
+                };
+                let p=point("point")?; let start=point("start")?; let end=point("end")?; let center=point("center")?;
+                let radius=scalar("radius")?; let start_angle=scalar("start_angle")?; let end_angle=scalar("end_angle")?;
+                let geometry = match kind {
+                    "point" if p.is_some() && start.is_none() && end.is_none() && center.is_none() && radius.is_none() && start_angle.is_none() && end_angle.is_none() =>
+                        crate::cad::SketchEntityGeometry::Point { position:p.unwrap() },
+                    "line" if p.is_none() && start.is_some() && end.is_some() && center.is_none() && radius.is_none() && start_angle.is_none() && end_angle.is_none() =>
+                        crate::cad::SketchEntityGeometry::Line { start:start.unwrap(), end:end.unwrap() },
+                    "circle" if p.is_none() && start.is_none() && end.is_none() && center.is_some() && radius.is_some_and(|v|v>0.0) && start_angle.is_none() && end_angle.is_none() =>
+                        crate::cad::SketchEntityGeometry::Circle { center:center.unwrap(), radius:crate::cad::ParameterValue::Scalar { value:radius.unwrap(), unit:crate::cad::ParameterUnit::Millimeter } },
+                    "arc" if p.is_none() && start.is_none() && end.is_none() && center.is_some() && radius.is_some_and(|v|v>0.0) && start_angle.is_some() && end_angle.is_some() =>
+                        crate::cad::SketchEntityGeometry::Arc { center:center.unwrap(), radius:crate::cad::ParameterValue::Scalar { value:radius.unwrap(), unit:crate::cad::ParameterUnit::Millimeter }, start_angle:start_angle.unwrap(), end_angle:end_angle.unwrap() },
+                    _ => return Err(format!("entities[{index}] 的 kind 与几何字段不匹配，或半径/角度无效。")),
+                };
+                entities.push(crate::cad::SketchEntity { id, geometry });
+            }
+            Ok(NativeAgentToolRequest::ProposeSketchGeometry { feature_id, entities })
+        }
         "propose_native_modeling_plan" => {
             if object.len() != 1 || !object.contains_key("request_text") {
                 return Err("原生建模计划工具只接受 request_text 字段。".into());
@@ -316,6 +383,10 @@ pub fn dispatch_native_agent_tool(
                 SketchConstraint { id: constraint_id, kind, entities, value },
             )?;
             Ok(NativeAgentToolResponse::SketchConstraintProposal(proposal))
+        }
+        NativeAgentToolRequest::ProposeSketchGeometry { feature_id, entities } => {
+            let proposal = NativeSketchGeometryProposal::new(session, feature_id, entities)?;
+            Ok(NativeAgentToolResponse::SketchGeometryProposal(proposal))
         }
         NativeAgentToolRequest::ProposeNativeModelingPlan { request_text } => {
             let plan = super::plan_from_text_with_selection(&request_text, &[])
@@ -451,6 +522,7 @@ pub fn execute_native_agent_turn(
             response,
             Ok(NativeAgentToolResponse::FeatureBatchProposal(_)
                 | NativeAgentToolResponse::SketchConstraintProposal(_)
+                | NativeAgentToolResponse::SketchGeometryProposal(_)
                 | NativeAgentToolResponse::ModelingPlanProposal { .. })
         );
         results.push(NativeAgentToolResult {
@@ -480,7 +552,7 @@ mod tests {
 
     #[test]
     fn tool_catalog_is_closed_and_schemas_reject_unknown_fields() {
-        assert_eq!(NATIVE_AGENT_TOOL_NAMES.len(), 5);
+        assert_eq!(NATIVE_AGENT_TOOL_NAMES.len(), 6);
         for name in NATIVE_AGENT_TOOL_NAMES {
             assert!(native_agent_tool_schema(name).is_some());
         }
