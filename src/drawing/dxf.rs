@@ -377,7 +377,7 @@ pub fn write_sheet_dxf(
     let mut annotations = String::new();
     for (index, dimension) in plan.dimensions.iter()
         .filter(|dimension| dimension.sheet_number == sheet_number).enumerate() {
-        if !matches!(dimension.kind, super::DimensionKind::Linear | super::DimensionKind::Coordinate) {
+        if !matches!(dimension.kind, super::DimensionKind::Linear | super::DimensionKind::Coordinate | super::DimensionKind::Radius | super::DimensionKind::Diameter) {
             return Err(format!("dimension '{}' has no supported DXF dimension entity mapping", dimension.dimension_id));
         }
         let [first, second] = dimension.witness_points_mm;
@@ -390,7 +390,8 @@ pub fn write_sheet_dxf(
         pair(&mut annotations, 100, "AcDbDimension");
         pair(&mut annotations, 2, format!("*D{}", index + 1));
         pair(&mut annotations, 70, if dimension.kind == super::DimensionKind::Coordinate { 6 } else { 1 });
-        pair(&mut annotations, 1, &dimension.formatted_text);
+        let dxf_label = dimension.formatted_text.replace("⌀", "%%c").replace("−", "-");
+        pair(&mut annotations, 1, dxf_label);
         pair(&mut annotations, 3, "STANDARD");
         point(&mut annotations, 10, 20, 30, dimension.anchor_mm[0], dimension.anchor_mm[1]);
         if dimension.kind == super::DimensionKind::Coordinate {
