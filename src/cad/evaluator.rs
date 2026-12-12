@@ -521,7 +521,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
             // Keep the feature output alive for downstream cross-Body consumers;
             // return a clone as the viewport/export projection for this Body.
             if let Some(FeatureOutput::Solid(solid)) = outputs.get(tip) {
-                body_solids.insert(body.id.clone(), solid.clone());
+                body_solids.insert(body.id.clone(), solid.shallow_clone());
             }
         }
         cache.entries = next_entries;
