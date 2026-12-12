@@ -395,6 +395,79 @@ pub fn write_sheet_dxf(
         point(&mut annotations, 14, 24, 34, second[0], second[1]);
         pair(&mut annotations, 50, format!("{rotation:.12}"));
     }
+    // ISO-style printable frame, with a reserved lower-right title-block zone.
+    let left = 10.0;
+    let bottom = 10.0;
+    let right = sheet.width_mm - 10.0;
+    let top = sheet.height_mm - 10.0;
+    for (a, b) in [
+        ([left,bottom],[right,bottom]), ([right,bottom],[right,top]),
+        ([right,top],[left,top]), ([left,top],[left,bottom]),
+    ] {
+        entity_header(&mut annotations, "LINE", "VISIBLE");
+        pair(&mut annotations, 100, "AcDbLine");
+        point(&mut annotations, 10, 20, 30, a[0], a[1]);
+        point(&mut annotations, 11, 21, 31, b[0], b[1]);
+    }
+
+    let title_x = (sheet.width_mm - 160.0).max(12.0);
+    let title_y = 8.0;
+    let title_right = title_x + 150.0;
+    let title_top = title_y + 28.0;
+    for (a,b) in [
+        ([title_x,title_y],[title_right,title_y]), ([title_right,title_y],[title_right,title_top]),
+        ([title_right,title_top],[title_x,title_top]), ([title_x,title_top],[title_x,title_y]),
+        ([title_x,title_y+7.0],[title_right,title_y+7.0]),
+        ([title_x,title_y+14.0],[title_right,title_y+14.0]),
+        ([title_x,title_y+21.0],[title_right,title_y+21.0]),
+    ] {
+        entity_header(&mut annotations, "LINE", "VISIBLE");
+        pair(&mut annotations, 100, "AcDbLine");
+        point(&mut annotations, 10, 20, 30, a[0], a[1]);
+        point(&mut annotations, 11, 21, 31, b[0], b[1]);
+    }
+    let title_rows = [
+        format!("DRAWING {}   REV {}", spec.title_block.drawing_number, spec.title_block.revision),
+        spec.title_block.title.clone(),
+        format!("MATERIAL {}", spec.title_block.material),
+        format!("DRAWN BY {}   CHECKED BY {}", spec.title_block.drawn_by, spec.title_block.checked_by),
+    ];
+    for (row, text) in title_rows.iter().enumerate() {
+        if text.trim().is_empty() { continue; }
+        pair(&mut annotations, 0, "TEXT");
+        pair(&mut annotations, 100, "AcDbEntity");
+        pair(&mut annotations, 8, "VISIBLE");
+        pair(&mut annotations, 100, "AcDbText");
+        point(&mut annotations, 10, 20, 30, title_x+2.0, title_y+2.0+row as f64*7.0);
+        pair(&mut annotations, 40, "2.5");
+        pair(&mut annotations, 1, text);
+        pair(&mut annotations, 50, "0.0");
+    }
+
+    // Notes are emitted, never silently discarded. General notes appear on each
+    // sheet; view-specific notes follow the sheet containing their view.
+    let mut note_y = 14.0;
+    for note in &spec.notes {
+        if let Some(view_id) = &note.view_id {
+            let note_view = plan.views.iter().find(|view| &view.view_id == view_id)
+                .ok_or_else(|| format!("note '{}' references an unplaced view '{}'", note.id, view_id))?;
+            if note_view.sheet_number != sheet_number { continue; }
+        }
+        let estimated_width = note.text.chars().count() as f64 * 1.6;
+        if estimated_width > title_x - 24.0 || note_y > title_top {
+            return Err(format!("notes do not fit in the reserved note area on sheet {sheet_number}; refusing to clip note '{}'", note.id));
+        }
+        pair(&mut annotations, 0, "TEXT");
+        pair(&mut annotations, 100, "AcDbEntity");
+        pair(&mut annotations, 8, "VISIBLE");
+        pair(&mut annotations, 100, "AcDbText");
+        point(&mut annotations, 10, 20, 30, 12.0, note_y);
+        pair(&mut annotations, 40, "2.5");
+        pair(&mut annotations, 1, format!("NOTE {}: {}", note.id, note.text));
+        pair(&mut annotations, 50, "0.0");
+        note_y += 4.5;
+    }
+
     for (view_id, bounds, scale) in labels {
         pair(&mut annotations, 0, "TEXT");
         pair(&mut annotations, 100, "AcDbEntity");
@@ -410,24 +483,14 @@ pub fn write_sheet_dxf(
         pair(&mut annotations, 1, format!("{view_id}  {scale_label}"));
         pair(&mut annotations, 50, "0.0");
     }
-    let title_x = (sheet.width_mm - 150.0).max(12.0);
-    let title_y = 8.0;
-    for (row, text) in [
-        format!("DRAWING {}", spec.title_block.drawing_number),
-        spec.title_block.title.clone(),
-        format!("REV {}   SHEET {}/{}", spec.title_block.revision, sheet_number, plan.sheets.len()),
-        format!("MATERIAL {}", spec.title_block.material),
-    ].iter().enumerate() {
-        if text.trim().is_empty() { continue; }
-        pair(&mut annotations, 0, "TEXT");
-        pair(&mut annotations, 100, "AcDbEntity");
-        pair(&mut annotations, 8, "VISIBLE");
-        pair(&mut annotations, 100, "AcDbText");
-        point(&mut annotations, 10, 20, 30, title_x, title_y + row as f64 * 5.0);
-        pair(&mut annotations, 40, "3.0");
-        pair(&mut annotations, 1, text);
-        pair(&mut annotations, 50, "0.0");
-    }
+    pair(&mut annotations, 0, "TEXT");
+    pair(&mut annotations, 100, "AcDbEntity");
+    pair(&mut annotations, 8, "VISIBLE");
+    pair(&mut annotations, 100, "AcDbText");
+    point(&mut annotations, 10, 20, 30, title_x+2.0, title_y+23.0);
+    pair(&mut annotations, 40, "2.5");
+    pair(&mut annotations, 1, format!("SHEET {}/{}", sheet_number, plan.sheets.len()));
+    pair(&mut annotations, 50, "0.0");
     let marker = "0\\nENDSEC\\n0\\nEOF\\n";
     let position = output.rfind(marker).ok_or_else(|| "generated DXF has no ENTITIES section terminator".to_string())?;
     output.insert_str(position, &annotations);
