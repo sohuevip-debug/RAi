@@ -127,6 +127,7 @@ fn feature_parameter_expressions(definition: &FeatureDefinition) -> Vec<&str> {
         Revolve { angle, .. } => vec![angle],
         Pocket { depth, .. } | CircularPocketPattern { depth, .. } => vec![depth],
         LinearPocketPattern { depth, spacing, .. } => vec![depth, spacing],
+        Counterbore { diameter, depth, .. } => vec![diameter, depth],
         Fillet { radius, .. } => vec![radius],
         Chamfer { distance, .. } => vec![distance],
         Shell { thickness, .. } => vec![thickness],
