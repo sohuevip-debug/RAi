@@ -374,7 +374,9 @@ impl NativeModelingSession {
         let recompute_result = (|| {
             if history_sensitive {
                 self.recompute_and_migrate_edited_feature(feature_id, old_feature_output.as_ref())?;
-                self.recompute_downstream_topology_chain(feature_id, &affected_for_history)?;
+                if !self.document.features.get(feature_id).is_some_and(|node| node.suppressed) {
+                    self.recompute_downstream_topology_chain(feature_id, &affected_for_history)?;
+                }
             }
             let solids = self.rebuild_current_body_solids()?;
             self.mark_recomputed_features()?;
@@ -3765,13 +3767,13 @@ impl NativeModelingSession {
                 .ok_or_else(|| "文档 revision 溢出，拒绝抑制/恢复。".to_owned())?;
             self.document.validate().map_err(|error| error.to_string())?;
 
+            // Recompute the toggled node before any descendant. This is required
+            // even when it has no direct persistent selections of its own.
+            {
+                let mut cache = self.output_cache.borrow_mut();
+                super::evaluator::recompute_feature_output_with_cache(&self.document, feature_id, &mut cache)?;
+            }
             if let Some(old_output) = old_output.as_ref() {
-                // Recompute only this node first. Rebuilding downstream features
-                // before rebinding would try to resolve their old tokens on new geometry.
-                {
-                    let mut cache = self.output_cache.borrow_mut();
-                    super::evaluator::recompute_feature_output_with_cache(&self.document, feature_id, &mut cache)?;
-                }
                 let new_output = self.cached_feature_solid_shallow(feature_id).ok_or_else(|| format!(
                     "特征 '{}' 抑制/恢复后没有产生 OCCT Solid。", feature_id.0
                 ))?;
