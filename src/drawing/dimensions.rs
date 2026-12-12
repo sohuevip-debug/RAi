@@ -9,8 +9,9 @@ use super::{
 use crate::cad::{CadDocument, FeatureState};
 use super::projection::{Point2, Point3, ProjectionResult};
 use crate::cad::{
-    resolve_vertex_reference, FeatureOutputCache, TopologyReferenceKind,
+    resolve_vertex_reference, FeatureOutputCache, FeatureId, TopologyReferenceKind,
 };
+use std::collections::BTreeMap;
 
 fn issue(code: DrawingProblemCode, item: &str, message: impl Into<String>) -> DrawingProblem {
     DrawingProblem {
@@ -87,6 +88,25 @@ pub fn plan_projection_layout_with_cache(
     document: &CadDocument,
     cache: &FeatureOutputCache,
 ) -> DrawingPlan {
+    plan_projection_layout_with_lookup(spec, projections, document, |feature_id| cache.get_solid(feature_id))
+}
+
+/// Same dimension planner for callers that already hold current feature outputs.
+pub fn plan_projection_layout_with_solids(
+    spec: &DrawingSpec,
+    projections: &[ProjectionResult],
+    document: &CadDocument,
+    solids: &BTreeMap<FeatureId, cadrum::Solid>,
+) -> DrawingPlan {
+    plan_projection_layout_with_lookup(spec, projections, document, |feature_id| solids.get(feature_id))
+}
+
+fn plan_projection_layout_with_lookup<'a>(
+    spec: &DrawingSpec,
+    projections: &[ProjectionResult],
+    document: &CadDocument,
+    get_solid: impl Fn(&FeatureId) -> Option<&'a cadrum::Solid>,
+) -> DrawingPlan {
     let mut plan = plan_projection_layout(spec, projections);
     if document.id != spec.model_document_id || document.revision != spec.model_revision {
         plan.problems.push(issue(DrawingProblemCode::StaleModelRevision, &spec.id,
@@ -121,7 +141,7 @@ pub fn plan_projection_layout_with_cache(
             if feature.suppressed || feature.state != FeatureState::UpToDate {
                 return Err(format!("source feature '{}' is suppressed or not recomputed for the current revision", reference.source_feature.0));
             }
-            let solid = cache.get_solid(&reference.source_feature)
+            let solid = get_solid(&reference.source_feature)
                 .ok_or_else(|| format!("source feature '{}' has no current OCCT solid output", reference.source_feature.0))?;
             resolve_vertex_reference(&reference.source_feature, solid, reference)
                 .map(|vertex| vertex.point())
