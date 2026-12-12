@@ -7150,15 +7150,14 @@ mod tests {
         let suppressed_hole = &suppressed[&BodyId::new(BODY_ID)];
         assert!(suppressed_hole.is_valid());
         assert!(suppressed_hole.volume() > 0.0);
-        assert!(suppressed_hole.volume() < session.current_body_solid(&BodyId::new(BODY_ID)).unwrap().volume()
-            || suppressed_hole.volume() <= filleted_hole_volume);
+        assert!(suppressed_hole.volume() > filleted_hole_volume);
         assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref(), Some(&hole_id));
         assert!(session.document.features[&fillet_id].suppressed);
         assert!(!session.document.features[&hole_id].suppressed);
 
         let restored = session.set_feature_suppressed(&fillet_id, false).unwrap();
         assert!(restored[&BodyId::new(BODY_ID)].is_valid());
-        assert!(restored[&BodyId::new(BODY_ID)].volume() > suppressed_hole.volume());
+        assert!(restored[&BodyId::new(BODY_ID)].volume() < suppressed_hole.volume());
         assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref(), Some(&hole_id));
         assert!(!session.document.features[&fillet_id].suppressed);
     }
