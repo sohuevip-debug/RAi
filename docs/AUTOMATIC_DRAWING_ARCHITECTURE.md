@@ -413,3 +413,25 @@ This closes a dangerous mismatch where an externally supplied plan could carry
 an unsupported angular kind but be drawn as an ordinary linear annotation.
 SVG already rejects unsupported dimension kinds before composing a sheet; DXF
 likewise has no angular entity mapping yet.
+
+
+## Native angular dimensions (implemented)
+
+Angle intent is resolved only from two distinct persistent OCCT Edge references
+owned by current, unsuppressed feature outputs. The resolver requires exactly one
+shared endpoint, reads endpoint tangents from the exact OCCT edges, projects both
+rays into the selected orthographic view plane, and computes the smaller included
+angle. It rejects stale/ambiguous edge fingerprints, edges without one shared
+endpoint, and tangents that collapse in the view plane. No tessellated mesh,
+screen-space inference, or vertex-pair distance is used.
+
+The drawing plan carries explicit arc center, start angle, sweep, and radius in
+sheet coordinates. SVG renders a vector arc with arrow markers; PDF emits a
+cubic-Bezier arc and ASCII-safe degree label; DXF emits an
+AcDb2LineAngularDimension with its two defining rays and arc point. The
+independent serialized-plan audit validates arc finiteness, sweep, radius,
+printable bounds, and approximated arc segments against note/title-block bands,
+dimension labels, and other dimension linework. Legacy serialized plans without
+angle geometry remain incomplete for Angle dimensions. This is native angular
+dimension support for the currently supported shared-endpoint edge cases, not
+a claim of complete ISO/ASME annotation-style coverage.
