@@ -347,7 +347,7 @@ mod tests {
 /// A revision-bound, solver-backed sketch constraint proposal. It previews against
 /// a copy of the native Sketch, then commits the solved definition through the
 /// existing native document transaction and OCCT recompute path.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NativeSketchConstraintProposal {
     pub document_id: String,
     pub expected_revision: u64,
@@ -418,7 +418,7 @@ impl NativeSketchConstraintProposal {
         let feature_id = FeatureId::new(self.feature_id.clone());
         let node = session.document.features.get(&feature_id)
             .ok_or_else(|| format!("草图特征 '{}' 已不存在。", self.feature_id))?;
-        if !matches!(node.definition, FeatureDefinition::Sketch { .. }) {
+        if !matches!(&node.definition, FeatureDefinition::Sketch { .. }) {
             return Err("目标特征已不再是 Sketch，拒绝应用过期提案。".into());
         }
         session.edit_feature_definitions_all_bodies(vec![(
