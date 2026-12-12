@@ -972,7 +972,7 @@ mod tests {
         let body = session.create_body("dispatch-body", "Dispatch Body").unwrap();
         let sketch_id = crate::cad::FeatureId::new("dispatch-sketch");
         let sketch = crate::cad::parse_profile_text(
-            "L,0,0,20,0\\nL,20,0,20,10\\nL,20,10,0,10\\nL,0,10,0,0"
+            "L,0,0,20,0\nL,20,0,20,10\nL,20,10,0,10\nL,0,10,0,0"
         ).unwrap();
         session.create_sketch_on_body(&body, sketch_id.clone(), "Profile", sketch).unwrap();
         let revision = session.document.revision;
@@ -1010,7 +1010,7 @@ mod tests {
         let body = session.create_body("barrier-body", "Barrier Body").unwrap();
         let sketch_id = crate::cad::FeatureId::new("barrier-sketch");
         let sketch = crate::cad::parse_profile_text(
-            "L,0,0,20,0\\nL,20,0,20,10\\nL,20,10,0,10\\nL,0,10,0,0"
+            "L,0,0,20,0\nL,20,0,20,10\nL,20,10,0,10\nL,0,10,0,0"
         ).unwrap();
         session.create_sketch_on_body(&body, sketch_id.clone(), "Profile", sketch).unwrap();
         let revision = session.document.revision;
