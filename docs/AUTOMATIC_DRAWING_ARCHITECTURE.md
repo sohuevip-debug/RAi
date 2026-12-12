@@ -375,3 +375,16 @@ externally authored plan cannot inherit a claim that it was collision-free
 merely because the in-process planner normally avoids collisions. The audit
 uses a small geometric tolerance and emits `AnnotationCollision` diagnostics;
 it does not silently move authored annotations during export.
+
+## Native Hole callout resolution (landed)
+
+`DimensionKind::HoleCallout` now resolves only from one persistent Face
+reference owned by a current, unsuppressed native `FeatureDefinition::Hole`.
+The referenced OCCT face must expose an analytic cylinder, its measured
+OCCT diameter must agree with the native Hole diameter parameter, and the
+cylinder must be visible end-on in the selected projection. Blind depths are
+reported only when their native scalar length parameter has an explicit
+mm/cm/m unit; ThroughAll is labeled `THRU`, and UpToFace requires a persistent
+termination-face reference. Expression-driven or unitless dimensions fail
+closed rather than emitting guessed values. The resolved callout is carried
+through SVG, PDF, and native DXF diametric-dimension output.
