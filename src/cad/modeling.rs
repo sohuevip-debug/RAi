@@ -3519,7 +3519,7 @@ impl NativeModelingSession {
         let new_solid = self.cached_feature_solid_shallow(feature_id).ok_or_else(||
             format!("拓扑修改特征 '{}' 没有产生 OCCT Solid。", feature_id.0)
         )?;
-        self.apply_topology_history_for_feature(feature_id, feature_id, old_solid, &new_solid)?;
+        self.apply_topology_rebuild_history_for_feature(feature_id, old_solid, &new_solid)?;
         // The target-only evaluator has already produced the current modifier
         // output. Keep it out of the following dirty closure so downstream
         // consumers reuse this exact TShape/history result instead of rebuilding it.
@@ -3528,6 +3528,32 @@ impl NativeModelingSession {
             node.last_error = None;
         }
         Ok(())
+    }
+
+    /// Compose the previous and current outputs' OCCT histories for an edited
+    /// feature. This maps old output descendants back to their common builder
+    /// input and forward into the new output; it does not confuse old output IDs
+    /// with the new builder's input IDs.
+    fn apply_topology_rebuild_history_for_feature(
+        &mut self,
+        feature_id: &FeatureId,
+        old_output: &Solid,
+        new_output: &Solid,
+    ) -> Result<bool, String> {
+        let references_by_name: std::collections::BTreeMap<_, _> = self.document
+            .topology_reference_bindings_for_source(feature_id)
+            .into_iter()
+            .filter(|(owner, _)| owner != feature_id)
+            .map(|(_, reference)| (reference.persistent_name.clone(), reference))
+            .collect();
+        if references_by_name.is_empty() { return Ok(false); }
+        let references: Vec<_> = references_by_name.into_values().collect();
+        let replacements = super::topology::transfer_topology_references_between_outputs(
+            feature_id, old_output, new_output, &references,
+        ).map_err(|error| format!("OCCT output-history composition rejected: {error}"))?;
+        let changed = self.document.remap_topology_references(feature_id, feature_id, &replacements)
+            .map_err(|error| error.to_string())?;
+        Ok(changed > 0)
     }
 
     /// Apply an OCCT history map inside an already-open modeling transaction.
