@@ -6,11 +6,21 @@ use crate::cad::NativeModelingSession;
 use super::{DesignSession, DesignSessionStatus, ValidationEvidence};
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct BodyValidationMetrics {
+    pub body_id: String,
+    pub volume_mm3: f64,
+    pub bounds_min_mm: [f64; 3],
+    pub bounds_max_mm: [f64; 3],
+    pub dimensions_mm: [f64; 3],
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct NativeValidationReport {
     pub evidence: ValidationEvidence,
     pub body_count: usize,
     pub valid_body_count: usize,
     pub total_volume_mm3: f64,
+    pub bodies: Vec<BodyValidationMetrics>,
 }
 
 /// Recompute every native Body through the existing OCCT-backed feature evaluator,
@@ -23,6 +33,7 @@ pub fn validate_native_document(
     let digest = Sha256::digest(snapshot.as_bytes());
     let model_sha256 = format!("{:x}", digest);
     let solids = session.current_body_solids()?;
+
     if document.bodies.is_empty() {
         return Err("原生文档没有 Body，不能生成几何验证证据。".into());
     }
@@ -34,6 +45,7 @@ pub fn validate_native_document(
     }
 
     let mut total_volume_mm3 = 0.0_f64;
+    let mut bodies = Vec::with_capacity(solids.len());
     for (body_id, solid) in &solids {
         if !solid.is_valid() {
             return Err(format!("Body '{}' 的 OCCT B-Rep 无效。", body_id.0));
@@ -42,15 +54,29 @@ pub fn validate_native_document(
         if !volume.is_finite() || volume <= 0.0 {
             return Err(format!("Body '{}' 的体积不是有限正数。", body_id.0));
         }
+
         let bounds = solid.bounding_box();
         let min = bounds[0].to_array();
         let max = bounds[1].to_array();
+        let mut dimensions = [0.0_f64; 3];
         for axis in 0..3 {
             if !min[axis].is_finite() || !max[axis].is_finite() || max[axis] <= min[axis] {
                 return Err(format!("Body '{}' 的包围盒第 {} 轴无效。", body_id.0, axis + 1));
             }
+            dimensions[axis] = max[axis] - min[axis];
+            if !dimensions[axis].is_finite() || dimensions[axis] <= 0.0 {
+                return Err(format!("Body '{}' 的第 {} 轴尺寸无效。", body_id.0, axis + 1));
+            }
         }
+
         total_volume_mm3 += volume;
+        bodies.push(BodyValidationMetrics {
+            body_id: body_id.0.clone(),
+            volume_mm3: volume,
+            bounds_min_mm: min,
+            bounds_max_mm: max,
+            dimensions_mm: dimensions,
+        });
     }
     if !total_volume_mm3.is_finite() || total_volume_mm3 <= 0.0 {
         return Err("所有 Body 的总体积无效。".into());
@@ -74,6 +100,7 @@ pub fn validate_native_document(
         body_count: document.bodies.len(),
         valid_body_count: solids.len(),
         total_volume_mm3,
+        bodies,
     })
 }
 
