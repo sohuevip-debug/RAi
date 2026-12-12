@@ -566,6 +566,12 @@ mod tests {
         ).unwrap();
         assert_eq!(plan_schema["required"], serde_json::json!(["request_text"]));
         assert_eq!(plan_schema["additionalProperties"], false);
+        let geometry_schema: serde_json::Value = serde_json::from_str(
+            native_agent_tool_schema("propose_sketch_geometry").unwrap()
+        ).unwrap();
+        assert_eq!(geometry_schema["additionalProperties"], false);
+        assert_eq!(geometry_schema["required"], serde_json::json!(["feature_id","entities"]));
+        assert_eq!(geometry_schema["properties"]["entities"]["maxItems"], 128);
         let sketch_schema: serde_json::Value = serde_json::from_str(
             native_agent_tool_schema("propose_sketch_constraint").unwrap()
         ).unwrap();
