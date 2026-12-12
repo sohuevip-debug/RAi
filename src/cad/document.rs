@@ -319,9 +319,10 @@ impl CadDocument {
                     (!is_sketch(profile)).then(|| format!("profile '{}' must reference a Sketch feature", profile.0))
                 }
                 FeatureDefinition::Hole { target, .. }
-                | FeatureDefinition::Counterbore { target, .. } => {
+                | FeatureDefinition::Counterbore { target, .. }
+                | FeatureDefinition::Countersink { target, .. } => {
                     (!is_solid(target)).then(|| format!("{} target '{}' must reference a solid-producing feature",
-                        if matches!(&feature.definition, FeatureDefinition::Hole { .. }) { "Hole" } else { "Counterbore" }, target.0))
+                        if matches!(&feature.definition, FeatureDefinition::Hole { .. }) { "Hole" } else if matches!(&feature.definition, FeatureDefinition::Countersink { .. }) { "Countersink" } else { "Counterbore" }, target.0))
                 }
                 FeatureDefinition::Pocket { target, profile, .. }
                 | FeatureDefinition::LinearPocketPattern { target, profile, .. }
