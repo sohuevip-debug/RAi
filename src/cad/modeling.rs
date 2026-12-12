@@ -1123,6 +1123,8 @@ impl NativeModelingSession {
         if topology_edits.len() > 1 || (!topology_edits.is_empty() && changes.len() > 1) {
             return Err("一个事务只能编辑一个 Fillet/Chamfer/Shell 拓扑特征；请拆分批量操作，以保证每次迁移对应唯一的 OCCT Builder History。".into());
         }
+        let old_topology_output = topology_edits.first()
+            .and_then(|feature_id| self.cached_feature_solid_shallow(feature_id));
         let before = self.document.clone();
         let cache_before = self.output_cache.borrow().clone();
         let result = (|| {
@@ -1141,18 +1143,17 @@ impl NativeModelingSession {
                     let has_downstream_bindings = self.document.topology_reference_bindings_for_source(feature_id)
                         .into_iter().any(|(owner, _)| owner != *feature_id);
                     if has_downstream_bindings {
-                        let old_solid = cache_before.get_solid(feature_id).cloned().ok_or_else(|| format!(
+                        let old_solid = old_topology_output.as_ref().ok_or_else(|| format!(
                             "无法编辑拓扑特征 '{}'：存在下游拓扑引用，但缺少修改前的 OCCT 输出缓存；拒绝猜测迁移。", feature_id.0
                         ))?;
-                        let output = {
+                        {
                             let mut cache = self.output_cache.borrow_mut();
-                            super::evaluator::recompute_feature_output_with_cache(&self.document, feature_id, &mut cache)?
-                        };
-                        let new_solid = match output {
-                            super::evaluator::FeatureOutput::Solid(solid) => solid,
-                            super::evaluator::FeatureOutput::Sketch(_) => return Err("拓扑修改特征没有产生 OCCT Solid。".into()),
-                        };
-                        self.apply_topology_history_for_feature(feature_id, feature_id, &old_solid, &new_solid)?;
+                            super::evaluator::recompute_feature_output_with_cache(&self.document, feature_id, &mut cache)?;
+                        }
+                        let new_solid = self.cached_feature_solid_shallow(feature_id).ok_or_else(||
+                            format!("拓扑修改特征 '{}' 没有产生 OCCT Solid。", feature_id.0)
+                        )?;
+                        self.apply_topology_history_for_feature(feature_id, feature_id, old_solid, &new_solid)?;
                     }
                 }
             }
@@ -1251,6 +1252,7 @@ impl NativeModelingSession {
         if self.document.features.contains_key(&feature_id) {
             return Err(format!("Feature ID '{}' 已存在。", feature_id.0));
         }
+        let old_source_solid = self.cached_feature_solid_shallow(&previous_tip);
         let cache_before = self.output_cache.borrow().clone();
         let before = self.document.clone();
         let result = (|| {
@@ -1266,14 +1268,14 @@ impl NativeModelingSession {
             let downstream_bindings = self.document.topology_reference_bindings_for_source(&previous_tip)
                 .into_iter().any(|(owner, _)| owner != feature_id);
             if downstream_bindings {
-                let old_source = cache_before.get_solid(&previous_tip).cloned().ok_or_else(|| format!(
+                let old_source = old_source_solid.as_ref().ok_or_else(|| format!(
                     "无法追加特征 '{}'：前序实体 '{}' 缺少 OCCT 缓存，不能安全迁移下游拓扑引用。",
                     feature_id.0, previous_tip.0
                 ))?;
-                let new_result = self.cached_feature_solid(&feature_id).ok_or_else(|| format!(
+                let new_result = self.cached_feature_solid_shallow(&feature_id).ok_or_else(|| format!(
                     "新特征 '{}' 没有缓存 OCCT Solid，无法迁移下游拓扑引用。", feature_id.0
                 ))?;
-                if self.apply_topology_history_for_feature(&previous_tip, &feature_id, &old_source, &new_result)? {
+                if self.apply_topology_history_for_feature(&previous_tip, &feature_id, old_source, &new_result)? {
                     solids = self.rebuild_current_body_solids()?;
                     self.mark_recomputed_features()?;
                 }
@@ -3433,6 +3435,12 @@ impl NativeModelingSession {
     /// None means the feature has not been evaluated or currently has no solid output.
     pub fn cached_feature_solid(&self, feature_id: &FeatureId) -> Option<Solid> {
         self.output_cache.borrow().get_solid(feature_id).cloned()
+    }
+
+    /// Retain the exact OCCT TShape identities needed to match a later Builder History.
+    /// Unlike cached_feature_solid (deep clone), this uses cadrum's explicit shallow handle.
+    fn cached_feature_solid_shallow(&self, feature_id: &FeatureId) -> Option<Solid> {
+        self.output_cache.borrow().get_solid(feature_id).map(Solid::shallow_clone)
     }
 
     /// Diagnose a Feature Tree selection against its currently cached source solid.
