@@ -122,6 +122,37 @@ pub fn resolve_face_reference_through_history(
     Ok(face.clone())
 }
 
+/// Rebind a face reference to the output feature after one direct OCCT
+/// builder operation. The returned token is captured from the actual history
+/// descendant, so subsequent features reference the new feature identity.
+pub fn transfer_face_reference_through_history(
+    source_feature: &FeatureId,
+    result_feature: FeatureId,
+    source_solid: &Solid,
+    result_solid: &Solid,
+    reference: &TopologyReference,
+) -> Result<TopologyReference, TopologyResolutionError> {
+    let face = resolve_face_reference_through_history(
+        source_feature, source_solid, result_solid, reference,
+    )?;
+    capture_face_reference(result_feature, &face)
+}
+
+/// Rebind an edge reference to the output feature after one direct OCCT
+/// builder operation. Missing or one-to-many history remains an explicit error.
+pub fn transfer_edge_reference_through_history(
+    source_feature: &FeatureId,
+    result_feature: FeatureId,
+    source_solid: &Solid,
+    result_solid: &Solid,
+    reference: &TopologyReference,
+) -> Result<TopologyReference, TopologyResolutionError> {
+    let edge = resolve_edge_reference_through_history(
+        source_feature, source_solid, result_solid, reference,
+    )?;
+    capture_edge_reference(result_feature, &edge)
+}
+
 /// Resolve a set of persistent face references atomically. Duplicate references,
 /// stale topology, or ambiguous geometric matches reject the entire selection.
 pub fn resolve_face_references(
@@ -565,6 +596,44 @@ mod tests {
             &source_feature, &source, &result, &reference,
         ).unwrap();
         assert!(result.iter_face().any(|face| face.id() == resolved.id()));
+    }
+
+    #[test]
+    fn face_reference_can_be_rebound_to_next_feature_after_fillet() {
+        let source = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
+        let result = source.fillet_edges(1.0, std::iter::once(source.iter_edge().next().unwrap())).unwrap();
+        let history = result.iter_history().collect::<Vec<_>>();
+        let source_face = source.iter_face()
+            .find(|face| history.iter().any(|[_, source_id]| *source_id == face.id()))
+            .expect("fillet should preserve at least one face");
+        let source_id = FeatureId::new("extrude-base");
+        let result_id = FeatureId::new("fillet-1");
+        let reference = capture_face_reference(source_id.clone(), source_face).unwrap();
+        let transferred = transfer_face_reference_through_history(
+            &source_id, result_id.clone(), &source, &result, &reference,
+        ).unwrap();
+        assert_eq!(transferred.source_feature, result_id);
+        assert_eq!(transferred.kind, TopologyReferenceKind::Face);
+        assert!(resolve_face_reference(&transferred.source_feature, &result, &transferred).is_ok());
+    }
+
+    #[test]
+    fn edge_reference_can_be_rebound_to_next_feature_after_fillet() {
+        let source = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
+        let result = source.fillet_edges(1.0, std::iter::once(source.iter_edge().next().unwrap())).unwrap();
+        let history = result.iter_history().collect::<Vec<_>>();
+        let source_edge = source.iter_edge()
+            .find(|edge| history.iter().any(|[_, source_id]| *source_id == edge.id()))
+            .expect("fillet should preserve at least one edge");
+        let source_id = FeatureId::new("extrude-base");
+        let result_id = FeatureId::new("fillet-1");
+        let reference = capture_edge_reference(source_id.clone(), source_edge).unwrap();
+        let transferred = transfer_edge_reference_through_history(
+            &source_id, result_id.clone(), &source, &result, &reference,
+        ).unwrap();
+        assert_eq!(transferred.source_feature, result_id);
+        assert_eq!(transferred.kind, TopologyReferenceKind::Edge);
+        assert!(resolve_edge_reference(&transferred.source_feature, &result, &transferred).is_ok());
     }
 
     #[test]
