@@ -305,4 +305,65 @@ mod tests {
                 && problem.item_id.as_deref() == Some("width")));
         assert!(plan.dimensions.is_empty());
     }
+
+    #[test]
+    fn resolves_linear_dimension_from_unique_occt_vertex_references() {
+        use crate::cad::{
+            capture_vertex_reference, BodyId, CadLengthUnit, FeatureDefinition, FeatureNode,
+            ParameterUnit, ParameterValue, FeatureState,
+        };
+        use super::super::projection::{Curve2, CurveRole, CurveVisibility, ProjectedCurve, ProjectionFrame};
+        use super::super::{DrawingStandard, DrawingUnits, SheetPolicy, TitleBlock, ViewIntent, ViewKind};
+        let feature_id = FeatureId::new("pad");
+        let solid = cadrum::Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(10.0));
+        let vertices: Vec<_> = solid.iter_vertex().collect();
+        let first = capture_vertex_reference(feature_id.clone(), &vertices[0]).unwrap();
+        let second = capture_vertex_reference(feature_id.clone(), &vertices[1]).unwrap();
+        let mut document = CadDocument::new("m", "Model", CadLengthUnit::Millimeter);
+        document.revision = 2;
+        document.features.insert(feature_id.clone(), crate::cad::FeatureNode {
+            id: feature_id.clone(), body: BodyId::new("body"), name: "Pad".into(),
+            definition: FeatureDefinition::Extrude {
+                profile: FeatureId::new("profile"),
+                distance: ParameterValue::Scalar { value: 10.0, unit: ParameterUnit::Millimeter },
+                symmetric: false,
+            },
+            suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+        let spec = DrawingSpec {
+            schema_version: 1, id: "d".into(), model_document_id: "m".into(), model_revision: 2,
+            standard: DrawingStandard::Iso, units: DrawingUnits::Millimeter,
+            sheet: SheetPolicy::default(), title_block: TitleBlock::default(),
+            views: vec![ViewIntent { id: "front".into(), kind: ViewKind::Front, scale: None }],
+            dimensions: vec![DimensionIntent {
+                id: "edge-length".into(), view_id: "front".into(), kind: DimensionKind::Linear,
+                references: vec![first, second], placement: super::super::PlacementPreference::Automatic,
+                prefix: None, suffix: None,
+            }],
+            notes: Vec::new(),
+        };
+        let projection = ProjectionResult {
+            schema_version: 1, model_document_id: "m".into(), model_revision: 2, view_id: "front".into(),
+            frame: ProjectionFrame {
+                origin: Point3 { x: 0.0,y: 0.0,z: 0.0 },
+                right: Point3 { x: 1.0,y: 0.0,z: 0.0 },
+                up: Point3 { x: 0.0,y: 1.0,z: 0.0 },
+                direction: Point3 { x: 0.0,y: 0.0,z: 1.0 },
+            },
+            tolerance: 1.0e-6,
+            curves: vec![ProjectedCurve {
+                id: "edge".into(), visibility: CurveVisibility::Visible, role: CurveRole::SharpEdge,
+                geometry: Curve2::Line { start: Point2 { x: -10.0,y: -10.0 }, end: Point2 { x: 10.0,y: 10.0 } },
+                source_edges: Vec::new(),
+            }],
+        };
+        let solids = BTreeMap::from([(feature_id, solid)]);
+        let plan = plan_projection_layout_with_solids(&spec, &[projection], &document, &solids);
+        assert!(plan.is_complete(), "{:?}", plan.problems);
+        assert_eq!(plan.dimensions.len(), 1);
+        assert!((plan.dimensions[0].value_mm - vertices[0].point().distance(vertices[1].point())).abs() < 1.0e-9);
+        assert_eq!(plan.dimensions[0].formatted_text.ends_with(" mm"), true);
+        assert!(plan.dimensions[0].basis.contains("OCCT unique vertex references"));
+    }
+
 }
