@@ -7024,25 +7024,28 @@ mod tests {
     }
 
     #[test]
-    fn pocket_parameter_edit_recomputes_downstream_modifier_chain_transactionally() {
+    fn pocket_parameter_edit_recomputes_multi_level_modifier_history_transactionally() {
         let mut session = NativeModelingSession::new();
         session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
         let profile = crate::cad::parse_profile_text(
             "L,10,10,30,10\nL,30,10,30,30\nL,30,30,10,30\nL,10,30,10,10"
         ).unwrap();
         session.create_pocket(profile.clone(), 8.0).unwrap();
-        let selected = session.capture_current_edge_references(&[0]).unwrap();
-        let modified = session.create_chamfer_from_references(&selected, 0.5).unwrap();
+        let chamfer_edges = session.capture_current_edge_references(&[0]).unwrap();
+        session.create_chamfer_from_references(&chamfer_edges, 0.5).unwrap();
+        let fillet_edges = session.capture_current_edge_references(&[0]).unwrap();
+        let modified = session.create_fillet_from_references(&fillet_edges, 0.25).unwrap();
         let tip_before = session.document.bodies[&BodyId::new(BODY_ID)].tip.clone();
         let feature_count = session.document.features.len();
 
-        // An identical upstream edit must preserve and rebuild the downstream chain.
+        // The edit must migrate Pocket -> Chamfer -> Fillet using each exact OCCT history.
         let rebuilt = session.edit_pocket(profile.clone(), 8.0).unwrap();
         assert!(rebuilt.is_valid());
         assert!((rebuilt.volume() - modified.volume()).abs() < 1.0e-5);
         assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip, tip_before);
         assert_eq!(session.document.features.len(), feature_count);
         assert!(session.document.features.contains_key(&FeatureId::new(CHAMFER_ID)));
+        assert!(session.document.features.contains_key(&FeatureId::new(FILLET_ID)));
 
         // Invalid upstream edits must not disturb the accepted downstream chain/history.
         let accepted = session.document.clone();
