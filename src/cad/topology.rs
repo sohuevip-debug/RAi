@@ -5,13 +5,14 @@
 //! reject ambiguous matches. Where cadrum exposes BRepTools_History lineage,
 //! face references can be transferred across a direct builder operation.
 
-use cadrum::{Edge, Face, Solid, Tessellation};
+use cadrum::{Edge, Face, Solid, Tessellation, Vertex};
 use serde::{Deserialize, Serialize};
 
 use super::feature::{FeatureId, TopologyReference, TopologyReferenceKind};
 
 const PREFIX_V1: &str = "rai-edge-v1:";
 const FACE_PREFIX_V1: &str = "rai-face-v1:";
+const VERTEX_PREFIX_V1: &str = "rai-vertex-v1:";
 const PREFIX_V2: &str = "rai-edge-v2:";
 const SAMPLE_COUNT: usize = 9;
 const QUANTUM: f64 = 1.0e-6;
@@ -33,6 +34,109 @@ struct EdgeFingerprint {
 struct FaceFingerprint {
     center: [i64; 3],
     area_quanta: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct VertexFingerprint {
+    point: [i64; 3],
+    tolerance_quanta: i64,
+}
+
+/// Capture a vertex by its world-space point and OCCT geometric tolerance.
+/// Resolution requires exactly one matching vertex; explorer order is never used.
+pub fn capture_vertex_reference(
+    source_feature: FeatureId,
+    vertex: &Vertex,
+) -> Result<TopologyReference, TopologyResolutionError> {
+    let fingerprint = vertex_fingerprint(vertex)?;
+    let encoded = serde_json::to_string(&fingerprint)
+        .map_err(|error| TopologyResolutionError::InvalidReference(error.to_string()))?;
+    Ok(TopologyReference {
+        source_feature,
+        kind: TopologyReferenceKind::Vertex,
+        persistent_name: format!("{VERTEX_PREFIX_V1}{encoded}"),
+    })
+}
+
+/// Resolve a stored vertex against its source solid using a unique geometric match.
+pub fn resolve_vertex_reference(
+    source_feature: &FeatureId,
+    solid: &Solid,
+    reference: &TopologyReference,
+) -> Result<Vertex, TopologyResolutionError> {
+    if reference.kind != TopologyReferenceKind::Vertex || &reference.source_feature != source_feature {
+        return Err(TopologyResolutionError::InvalidReference(
+            "reference kind or source feature does not match the requested vertex source".into(),
+        ));
+    }
+    let encoded = reference.persistent_name.strip_prefix(VERTEX_PREFIX_V1)
+        .ok_or_else(|| TopologyResolutionError::InvalidReference("unknown vertex-name version".into()))?;
+    let expected: VertexFingerprint = serde_json::from_str(encoded)
+        .map_err(|error| TopologyResolutionError::InvalidReference(format!("malformed vertex fingerprint: {error}")))?;
+    let mut matches = solid.iter_vertex().filter_map(|vertex| {
+        vertex_fingerprint(vertex).ok()
+            .filter(|actual| vertex_fingerprints_match(actual, &expected))
+            .map(|_| vertex)
+    });
+    let Some(first) = matches.next() else {
+        return Err(TopologyResolutionError::StaleReference(
+            "no vertex matches the stored point/tolerance fingerprint".into(),
+        ));
+    };
+    if matches.next().is_some() {
+        return Err(TopologyResolutionError::AmbiguousReference(
+            "multiple vertices share the stored point/tolerance fingerprint".into(),
+        ));
+    }
+    Ok(first.clone())
+}
+
+/// Resolve a vertex through the exact OCCT BRepTools_History result/source pair.
+pub fn resolve_vertex_reference_through_history(
+    source_feature: &FeatureId,
+    source_solid: &Solid,
+    result_solid: &Solid,
+    reference: &TopologyReference,
+) -> Result<Vertex, TopologyResolutionError> {
+    let source_vertex = resolve_vertex_reference(source_feature, source_solid, reference)?;
+    let source_id = source_vertex.id();
+    let mut result_ids = result_solid.iter_history()
+        .filter_map(|[post_id, src_id]| (src_id == source_id).then_some(post_id));
+    let Some(result_id) = result_ids.next() else {
+        return Err(TopologyResolutionError::StaleReference(
+            "OCCT builder did not report a surviving or modified result vertex".into(),
+        ));
+    };
+    if result_ids.next().is_some() {
+        return Err(TopologyResolutionError::AmbiguousReference(
+            "OCCT builder mapped this source vertex to multiple result vertices".into(),
+        ));
+    }
+    let mut vertices = result_solid.iter_vertex().filter(|vertex| vertex.id() == result_id);
+    let Some(vertex) = vertices.next() else {
+        return Err(TopologyResolutionError::StaleReference(
+            "OCCT vertex-history target is absent from the result solid".into(),
+        ));
+    };
+    if vertices.next().is_some() {
+        return Err(TopologyResolutionError::AmbiguousReference(
+            "OCCT vertex-history target resolves to multiple result vertices".into(),
+        ));
+    }
+    Ok(vertex.clone())
+}
+
+pub fn transfer_vertex_reference_through_history(
+    source_feature: &FeatureId,
+    result_feature: FeatureId,
+    source_solid: &Solid,
+    result_solid: &Solid,
+    reference: &TopologyReference,
+) -> Result<TopologyReference, TopologyResolutionError> {
+    let vertex = resolve_vertex_reference_through_history(
+        source_feature, source_solid, result_solid, reference,
+    )?;
+    capture_vertex_reference(result_feature, &vertex)
 }
 
 /// Capture a face by a conservative geometric signature. This is not a
@@ -220,9 +324,9 @@ pub fn transfer_topology_references_through_history(
             TopologyReferenceKind::Face => transfer_face_reference_through_history(
                 source_feature, result_feature.clone(), source_solid, result_solid, reference,
             )?,
-            TopologyReferenceKind::Vertex => return Err(TopologyResolutionError::InvalidReference(
-                "vertex topology history transfer is not supported by the current OCCT adapter".into(),
-            )),
+            TopologyReferenceKind::Vertex => transfer_vertex_reference_through_history(
+                source_feature, result_feature.clone(), source_solid, result_solid, reference,
+            )?,
         };
         replacements.insert(reference.persistent_name.clone(), replacement);
     }
@@ -294,6 +398,40 @@ fn face_fingerprints_match(actual: &FaceFingerprint, expected: &FaceFingerprint)
         .all(|(a, b)| a.abs_diff(*b) <= MATCH_TOLERANCE_QUANTA as u64)
         && actual.area_quanta.abs_diff(expected.area_quanta)
             <= (MATCH_TOLERANCE_QUANTA * 5) as u64
+}
+
+fn vertex_fingerprints_match(actual: &VertexFingerprint, expected: &VertexFingerprint) -> bool {
+    actual.point.iter().zip(expected.point.iter())
+        .all(|(a, b)| a.abs_diff(*b) <= MATCH_TOLERANCE_QUANTA as u64)
+        && actual.tolerance_quanta.abs_diff(expected.tolerance_quanta)
+            <= (MATCH_TOLERANCE_QUANTA * 5) as u64
+}
+
+fn vertex_fingerprint(vertex: &Vertex) -> Result<VertexFingerprint, TopologyResolutionError> {
+    let point = vertex.point();
+    let tolerance = vertex.tolerance();
+    if !point.is_finite() || !tolerance.is_finite() || tolerance < 0.0 {
+        return Err(TopologyResolutionError::InvalidReference(
+            "vertex has a non-finite point or invalid geometric tolerance".into(),
+        ));
+    }
+    let mut quantized = [0_i64; 3];
+    for (axis, value) in point.to_array().into_iter().enumerate() {
+        let scaled = (value / QUANTUM).round();
+        if !scaled.is_finite() || scaled < i64::MIN as f64 || scaled > i64::MAX as f64 {
+            return Err(TopologyResolutionError::InvalidReference(
+                "vertex coordinate exceeds persistent fingerprint range".into(),
+            ));
+        }
+        quantized[axis] = scaled as i64;
+    }
+    let scaled_tolerance = (tolerance / QUANTUM).round();
+    if !scaled_tolerance.is_finite() || scaled_tolerance < 0.0 || scaled_tolerance > i64::MAX as f64 {
+        return Err(TopologyResolutionError::InvalidReference(
+            "vertex tolerance exceeds persistent fingerprint range".into(),
+        ));
+    }
+    Ok(VertexFingerprint { point: quantized, tolerance_quanta: scaled_tolerance as i64 })
 }
 
 fn face_fingerprint(face: &Face) -> Result<FaceFingerprint, TopologyResolutionError> {
