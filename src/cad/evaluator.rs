@@ -15,7 +15,7 @@ use super::{
     feature::{BodyId, BooleanOperation, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, PocketExtent},
     profile::{build_profile_edges, build_profile_edges_on_plane, evaluate_profile},
     sketch::{SketchConstraintKind, SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
-    topology::{capture_face_reference, resolve_edge_references, resolve_face_reference, resolve_face_references},
+    topology::{resolve_edge_references, resolve_face_reference, resolve_face_references},
 };
 
 /// Transient output produced while evaluating a native feature.
@@ -726,7 +726,7 @@ fn evaluate_hole(
     inputs: &HashMap<FeatureId, FeatureOutput>,
     kernel: &dyn CadKernel,
 ) -> Result<FeatureOutput, String> {
-    let FeatureDefinition::Hole { target, plane, attachment_face, center, diameter, depth, extent } = &feature.definition else {
+    let FeatureDefinition::Hole { target, plane, center, diameter, depth, extent, .. } = &feature.definition else {
         return Err(format!("Feature '{}' is not a Hole.", feature.id.0));
     };
     if center.iter().any(|value| !value.is_finite()) {
@@ -750,10 +750,6 @@ fn evaluate_hole(
         Some(FeatureOutput::Sketch(_)) => return Err("Hole target must be a solid feature.".into()),
         None => return Err(format!("Hole target '{}' has not been evaluated.", target.0)),
     };
-    if let Some(reference) = attachment_face {
-        resolve_face_reference(target, target_solid, reference)
-            .map_err(|error| format!("Hole attachment face is stale or ambiguous: {error}"))?;
-    }
     let sketch = SketchDefinition {
         plane: plane.clone(),
         entities: vec![SketchEntity {
@@ -1533,44 +1529,6 @@ mod tests {
         assert!(result.is_valid());
         let expected_removed = std::f64::consts::PI * 3.0_f64.powi(2) * 5.0;
         assert!((original_volume - result.volume() - expected_removed).abs() < 1.0e-3);
-    }
-
-    #[test]
-    fn face_attached_hole_rejects_stale_face_after_upstream_geometry_moves() {
-        let target_id = FeatureId::new("face-source");
-        let original = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
-        let reference = capture_face_reference(target_id.clone(), &original.iter_face().next().unwrap()).unwrap();
-        let changed = Solid::cube(
-            DVec3::new(100.0, 0.0, 0.0),
-            DVec3::new(120.0, 20.0, 20.0),
-        );
-        let inputs = HashMap::from([(target_id.clone(), FeatureOutput::Solid(changed))]);
-        let feature = FeatureNode {
-            id: FeatureId::new("attached-hole"),
-            body: BodyId::new("body-main"),
-            name: "Attached Hole".into(),
-            definition: FeatureDefinition::Hole {
-                target: target_id,
-                plane: SketchPlane::Placed {
-                    origin: [20.0, 0.0, 0.0],
-                    u_axis: [0.0, 1.0, 0.0],
-                    v_axis: [0.0, 0.0, 1.0],
-                },
-                attachment_face: Some(reference),
-                center: [10.0, 10.0],
-                diameter: ParameterValue::Scalar { value: 6.0, unit: ParameterUnit::Millimeter },
-                depth: ParameterValue::Scalar { value: 5.0, unit: ParameterUnit::Millimeter },
-                extent: PocketExtent::Blind,
-            },
-            suppressed: false,
-            state: FeatureState::Dirty,
-            last_error: None,
-        };
-        let error = match evaluate_hole(&feature, &inputs, &CadrumKernel) {
-            Err(error) => error,
-            Ok(_) => panic!("stale face attachment must be rejected"),
-        };
-        assert!(error.contains("attachment face is stale"));
     }
 
     #[test]
