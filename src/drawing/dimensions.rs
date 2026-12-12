@@ -460,6 +460,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_hole_callout_uses_exact_diameter_and_unit_conversion() {
+        let surface=cadrum::Surface{origin:cadrum::DVec3::ZERO,axis_z:cadrum::DVec3::Z,axis_x:cadrum::DVec3::X,kind:cadrum::SurfaceKind::Cylinder{radius:4.0}};
+        let result=analytic_face_measurement(surface,DimensionKind::HoleCallout,cadrum::DVec3::Z,cadrum::DVec3::X).unwrap();
+        assert!((result.0-8.0).abs()<1.0e-9);
+        assert_eq!(result.3,Some("⌀"));
+        assert!((parameter_length_mm(&ParameterValue::Scalar{value:0.8,unit:ParameterUnit::Centimeter},"diameter").unwrap()-8.0).abs()<1.0e-9);
+        assert!(parameter_length_mm(&ParameterValue::Expression("DIA".into()),"diameter").is_err());
+        assert!(parameter_length_mm(&ParameterValue::Scalar{value:2.0,unit:ParameterUnit::Degree},"diameter").is_err());
+    }
+
+    #[test]
     fn analytic_cylinder_radius_and_diameter_require_end_on_view() {
         let surface = cadrum::Surface {
             origin: cadrum::DVec3::new(10.0, 20.0, 30.0),
