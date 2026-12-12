@@ -3300,7 +3300,6 @@ impl NativeModelingSession {
         if node.suppressed == suppressed {
             return self.current_body_solids();
         }
-        let body_id = node.body.clone();
         let predecessor = node.definition.suppressed_solid_predecessor()
             .cloned()
             .ok_or_else(|| "该特征没有可安全旁路的前序实体输入，暂不支持抑制。".to_owned())?;
