@@ -286,4 +286,4 @@ solves the candidate Sketch on a copy. The resulting proposal is revision-bound
 and inert until explicit user approval. Approval replaces the native Sketch via
 the existing document transaction and invokes downstream recompute through the
 existing evaluator/OCCT path. This does not introduce a separate sketch engine,
-and it does not yet create new Sketch features or infer constraints automatically.
+and it does not yet create new Sketch features or infer constraints automatically. Geometry proposals must target an existing Sketch; creating a new native Sketch feature is a separate operation that remains in the modeling workflow.
