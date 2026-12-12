@@ -430,3 +430,27 @@ pub fn write_drawing_svg_sheets_with_gdt(
     if outputs.is_empty() { return Err("drawing plan contains no sheets".into()); }
     Ok(outputs)
 }
+
+    #[test]
+    fn full_gdt_svg_export_runs_both_drawing_and_gdt_audits() {
+        use crate::drawing::projection::{Curve2,CurveRole,CurveVisibility,Point2,Point3,ProjectedCurve,ProjectionFrame,ProjectionResult};
+        let (spec,plan,gdt,attachments)=fixture();
+        let placed=plan_gdt_annotations(&spec,&plan,&gdt,&attachments).unwrap();
+        let projection=ProjectionResult {
+            schema_version:1,model_document_id:"M-GDT".into(),model_revision:4,view_id:"front".into(),
+            frame:ProjectionFrame{
+                origin:Point3{x:0.0,y:0.0,z:0.0},right:Point3{x:1.0,y:0.0,z:0.0},
+                up:Point3{x:0.0,y:1.0,z:0.0},direction:Point3{x:0.0,y:0.0,z:1.0},
+            },
+            tolerance:1.0e-6,
+            curves:vec![ProjectedCurve{
+                id:"edge-1".into(),visibility:CurveVisibility::Visible,role:CurveRole::SharpEdge,
+                geometry:Curve2::Line{start:Point2{x:-20.0,y:-10.0},end:Point2{x:20.0,y:10.0}},
+                source_edges:Vec::new(),
+            }],
+        };
+        let svg=write_sheet_svg_with_gdt(&spec,&plan,&[projection],1,super::super::svg::SvgExportOptions::default(),&gdt,&placed).unwrap();
+        assert!(svg.contains("class=\"gdt-datum\""));
+        assert!(svg.contains("class=\"gdt-frame\""));
+        assert!(svg.ends_with("</svg>"));
+    }
