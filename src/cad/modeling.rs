@@ -3822,6 +3822,37 @@ impl NativeModelingSession {
         );
         let is_pocket = matches!(definition, FeatureDefinition::Pocket { .. });
         let is_pattern = matches!(definition, FeatureDefinition::LinearPocketPattern { .. } | FeatureDefinition::CircularPocketPattern { .. });
+        let is_hole_modifier = matches!(
+            definition,
+            FeatureDefinition::Hole { .. }
+                | FeatureDefinition::Counterbore { .. }
+                | FeatureDefinition::Countersink { .. }
+        );
+        if is_hole_modifier {
+            let source = match definition {
+                FeatureDefinition::Hole { target, .. }
+                | FeatureDefinition::Counterbore { target, .. }
+                | FeatureDefinition::Countersink { target, .. } => target.clone(),
+                _ => unreachable!(),
+            };
+            let before = self.document.clone();
+            let result = (|| {
+                if self.document.bodies.get(&body_id).and_then(|body| body.tip.as_ref()) != Some(&tip) {
+                    return Err("只能删除当前 Body 末端的孔系特征。".into());
+                }
+                self.document.bodies.get_mut(&body_id)
+                    .ok_or("原生文档缺少主体 Body")?.tip = Some(source);
+                self.document.features.remove(&tip);
+                self.document.revision = self.document.revision.saturating_add(1);
+                self.document.validate().map_err(|error| error.to_string())?;
+                self.validate_supported_document()?;
+                self.rebuild_current_solid()
+            })();
+            return match result {
+                Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
+                Err(error) => { self.document = before; Err(error) }
+            };
+        }
         if matches!(definition, FeatureDefinition::Shell { .. }) {
             let before = self.document.clone();
             let result = (|| {
