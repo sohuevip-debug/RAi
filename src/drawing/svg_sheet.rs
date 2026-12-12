@@ -187,7 +187,7 @@ mod tests{
     #[test]fn composes_multiple_views_frame_title_and_notes(){
         let (spec,plan,projections)=fixture();
         let svg=write_sheet_svg(&spec,&plan,&projections,1,super::super::svg::SvgExportOptions::default()).unwrap();
-        assert!(svg.contains("<svg"));assert_eq!(svg.matches("class=\\"view-geometry\\"").count(),2);
+        assert!(svg.contains("<svg"));assert_eq!(svg.matches(r#"class="view-geometry""#).count(),2);
         assert!(svg.contains("DRAWING P-009"));assert!(svg.contains("Test bracket"));assert!(svg.contains("NOTE N1: Deburr edges"));
         assert!(svg.contains("revision=9"));assert!(svg.ends_with("</svg>"));
     }
@@ -205,7 +205,7 @@ mod tests{
         let svg=write_sheet_svg(&spec,&plan,&projections,1,super::super::svg::SvgExportOptions::default()).unwrap();
         assert!(svg.contains("marker-start:url(#dim-arrow)"));
         assert!(svg.contains("40.00 mm"));
-        assert!(svg.contains("class=\\"extension\\""));
+        assert!(svg.contains(r#"class="extension""#));
     }
     #[test]fn rejects_stale_plan_and_missing_sheet(){
         let (spec,mut plan,projections)=fixture();
