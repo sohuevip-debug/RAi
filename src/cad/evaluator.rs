@@ -1332,12 +1332,12 @@ mod tests {
         };
         resolve_feature_parameters(&mut countersink, &values).unwrap();
         assert!(matches!(
-            countersink,
+            &countersink,
             FeatureDefinition::Countersink {
-                outer_diameter: ParameterValue::Scalar { value: 6.0, unit: ParameterUnit::Millimeter },
-                included_angle: ParameterValue::Scalar { value, unit: ParameterUnit::Degree },
+                outer_diameter: ParameterValue::Scalar { value: outer, unit: ParameterUnit::Millimeter },
+                included_angle: ParameterValue::Scalar { value: angle, unit: ParameterUnit::Degree },
                 ..
-            } if (value - 90.0).abs() < 1.0e-9
+            } if (*outer - 6.0).abs() < 1.0e-9 && (*angle - 90.0).abs() < 1.0e-9
         ));
         assert!(countersink.validate().is_ok());
 
