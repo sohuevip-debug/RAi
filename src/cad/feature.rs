@@ -137,8 +137,6 @@ pub enum FeatureDefinition {
         axis: AxisReference,
         angle: ParameterValue,
     },
-    /// Removes material from the target solid along the inward normal of its
-    /// sketch plane. GlobalXY preserves the legacy top-face (-Z) behavior.
     Hole {
         target: FeatureId,
         center: [f64; 2],
@@ -147,6 +145,8 @@ pub enum FeatureDefinition {
         #[serde(default)]
         extent: PocketExtent,
     },
+    /// Removes material from the target solid along the inward normal of its
+    /// sketch plane. GlobalXY preserves the legacy top-face (-Z) behavior.
     Pocket {
         target: FeatureId,
         profile: FeatureId,
@@ -391,6 +391,25 @@ mod tests {
             termination_face: Some(TopologyReference { source_feature: FeatureId::new("other"), ..face }),
         };
         assert!(foreign.validate().is_err());
+    }
+
+    #[test]
+    fn hole_definition_validates_parameters_and_roundtrips() {
+        let hole = FeatureDefinition::Hole {
+            target: FeatureId::new("base"),
+            center: [5.0, 7.0],
+            diameter: ParameterValue::Scalar { value: 6.0, unit: ParameterUnit::Millimeter },
+            depth: ParameterValue::Scalar { value: 12.0, unit: ParameterUnit::Millimeter },
+            extent: PocketExtent::Blind,
+        };
+        assert!(hole.validate().is_ok());
+        let json = serde_json::to_string(&hole).unwrap();
+        let restored: FeatureDefinition = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored, hole);
+        let invalid_center = FeatureDefinition::Hole { center: [f64::NAN, 0.0], ..hole.clone() };
+        assert!(invalid_center.validate().is_err());
+        let unsupported_extent = FeatureDefinition::Hole { extent: PocketExtent::UpToFace, ..hole };
+        assert!(unsupported_extent.validate().is_err());
     }
 
     #[test]
