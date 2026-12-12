@@ -3304,8 +3304,6 @@ impl NativeModelingSession {
         let predecessor = node.definition.suppressed_solid_predecessor()
             .cloned()
             .ok_or_else(|| "该特征没有可安全旁路的前序实体输入，暂不支持抑制。".to_owned())?;
-        let body = self.document.bodies.get(&body_id)
-            .ok_or_else(|| format!("特征所属 Body 不存在：{}", body_id.0))?;
         let predecessor_node = self.document.features.get(&predecessor)
             .ok_or_else(|| format!("找不到前序实体特征：{}", predecessor.0))?;
         if predecessor_node.suppressed
@@ -7134,6 +7132,35 @@ mod tests {
         assert!(session.document.features[&feature_id].suppressed);
         assert!(session.redo().unwrap().unwrap().is_valid());
         assert!(!session.document.features[&feature_id].suppressed);
+    }
+
+    #[test]
+    fn intermediate_feature_suppression_keeps_downstream_hole_and_body_tip() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        session.create_fillet(&[0], 1.0).unwrap();
+        let fillet_id = FeatureId::new(FILLET_ID);
+        let hole = session.create_hole_on_body(
+            &BodyId::new(BODY_ID), [0.0, 0.0], 4.0, 5.0, PocketExtent::Blind,
+        ).unwrap();
+        let hole_id = session.document.bodies[&BodyId::new(BODY_ID)].tip.clone().unwrap();
+        let filleted_hole_volume = hole.volume();
+
+        let suppressed = session.set_feature_suppressed(&fillet_id, true).unwrap();
+        let suppressed_hole = &suppressed[&BodyId::new(BODY_ID)];
+        assert!(suppressed_hole.is_valid());
+        assert!(suppressed_hole.volume() > 0.0);
+        assert!(suppressed_hole.volume() < session.current_body_solid(&BodyId::new(BODY_ID)).unwrap().volume()
+            || suppressed_hole.volume() <= filleted_hole_volume);
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref(), Some(&hole_id));
+        assert!(session.document.features[&fillet_id].suppressed);
+        assert!(!session.document.features[&hole_id].suppressed);
+
+        let restored = session.set_feature_suppressed(&fillet_id, false).unwrap();
+        assert!(restored[&BodyId::new(BODY_ID)].is_valid());
+        assert!(restored[&BodyId::new(BODY_ID)].volume() > suppressed_hole.volume());
+        assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref(), Some(&hole_id));
+        assert!(!session.document.features[&fillet_id].suppressed);
     }
 
     #[test]
