@@ -360,3 +360,10 @@ zero degrees when loading documents written before angular attachments.
 - A batch that also changes an upstream dependency of its history root is rejected before mutation because the old and new root outputs no longer share the same builder-input TShapes. This preserves the exact OCCT ancestry contract while allowing meaningful downstream multi-feature edits.
 - Added a regression test for a single atomic Pocket + Chamfer parameter batch across a Fillet consumer, including one-step Undo/Redo and rejection of an upstream-input batch.
 - This is a conservative history-driven cascade, not a guarantee that every topology selection survives every geometric edit. If OCCT reports deletion, splitting, merging, or ambiguous ancestry, the edit is rejected rather than silently selecting a different edge or face. Build and tests have not been run.
+
+
+### Atomic cascade deletion hardening
+
+- Single-Body and document-wide cascade deletion now treat the OCCT output cache as part of the same transaction as the feature graph. Any failed deletion restores both the document and the exact pre-edit cache snapshot.
+- Both deletion paths reject document-revision overflow instead of saturating the revision counter and committing a mutation with an unchanged revision.
+- Added regression coverage for revision-overflow rejection in single-Body and multi-Body cascade deletion, including preservation of feature/Body membership, undo depth, and cache statistics. Tests were added but not executed.
