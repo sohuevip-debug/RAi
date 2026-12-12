@@ -81,7 +81,9 @@ pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proj
         }
         let Some(s)=sheets.get(&d.sheet_number)else{out.push(issue(DrawingProblemCode.MissingView,Some(&d.dimension_id),"dimension references missing sheet"));continue;};
         let pts=d.witness_points_mm;
+        // Reject NaN/Inf before bounds checks; IEEE comparisons with NaN are false.
         let invalid=pts.iter().any(|p|!p[0].is_finite()||!p[1].is_finite()||p[0]<10.0||p[0]>s.width_mm-10.0||p[1]<10.0||p[1]>s.height_mm-10.0)
+            ||d.anchor_mm.iter().any(|v|!v.is_finite())
             ||d.anchor_mm[0]<10.0||d.anchor_mm[0]>s.width_mm-10.0||d.anchor_mm[1]<10.0||d.anchor_mm[1]>s.height_mm-10.0;
         if invalid{out.push(issue(DrawingProblemCode.LayoutOverflow,Some(&d.dimension_id),"dimension witness or anchor lies outside printable sheet"));continue;}
         let width=(d.formatted_text.chars().count().max(1) as f64*1.5).max(4.0);
