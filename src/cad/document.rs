@@ -72,9 +72,9 @@ pub struct RecomputePlan {
     pub skipped_suppressed: Vec<FeatureId>,
 }
 
-/// A dependency-closed partial recompute plan rooted at one changed feature.
-/// Active affected nodes are topologically ordered; required_inputs are stable
-/// upstream outputs that a future geometry cache may reuse.
+/// A dependency-closed partial recompute plan rooted at one or more changed features.
+/// Active affected nodes are topologically ordered; required_inputs identify
+/// unaffected upstream outputs reused by the incremental OCCT evaluator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecomputeScopePlan {
     /// All requested change roots, sorted and deduplicated for deterministic plans.
