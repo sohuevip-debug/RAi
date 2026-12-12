@@ -5037,7 +5037,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
 
     pub fn current_body_solids(&self) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
         self.document.validate().map_err(|error| error.to_string())?;
-        super::evaluator::recompute_document_bodies_with_cache(
+        super::evaluator::recompute_document_bodies_dirty_with_cache(
             &self.document, &mut self.output_cache.borrow_mut(),
         )
     }
@@ -5051,7 +5051,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
     }
 
     fn rebuild_current_body_solids(&self) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
-        super::evaluator::recompute_document_bodies_with_cache(
+        super::evaluator::recompute_document_bodies_dirty_with_cache(
             &self.document, &mut self.output_cache.borrow_mut(),
         )
     }
