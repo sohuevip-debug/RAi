@@ -367,3 +367,10 @@ zero degrees when loading documents written before angular attachments.
 - Single-Body and document-wide cascade deletion now treat the OCCT output cache as part of the same transaction as the feature graph. Any failed deletion restores both the document and the exact pre-edit cache snapshot.
 - Both deletion paths reject document-revision overflow instead of saturating the revision counter and committing a mutation with an unchanged revision.
 - Added regression coverage for revision-overflow rejection in single-Body and multi-Body cascade deletion, including preservation of feature/Body membership, undo depth, and cache statistics. Tests were added but not executed.
+
+
+### Independent OCCT history roots in atomic edit batches
+
+- Parameter-expression batches and full Feature Definition batches now accept multiple independent topology-history roots when their downstream dependency closures are disjoint. Each root retains its own pre-edit OCCT output snapshot and is migrated/recomputed only within its own closure, in deterministic root order.
+- A batch is still rejected before mutation when two roots share any downstream feature, or when an edit changes a history root's upstream input TShape. These cases require a coordinated multi-input Builder History contract and are not approximated by serially replaying unrelated histories.
+- Added a two-Body regression scenario with independent Fillet → Fillet chains. It covers simultaneous root parameter edits, full-definition edits, one-step Undo/Redo, and valid rebuilt OCCT solids. Tests were added but not executed.
