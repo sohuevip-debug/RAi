@@ -615,3 +615,110 @@ impl NativeSketchCreationProposal {
         NativeCadContextSnapshot::capture(session)
     }
 }
+
+
+/// A single approval-gated native solid feature driven by an existing Sketch Feature.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativeSketchSolidProposal {
+    pub document_id: String,
+    pub expected_revision: u64,
+    pub body_id: String,
+    pub sketch_feature_id: String,
+    pub operation: String,
+    pub distance_or_angle: f64,
+    pub symmetric: bool,
+    pub axis: Option<crate::cad::AxisReference>,
+    pub pocket_extent: Option<crate::cad::PocketExtent>,
+    approved: bool,
+}
+
+impl NativeSketchSolidProposal {
+    pub fn new(
+        session: &NativeModelingSession,
+        body_id: impl Into<String>,
+        sketch_feature_id: impl Into<String>,
+        operation: impl Into<String>,
+        value: f64,
+        symmetric: bool,
+        axis: Option<crate::cad::AxisReference>,
+        pocket_extent: Option<crate::cad::PocketExtent>,
+    ) -> Result<Self, String> {
+        let body_id = body_id.into();
+        let sketch_feature_id = sketch_feature_id.into();
+        let operation = operation.into();
+        if !value.is_finite() || value <= 0.0 {
+            return Err("Extrude 距离、Revolve 角度或 Pocket 深度必须是有限正数。".into());
+        }
+        let body = crate::cad::BodyId::new(body_id.clone());
+        let feature = FeatureId::new(sketch_feature_id.clone());
+        let node = session.document.features.get(&feature)
+            .ok_or_else(|| format!("Sketch Feature '{}' 不存在。", sketch_feature_id))?;
+        if node.body != body {
+            return Err(format!("Sketch Feature '{}' 不属于 Body '{}'。", sketch_feature_id, body_id));
+        }
+        if !matches!(&node.definition, FeatureDefinition::Sketch { .. }) {
+            return Err(format!("Feature '{}' 不是 Sketch。", sketch_feature_id));
+        }
+        match operation.as_str() {
+            "extrude" => {
+                if axis.is_some() || pocket_extent.is_some() { return Err("Extrude 不接受 axis 或 pocket_extent。".into()); }
+                if session.document.bodies.get(&body).and_then(|item| item.tip.as_ref()).is_some() {
+                    return Err("首个 Extrude 要求目标 Body 尚无实体 Tip。".into());
+                }
+            }
+            "revolve" => {
+                let axis = axis.as_ref().ok_or_else(|| "Revolve 必须提供轴定义。".to_string())?;
+                if pocket_extent.is_some() { return Err("Revolve 不接受 pocket_extent。".into()); }
+                if axis.origin.iter().chain(axis.direction.iter()).any(|v| !v.is_finite())
+                    || axis.direction.iter().map(|v| v*v).sum::<f64>() <= 1.0e-20 {
+                    return Err("Revolve 轴必须是有限且非零的方向。".into());
+                }
+                if let Some(local) = &axis.sketch_local { local.validate()?; }
+                if session.document.bodies.get(&body).and_then(|item| item.tip.as_ref()).is_some() {
+                    return Err("首个 Revolve 要求目标 Body 尚无实体 Tip。".into());
+                }
+            }
+            "pocket" => {
+                if axis.is_some() || symmetric { return Err("Pocket 不接受 axis 或 symmetric。".into()); }
+                if !matches!(pocket_extent, Some(crate::cad::PocketExtent::Blind | crate::cad::PocketExtent::ThroughAll)) {
+                    return Err("Pocket extent 仅支持 blind 或 through_all。".into());
+                }
+                if session.document.bodies.get(&body).and_then(|item| item.tip.as_ref()).is_none() {
+                    return Err("Pocket 要求目标 Body 已有实体 Tip。".into());
+                }
+            }
+            _ => return Err(format!("不支持的 Sketch 实体特征：{operation}")),
+        }
+        Ok(Self {
+            document_id: session.document.id.clone(),
+            expected_revision: session.document.revision,
+            body_id,
+            sketch_feature_id,
+            operation,
+            distance_or_angle: value,
+            symmetric,
+            axis,
+            pocket_extent,
+            approved: false,
+        })
+    }
+
+    pub fn approve(&mut self) { self.approved = true; }
+    pub fn is_approved(&self) -> bool { self.approved }
+
+    pub fn apply(&self, session: &mut NativeModelingSession) -> Result<NativeCadContextSnapshot, String> {
+        if !self.approved { return Err("原生实体特征提案尚未获得用户批准。".into()); }
+        if session.document.id != self.document_id || session.document.revision != self.expected_revision {
+            return Err("原生文档已变化，实体特征提案已过期；请重新检查 Feature Tree。".into());
+        }
+        let body = crate::cad::BodyId::new(self.body_id.clone());
+        let sketch = FeatureId::new(self.sketch_feature_id.clone());
+        match self.operation.as_str() {
+            "extrude" => { session.create_extrude_from_sketch_feature(&body, &sketch, self.distance_or_angle, self.symmetric)?; }
+            "revolve" => { session.create_revolve_from_sketch_feature(&body, &sketch, self.axis.clone().ok_or("Revolve 轴缺失。")?, self.distance_or_angle)?; }
+            "pocket" => { session.create_pocket_from_sketch_feature(&body, &sketch, self.distance_or_angle, self.pocket_extent.ok_or("Pocket extent 缺失。")?, None)?; }
+            _ => return Err("实体特征操作类型无效。".into()),
+        }
+        NativeCadContextSnapshot::capture(session)
+    }
+}
