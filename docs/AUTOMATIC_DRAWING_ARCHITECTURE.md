@@ -119,8 +119,11 @@ No mesh fallback is permitted.
 The RAi adapter now converts revision-bound OCCT HLR edge handles into the
 serializable `ProjectionResult` contract. cadrum preserves native B-splines
 and uses OCCT `GeomConvert::CurveToBSplineCurve` to represent supported
-analytic edge curves (including lines and conics) as exact rational or
-non-rational B-spline bases. This is basis conversion, not tessellation.
+bounded analytic edge curves (including trimmed lines, circles, ellipses,
+hyperbolas, parabolas, and Bezier curves) as exact rational or non-rational
+B-spline bases. The conversion is restricted to OCCT-supported exact basis
+conversions; unsupported curve families are rejected rather than sent through
+an approximation path.
 
 Projected control poles are transformed into the drawing frame while knots,
 multiplicities, degree, rational weights, periodicity, trim interval, and edge
