@@ -1148,4 +1148,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn topology_modifier_tool_parses_persistent_edge_tokens_and_enforces_approval_barrier() {
+        let mut session = NativeModelingSession::new();
+        let body = session.create_body("topology-tool-body", "Topology Tool Body").unwrap();
+        let sketch_id = crate::cad::FeatureId::new("topology-tool-sketch");
+        let sketch = crate::cad::parse_profile_text(
+            "L,0,0,20,0\\nL,20,0,20,10\\nL,20,10,0,10\\nL,0,10,0,0"
+        ).unwrap();
+        session.create_sketch_on_body(&body, sketch_id.clone(), "Profile", sketch).unwrap();
+        session.create_extrude_from_sketch_feature(&body, &sketch_id, 12.0, false).unwrap();
+        let source = session.document.bodies[&body].tip.clone().unwrap();
+        let solid = session.current_body_solid(&body).unwrap();
+        let reference = crate::cad::capture_edge_reference(source.clone(), solid.iter_edge().next().unwrap()).unwrap();
+        let arguments = serde_json::json!({
+            "body_id": body.0,
+            "source_feature_id": source.0,
+            "operation": "fillet",
+            "references": [reference.persistent_name],
+            "value_mm": 1.0
+        }).to_string();
+        let run = execute_native_agent_turn(&session, vec![
+            NativeAgentToolCall { id: "topology-1".into(), name: "propose_topology_modifier".into(), arguments_json: arguments },
+            NativeAgentToolCall { id: "inspect-deferred".into(), name: "inspect_native_model".into(), arguments_json: "{}".into() },
+        ]).unwrap();
+        assert_eq!(run.status, NativeAgentRunStatus::AwaitingUserApproval);
+        assert_eq!(run.results.len(), 1);
+        assert_eq!(run.deferred_calls.len(), 1);
+        assert!(matches!(&run.results[0].response,
+            Ok(NativeAgentToolResponse::TopologyModifierProposal(proposal)) if !proposal.is_approved()));
+    }
+
 }
