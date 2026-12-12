@@ -861,8 +861,14 @@ impl NativeModelingSession {
             self.document.validate().map_err(|error| error.to_string())?;
             let affected_plane_ids = self.document.datum_plane_dependency_closure(datum_plane_id);
             let affected: Vec<_> = self.document.features.values().filter_map(|node| {
-                matches!(&node.definition, FeatureDefinition::Sketch { sketch }
-                    if matches!(&sketch.plane, SketchPlane::Datum(id) if affected_plane_ids.contains(id)))
+                let plane = match &node.definition {
+                    FeatureDefinition::Sketch { sketch } => Some(&sketch.plane),
+                    FeatureDefinition::Hole { plane, .. }
+                    | FeatureDefinition::Counterbore { plane, .. }
+                    | FeatureDefinition::Countersink { plane, .. } => Some(plane),
+                    _ => None,
+                };
+                matches!(plane, Some(SketchPlane::Datum(id)) if affected_plane_ids.contains(id))
                     .then_some(node.id.clone())
             }).collect();
             for id in affected {
@@ -7657,9 +7663,9 @@ mod tests {
         session.update_datum_plane(DatumPlane {
             id: "datum-top-face".into(),
             name: "Top Face".into(),
-            origin: [0.0, 0.0, 8.0],
-            u_axis: [0.0, 1.0, 0.0],
-            v_axis: [-1.0, 0.0, 0.0],
+            origin: [0.0, 0.0, 7.0],
+            u_axis: [1.0, 0.0, 0.0],
+            v_axis: [0.0, 1.0, 0.0],
         }).unwrap();
         assert!(session.current_body_solid(&body_id).unwrap().is_valid());
     }
