@@ -4041,6 +4041,7 @@ impl NativeModelingSession {
     pub fn delete_feature_cascade(&mut self, target: &FeatureId) -> Result<Option<Solid>, String> {
         let plan = self.plan_feature_cascade_delete(target)?;
         let before = self.document.clone();
+        let cache_before = self.output_cache.borrow().clone();
         let result = (|| {
             for id in &plan.removal_order { self.document.features.remove(id); }
             if plan.removes_entire_body {
@@ -4056,7 +4057,8 @@ impl NativeModelingSession {
                 self.document.bodies.get_mut(&BodyId::new(BODY_ID))
                     .ok_or("级联删除后原生 Body 丢失")?.tip = Some(new_tip);
             }
-            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.revision = self.document.revision.checked_add(1)
+                .ok_or_else(|| "文档 revision 溢出，拒绝删除特征。".to_owned())?;
             self.document.validate().map_err(|error| error.to_string())?;
             if self.document.features.is_empty() { Ok(None) }
             else {
@@ -4066,7 +4068,11 @@ impl NativeModelingSession {
         })();
         match result {
             Ok(solid) => { self.undo.push(before); self.redo.clear(); Ok(solid) }
-            Err(error) => { self.document = before; Err(error) }
+            Err(error) => {
+                self.document = before;
+                *self.output_cache.borrow_mut() = cache_before;
+                Err(error)
+            }
         }
     }
 
@@ -4167,7 +4173,8 @@ impl NativeModelingSession {
                     }
                 }
             }
-            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.revision = self.document.revision.checked_add(1)
+                .ok_or_else(|| "文档 revision 溢出，拒绝删除特征。".to_owned())?;
             self.document.validate().map_err(|error| error.to_string())?;
             let solids = if self.document.features.is_empty() {
                 std::collections::BTreeMap::new()
