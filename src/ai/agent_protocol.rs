@@ -1212,6 +1212,26 @@ mod tests {
     }
 
     #[test]
+    fn countersink_tool_schema_and_parser_accept_conical_hole_parameters() {
+        let schema: serde_json::Value = serde_json::from_str(
+            native_agent_tool_schema("propose_sketch_solid_feature").unwrap()
+        ).unwrap();
+        assert!(schema["properties"]["operation"]["enum"].as_array().unwrap()
+            .iter().any(|value| value == "countersink"));
+        let request = parse_native_agent_tool_call(
+            "propose_sketch_solid_feature",
+            r#"{"body_id":"body-main","sketch_feature_id":"countersink-diameter","operation":"countersink","value":90.0,"symmetric":false,"axis_origin":null,"axis_direction":null,"local_axis_origin":null,"local_axis_direction":null,"pocket_extent":null}"#,
+        ).unwrap();
+        assert!(matches!(request, NativeAgentToolRequest::ProposeSketchSolidFeature {
+            operation, value: 90.0, symmetric: false, axis: None, pocket_extent: None, ..
+        } if operation == "countersink"));
+        assert!(parse_native_agent_tool_call(
+            "propose_sketch_solid_feature",
+            r#"{"body_id":"body-main","sketch_feature_id":"countersink-diameter","operation":"countersink","value":90.0,"symmetric":false,"axis_origin":null,"axis_direction":null,"local_axis_origin":null,"local_axis_direction":null,"pocket_extent":"blind"}"#,
+        ).is_err());
+    }
+
+    #[test]
     fn counterbore_tool_accepts_only_a_single_circle_sketch_operation_shape() {
         let schema: serde_json::Value = serde_json::from_str(
             native_agent_tool_schema("propose_sketch_solid_feature").unwrap()
