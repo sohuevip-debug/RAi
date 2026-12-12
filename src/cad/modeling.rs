@@ -1171,21 +1171,13 @@ impl NativeModelingSession {
                     .definition = definition.clone();
                 impacted_features.extend(self.document.mark_dirty_from(feature_id).map_err(|error| error.to_string())?);
             }
-            let chained_history_features: Vec<_> = impacted_features.iter().filter(|id| {
-                self.document.topology_reference_bindings_for_source(id)
-                    .iter().any(|(owner, _)| owner != *id)
-            }).filter(|id| history_edits.first() != Some(*id)).map(|id| id.0.clone()).collect();
-            if !chained_history_features.is_empty() {
-                return Err(format!(
-                    "本次修改还会改变下游特征 {:?} 的拓扑输出；多级历史链尚未支持，已拒绝提交。",
-                    chained_history_features
-                ));
-            }
+            let affected_for_history = impacted_features.clone();
             self.document.revision = self.document.revision.saturating_add(1);
             self.document.validate().map_err(|error| error.to_string())?;
 
             if let Some(feature_id) = history_edits.first() {
                 self.recompute_and_migrate_edited_feature(feature_id, old_feature_output.as_ref())?;
+                self.recompute_downstream_topology_chain(feature_id, &affected_for_history)?;
             }
             let solids = self.rebuild_current_body_solids()?;
             self.mark_recomputed_features()?;
