@@ -631,6 +631,10 @@ impl CadDocument {
         let mut changed_features = Vec::new();
         let mut changed_references = 0usize;
         for (id, node) in &mut candidate.features {
+            // The result feature's own selections are inputs to the OCCT builder
+            // that produced this result. They must stay bound to the source shape;
+            // only downstream consumers are migrated to the result topology.
+            if id == result_feature { continue; }
             let changed = node.definition.remap_topology_references(
                 source_feature, result_feature, replacements,
             ).map_err(|message| fail("TOPOLOGY_REMAP_REJECTED", format!(
@@ -1177,6 +1181,66 @@ mod tests {
         assert_eq!(document.features[&FeatureId::new("extrude-a")].state, FeatureState::UpToDate);
     }
 
+
+    #[test]
+    fn topology_history_remap_preserves_result_feature_builder_inputs() {
+        use super::super::feature::{PocketExtent, TopologyReference, TopologyReferenceKind};
+        let mut document = CadDocument::new("doc-topology-remap", "Topology remap", CadLengthUnit::Millimeter);
+        let body = add_body(&mut document, "body-a", "pocket-a");
+        document.features.insert(FeatureId::new("base-sketch"), sketch_node("base-sketch", &body));
+        document.features.insert(FeatureId::new("profile-sketch"), sketch_node("profile-sketch", &body));
+        document.features.insert(FeatureId::new("extrude-a"), extrude_node("extrude-a", &body, "base-sketch"));
+        let source = FeatureId::new("extrude-a");
+        let result = FeatureId::new("fillet-a");
+        let source_edge = TopologyReference {
+            source_feature: source.clone(), kind: TopologyReferenceKind::Edge,
+            persistent_name: "rai-edge-v2:source-edge".into(),
+        };
+        let source_face = TopologyReference {
+            source_feature: source.clone(), kind: TopologyReferenceKind::Face,
+            persistent_name: "rai-face-v1:source-face".into(),
+        };
+        document.features.insert(result.clone(), FeatureNode {
+            id: result.clone(), body: body.clone(), name: "Fillet".into(),
+            definition: FeatureDefinition::Fillet {
+                source: source.clone(),
+                radius: ParameterValue::Scalar { value: 1.0, unit: ParameterUnit::Millimeter },
+                edges: vec![source_edge.clone()],
+            },
+            suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+        document.features.insert(FeatureId::new("pocket-a"), FeatureNode {
+            id: FeatureId::new("pocket-a"), body, name: "Downstream Pocket".into(),
+            definition: FeatureDefinition::Pocket {
+                target: source.clone(), profile: FeatureId::new("profile-sketch"),
+                depth: ParameterValue::Scalar { value: 2.0, unit: ParameterUnit::Millimeter },
+                extent: PocketExtent::UpToFace, termination_face: Some(source_face.clone()),
+            },
+            suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+        let replacements = [
+            ("rai-edge-v2:source-edge".to_owned(), TopologyReference {
+                source_feature: result.clone(), kind: TopologyReferenceKind::Edge,
+                persistent_name: "rai-edge-v2:result-edge".into(),
+            }),
+            ("rai-face-v1:source-face".to_owned(), TopologyReference {
+                source_feature: result.clone(), kind: TopologyReferenceKind::Face,
+                persistent_name: "rai-face-v1:result-face".into(),
+            }),
+        ].into_iter().collect();
+
+        let changed = document.remap_topology_references(&source, &result, &replacements).unwrap();
+        assert_eq!(changed, 1, "only the downstream Pocket face should be migrated");
+        let FeatureDefinition::Fillet { source: builder_source, edges, .. } =
+            &document.features[&result].definition else { panic!("result feature must remain a Fillet"); };
+        assert_eq!(builder_source, &source);
+        assert_eq!(edges, &vec![source_edge]);
+        let FeatureDefinition::Pocket { target, termination_face: Some(face), .. } =
+            &document.features[&FeatureId::new("pocket-a")].definition else { panic!("downstream feature must remain a Pocket"); };
+        assert_eq!(target, &result);
+        assert_eq!(face.source_feature, result);
+        assert_eq!(face.persistent_name, "rai-face-v1:result-face");
+    }
 
     #[test]
     fn topology_reference_collection_is_source_scoped_and_deterministic() {
