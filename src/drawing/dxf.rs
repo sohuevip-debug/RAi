@@ -422,7 +422,7 @@ pub fn write_sheet_dxf(
                 point(&mut annotations, 10, 20, 30, first[0], first[1]);
                 point(&mut annotations, 15, 25, 35, second[0], second[1]);
                 pair(&mut annotations, 100, "AcDbRadialDimension");
-                pair(&mut annotations, 40, format!("{:.12}", dimension.anchor_mm[0].hypot(dimension.anchor_mm[1]) - first[0].hypot(first[1])));
+                pair(&mut annotations, 40, format!("{:.12}", (dimension.anchor_mm[0]-second[0]).hypot(dimension.anchor_mm[1]-second[1])));
             }
             super::DimensionKind::Diameter => {
                 // Group 10 is the opposite diameter endpoint; group 15 is
@@ -430,8 +430,7 @@ pub fn write_sheet_dxf(
                 point(&mut annotations, 10, 20, 30, first[0], first[1]);
                 point(&mut annotations, 15, 25, 35, second[0], second[1]);
                 pair(&mut annotations, 100, "AcDbDiametricDimension");
-                let midpoint=[(first[0]+second[0])*0.5,(first[1]+second[1])*0.5];
-                pair(&mut annotations, 40, format!("{:.12}", (dimension.anchor_mm[0]-midpoint[0]).hypot(dimension.anchor_mm[1]-midpoint[1])));
+                pair(&mut annotations, 40, format!("{:.12}", (dimension.anchor_mm[0]-second[0]).hypot(dimension.anchor_mm[1]-second[1])));
             }
             _ => unreachable!("dimension kinds were filtered above"),
         }
