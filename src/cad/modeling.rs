@@ -1480,6 +1480,9 @@ impl NativeModelingSession {
                 hole_diameter: ParameterValue::Scalar {
                     value: hole_diameter, unit: ParameterUnit::Millimeter,
                 },
+                hole_depth: ParameterValue::Scalar {
+                    value: hole_depth, unit: ParameterUnit::Millimeter,
+                },
                 outer_diameter: ParameterValue::Scalar {
                     value: outer_diameter_mm, unit: ParameterUnit::Millimeter,
                 },
