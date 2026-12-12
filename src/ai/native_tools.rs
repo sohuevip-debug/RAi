@@ -579,7 +579,7 @@ impl NativeSketchCreationProposal {
             return Err("新建 Sketch 至少需要一个几何实体。".into());
         }
         sketch.validate()?;
-        let (_, solve_report) = crate::cad::solver::solve_sketch(&sketch)?;
+        let (sketch, solve_report) = crate::cad::solver::solve_sketch(&sketch)?;
         Ok(Self {
             document_id: session.document.id.clone(),
             expected_revision: session.document.revision,
