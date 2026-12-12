@@ -389,21 +389,51 @@ pub fn write_sheet_dxf(
         pair(&mut annotations, 8, "DIMENSIONS");
         pair(&mut annotations, 100, "AcDbDimension");
         pair(&mut annotations, 2, format!("*D{}", index + 1));
-        pair(&mut annotations, 70, if dimension.kind == super::DimensionKind::Coordinate { 6 } else { 1 });
+        let dimension_type = match dimension.kind {
+            super::DimensionKind::Linear => 1,
+            super::DimensionKind::Coordinate => 6,
+            super::DimensionKind::Diameter => 3,
+            super::DimensionKind::Radius => 4,
+            _ => unreachable!("dimension kinds were filtered above"),
+        };
+        pair(&mut annotations, 70, dimension_type | 32);
         let dxf_label = dimension.formatted_text.replace("⌀", "%%c").replace("−", "-");
         pair(&mut annotations, 1, dxf_label);
         pair(&mut annotations, 3, "STANDARD");
-        point(&mut annotations, 10, 20, 30, dimension.anchor_mm[0], dimension.anchor_mm[1]);
-        if dimension.kind == super::DimensionKind::Coordinate {
-            pair(&mut annotations, 100, "AcDbOrdinateDimension");
-            point(&mut annotations, 13, 23, 33, second[0], second[1]);
-            point(&mut annotations, 14, 24, 34, dimension.anchor_mm[0], dimension.anchor_mm[1]);
-            pair(&mut annotations, 71, 0); // X ordinate
-        } else {
-            pair(&mut annotations, 100, "AcDbAlignedDimension");
-            point(&mut annotations, 13, 23, 33, first[0], first[1]);
-            point(&mut annotations, 14, 24, 34, second[0], second[1]);
-            pair(&mut annotations, 50, format!("{rotation:.12}"));
+        point(&mut annotations, 11, 21, 31, dimension.anchor_mm[0], dimension.anchor_mm[1]);
+        match dimension.kind {
+            super::DimensionKind::Coordinate => {
+                point(&mut annotations, 10, 20, 30, 0.0, 0.0);
+                pair(&mut annotations, 100, "AcDbOrdinateDimension");
+                point(&mut annotations, 13, 23, 33, second[0], second[1]);
+                point(&mut annotations, 14, 24, 34, dimension.anchor_mm[0], dimension.anchor_mm[1]);
+                pair(&mut annotations, 71, 0); // X ordinate
+            }
+            super::DimensionKind::Linear => {
+                point(&mut annotations, 10, 20, 30, dimension.anchor_mm[0], dimension.anchor_mm[1]);
+                pair(&mut annotations, 100, "AcDbAlignedDimension");
+                point(&mut annotations, 13, 23, 33, first[0], first[1]);
+                point(&mut annotations, 14, 24, 34, second[0], second[1]);
+                pair(&mut annotations, 50, format!("{rotation:.12}"));
+            }
+            super::DimensionKind::Radius => {
+                // For radial dimensions, group 10 is the circle center and
+                // group 15 is the chord point on the circumference.
+                point(&mut annotations, 10, 20, 30, first[0], first[1]);
+                point(&mut annotations, 15, 25, 35, second[0], second[1]);
+                pair(&mut annotations, 100, "AcDbRadialDimension");
+                pair(&mut annotations, 40, format!("{:.12}", dimension.anchor_mm[0].hypot(dimension.anchor_mm[1]) - first[0].hypot(first[1])));
+            }
+            super::DimensionKind::Diameter => {
+                // Group 10 is the opposite diameter endpoint; group 15 is
+                // the first endpoint on the circle.
+                point(&mut annotations, 10, 20, 30, first[0], first[1]);
+                point(&mut annotations, 15, 25, 35, second[0], second[1]);
+                pair(&mut annotations, 100, "AcDbDiametricDimension");
+                let midpoint=[(first[0]+second[0])*0.5,(first[1]+second[1])*0.5];
+                pair(&mut annotations, 40, format!("{:.12}", (dimension.anchor_mm[0]-midpoint[0]).hypot(dimension.anchor_mm[1]-midpoint[1])));
+            }
+            _ => unreachable!("dimension kinds were filtered above"),
         }
     }
     // ISO-style printable frame, with a reserved lower-right title-block zone.
