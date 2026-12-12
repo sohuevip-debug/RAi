@@ -299,39 +299,37 @@ impl FeatureDefinition {
                 hole_depth.validate_positive("countersink pilot-hole depth")?;
                 outer_diameter.validate_positive("countersink outer diameter")?;
                 included_angle.validate_positive("countersink included angle")?;
-                for (label, value) in [
-                    ("pilot-hole diameter", hole_diameter),
-                    ("pilot-hole depth", hole_depth),
-                    ("outer diameter", outer_diameter),
-                    ("included angle", included_angle),
-                ] {
-                    if let ParameterValue::Scalar { value, unit } = value {
-                        let expected = if label == "included angle" { ParameterUnit::Degree } else { ParameterUnit::Millimeter };
-                        if *unit != expected || !value.is_finite() {
-                            return Err(format!("Countersink {label} has an invalid unit or value."));
-                        }
-                    } else if matches!(value, ParameterValue::Expression(_)) {
-                        return Err(format!("Countersink {label} expression must be evaluated before recompute."));
+                let scalar_mm = |value: &ParameterValue, label: &str| -> Result<f64, String> {
+                    match value {
+                        ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
+                            if value.is_finite() && *value > 0.0 => Ok(*value),
+                        _ => Err(format!("Countersink {label} must be a positive millimeter scalar.")),
+                    }
+                };
+                let pilot = scalar_mm(hole_diameter, "pilot-hole diameter")?;
+                let pilot_depth = scalar_mm(hole_depth, "pilot-hole depth")?;
+                let outer = match outer_diameter {
+                    ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
+                        if value.is_finite() && *value > 0.0 => Some(*value),
+                    ParameterValue::Expression(_) => None,
+                    _ => return Err("Countersink outer diameter must be a positive millimeter value or expression.".into()),
+                };
+                let angle = match included_angle {
+                    ParameterValue::Scalar { value, unit: ParameterUnit::Degree }
+                        if value.is_finite() && *value > 0.0 && *value < 180.0 => Some(*value),
+                    ParameterValue::Expression(_) => None,
+                    _ => return Err("Countersink included angle must be a positive degree value or expression.".into()),
+                };
+                if let Some(outer) = outer {
+                    if outer <= pilot + 1.0e-9 {
+                        return Err("Countersink outer diameter must exceed pilot-hole diameter.".into());
                     }
                 }
-                let (pilot, depth, outer, angle) = match (hole_diameter, hole_depth, outer_diameter, included_angle) {
-                    (
-                        ParameterValue::Scalar { value: pilot, .. },
-                        ParameterValue::Scalar { value: depth, .. },
-                        ParameterValue::Scalar { value: outer, .. },
-                        ParameterValue::Scalar { value: angle, .. },
-                    ) => (*pilot, *depth, *outer, *angle),
-                    _ => return Err("Countersink dimensions must be scalar values.".into()),
-                };
-                if outer <= pilot + 1.0e-9 {
-                    return Err("Countersink outer diameter must exceed pilot-hole diameter.".into());
-                }
-                if !(0.0 < angle && angle < 180.0) {
-                    return Err("Countersink included angle must be between 0 and 180 degrees.".into());
-                }
-                let cone_depth = (outer - pilot) * 0.5 / (angle.to_radians() * 0.5).tan();
-                if !cone_depth.is_finite() || cone_depth >= depth - 1.0e-9 {
-                    return Err("Countersink cone depth must be less than its pilot-hole depth.".into());
+                if let (Some(outer), Some(angle)) = (outer, angle) {
+                    let cone_depth = (outer - pilot) * 0.5 / (angle.to_radians() * 0.5).tan();
+                    if !cone_depth.is_finite() || cone_depth >= pilot_depth - 1.0e-9 {
+                        return Err("Countersink cone depth must be less than its pilot-hole depth.".into());
+                    }
                 }
                 Ok(())
             }
