@@ -340,3 +340,22 @@ without claiming to reconstruct OCCT leader topology. Candidate leader crossing
 checks run during in-process planning; externally supplied plans still need an
 independent segment-level audit before they can be treated as fully release
 audited.
+
+
+## Analytic radius and diameter dimensions (landed)
+
+Radius and diameter intents now resolve from one persistent OCCT face
+reference. The planner uses cadrum's existing exact elementary-surface
+descriptor (Face::surface) and accepts cylindrical faces only in an end-on
+view aligned with the cylinder axis, plus spherical faces in any orthographic
+view. It derives the witness geometry from the OCCT surface origin, axis frame,
+and analytic radius; no mesh fitting, screen-space circle detection, or
+copied measurement value is used. Ambiguous/stale face references and
+unsupported plane, cone, and torus cases fail closed.
+
+The resolved radius/diameter values now flow through the common sheet plan to
+SVG, DXF, and PDF. DXF maps the diameter symbol to its native %%c text
+control sequence; PDF's current base-font route uses the ASCII label DIA
+because embedded Unicode font support is still outstanding. This does not
+implement angle dimensions, torus major/minor radius selection, or semantic
+hole callouts/depth extraction.
