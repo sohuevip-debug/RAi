@@ -14,9 +14,11 @@ pub mod occt;
 pub mod dxf;
 pub mod layout;
 pub mod dimensions;
+pub mod svg;
 
 pub use layout::plan_projection_layout;
 pub use dimensions::{plan_projection_layout_with_cache, plan_projection_layout_with_solids};
+pub use svg::{write_projection_svg, SvgExportOptions};
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
