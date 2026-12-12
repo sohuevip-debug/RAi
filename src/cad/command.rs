@@ -516,15 +516,27 @@ mod tests {
     }
 
     #[test]
-    fn tampered_plan_preview_metrics_are_rejected_without_mutating_session() {
-        let mut session = NativeModelingSession::new();
-        let plan = CadPlan::new(vec![box_command()]).unwrap();
-        let mut preview = plan.preview(&session).unwrap();
-        preview.steps[0].volume_mm3 += 1.0;
-        let before = session.document.clone();
-        assert!(plan.apply_preview(&mut session, &preview).is_err());
-        assert_eq!(session.document, before);
-        assert!(!session.can_undo());
+    fn tampered_plan_preview_metadata_and_metrics_are_rejected_atomically() {
+        // Every preview field that participates in the apply contract must be
+        // checked independently; no rejected variant may mutate the session.
+        for mutation in 0..6 {
+            let mut session = NativeModelingSession::new();
+            let plan = CadPlan::new(vec![box_command()]).unwrap();
+            let mut preview = plan.preview(&session).unwrap();
+            match mutation {
+                0 => preview.steps[0].index += 1,
+                1 => preview.steps[0].label = "tampered",
+                2 => preview.steps[0].revision += 1,
+                3 => preview.steps[0].volume_mm3 += 1.0,
+                4 => preview.steps[0].bounds[0][0] += 1.0,
+                5 => preview.result_revision += 1,
+                _ => unreachable!(),
+            }
+            let before = session.document.clone();
+            assert!(plan.apply_preview(&mut session, &preview).is_err());
+            assert_eq!(session.document, before);
+            assert!(!session.can_undo());
+        }
     }
 
     #[test]
