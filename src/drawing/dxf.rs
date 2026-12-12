@@ -622,6 +622,23 @@ pub fn write_sheet_dxf_with_gdt(
     Ok(output)
 }
 
+
+/// Export every planned sheet as native DXF with the same audited GD&T evidence.
+/// The batch is all-or-nothing: a failure on any sheet returns no partial set.
+pub fn write_drawing_dxf_sheets_with_gdt(
+    spec:&super::DrawingSpec,plan:&super::DrawingPlan,projections:&[ProjectionResult],
+    gdt:&super::gdt::GdtIntent,placed:&super::gdt_layout::PlannedGdtAnnotations
+)->Result<Vec<(u8,String)>,String>{
+    let mut sheets=plan.sheets.iter().collect::<Vec<_>>();
+    sheets.sort_by_key(|sheet|sheet.number);
+    if sheets.is_empty(){return Err("drawing plan contains no sheets".into());}
+    let mut output=Vec::with_capacity(sheets.len());
+    for sheet in sheets{
+        output.push((sheet.number,write_sheet_dxf_with_gdt(spec,plan,projections,sheet.number,gdt,placed)?));
+    }
+    Ok(output)
+}
+
 fn projection_curve_bounds(projection: &ProjectionResult) -> Option<[f64; 4]> {
     let mut min_x = f64::INFINITY;
     let mut min_y = f64::INFINITY;
