@@ -1,25 +1,20 @@
 # RAi mechanical design sessions
 
-Status: lifecycle contracts, workbench review controls, snapshot persistence, CAD-plan binding, OCCT validation evidence, and native revision invalidation are implemented. Build/runtime verification remains pending.
+Status: engineering-session lifecycle, workbench review controls, append-only local snapshots, native CAD-plan approval gate, OCCT-backed geometry evidence, and revision-based stale invalidation are implemented in source. Build/runtime verification has **not** been run.
 
-## Purpose
+## Architectural boundary
 
-A design session captures engineering intent independently from the CAD document. It does not own geometry and does not replace the native `CadDocument`, Feature Tree, command dispatcher, `cadrum`, or OCCT.
+A design session records engineering intent, review decisions, and evidence. It does not own geometry and does not replace the native `CadDocument`, Feature Tree, command dispatcher, `cadrum`, or OCCT.
 
-The session model is provider-neutral and serializable. It can later be stored as a versioned project artifact or in a local session repository without making PostgreSQL, Neo4j, FreeCAD, or a cloud service mandatory.
+All geometry creation and recomputation remain on RAi's existing native modeling/evaluator path backed by OCCT. The AI layer may interpret requirements and prepare typed native commands; it must not introduce a second geometry kernel, duplicate B-Rep model, or format-specific geometry implementation.
+
+The session model is provider-neutral. No external LLM provider, FreeCAD runtime, PostgreSQL, Neo4j, or cloud service is required by this lifecycle.
 
 ## Engineering requirements
 
-`EngineeringRequirements` records:
+`EngineeringRequirements` records purpose, operating sequence, optional dimensional envelope with explicit mm/cm/m/in units, interfaces, loads with units/directions/conditions, motion, material, environment, standards, manufacturing, maintenance, safety constraints, acceptance criteria, and unresolved questions.
 
-- Purpose and operating sequence.
-- Optional dimensional envelope with explicit mm/cm/m/in units.
-- Interfaces and reference identifiers.
-- Loads with explicit units, optional directions, and conditions.
-- Motion, material, environment, standards, manufacturing, maintenance, and safety constraints.
-- Acceptance criteria and unresolved questions.
-
-Validation rejects non-finite/invalid dimensions and loads. Missing engineering facts are not silently defaulted. Unresolved questions block submission for review.
+Validation rejects non-finite/invalid dimensions and loads. Missing engineering facts are not silently defaulted. Unresolved questions block submission for review. A recorded standard, material, load, or safety constraint is user-supplied design intent; recording it is **not** proof of compliance.
 
 ## Lifecycle
 
@@ -30,59 +25,63 @@ Draft
       -> Approved
           -> Applied
               -> Validated
-              -> Stale (document revision or model hash changed)
+              -> Stale (observed native document revision/hash change)
 ```
 
 - Requirement edits increment a requirements revision and clear prior review.
-- Only a reviewed/approved session may be marked as applied.
-- Applying binds the session to a native document ID, document revision, and caller-supplied SHA-256 of the exact serialized model snapshot.
-- Validation evidence must match all three binding values. Evidence from a different model snapshot is rejected.
-- Any observed document revision or model-hash change invalidates the session's validation status.
-- These contracts record approval and provenance; the application layer must still invoke the existing native CAD command/transaction API to perform geometry changes.
+- Only an explicitly reviewed/approved session may pass the AI workbench Apply gate.
+- After the native command plan is committed, RAi binds the session to native document ID, revision, and SHA-256 of the canonical serialized `CadDocument` JSON snapshot.
+- OCCT evidence is accepted only when its document ID, revision, and snapshot hash match the applied binding.
+- The UI observes the native document revision and marks an applied/validated session stale when that revision changes.
+- The revision observer is lightweight: it relies on every committed native edit advancing the revision counter. It does not independently hash the document on every UI frame.
 
-## Validation evidence
+## OCCT geometry evidence
 
-Each evidence record stores an ID, validator, result summary, pass/fail state, document ID, document revision, model SHA-256, and optional report reference. The caller is responsible for calculating the SHA-256 from the exact model bytes; the session module does not implement cryptography or claim that a report reference was independently verified.
+The AI apply path uses `NativeModelingSession::current_body_solids()`, which routes through RAi's existing document-body evaluator and OCCT-backed feature outputs. It does not create a parallel kernel.
 
-A future OCCT validation adapter should create evidence for B-Rep validity, solid count, volume/bounds, feature recompute status, and supported geometric acceptance checks. FEA, manufacturing release, standards certification, and safety approval must remain separate qualified workflows.
+The validator currently requires:
+- A non-empty document Body collection.
+- Exactly one evaluator output solid for every document Body.
+- A valid OCCT B-Rep for each output solid.
+- Finite, positive volume for each solid and finite positive total volume.
+- Finite, non-degenerate bounds and dimensions on all three axes.
+
+The report now retains per-Body ID, volume, bounds minimum/maximum, and axis dimensions, in addition to aggregate counts and volume. Evidence SHA-256 is calculated over the canonical serialized **native document definition**, not over raw OCCT B-Rep bytes. OCCT geometry is recomputed from that document through the native evaluator.
+
+These checks establish basic geometric integrity only. They do not establish structural strength, fatigue life, tolerances, manufacturability, material suitability, standards compliance, safety, or FEA correctness. Those require separate domain-specific solvers, qualified inputs, and review workflows. The validator's one-output-solid-per-Body assumption must be revisited if RAi later supports legitimate multi-solid or intentionally empty Bodies.
+
+If applying a native plan succeeds but validation fails, the geometry may already have been committed; the UI must report validation as incomplete and must not imply that the operation was rolled back. The current evidence record is a provenance/status record; the detailed metrics are returned in the in-memory report and are not yet persisted as a separate report artifact.
 
 ## Design lessons
 
-`DesignLessonCandidate` requires a reusable problem, design decision, applicability, prevention action, evidence IDs, and search terms. A candidate cannot be accepted without those fields. Project-private or unsupported claims must not be promoted as reusable lessons.
+`DesignLessonCandidate` requires a reusable problem, design decision, applicability, prevention action, evidence IDs, and search terms. Acceptance validates required fields. The current implementation provides a candidate contract only: it does not automatically extract lessons, persist an approved knowledge base, upload customer data, or publish project knowledge.
 
-The current implementation stores contracts only. It does not automatically extract lessons, upload customer data, or publish knowledge to a shared database.
+Do not promote project-private or unsupported claims as reusable lessons. Any future shared knowledge store needs explicit user approval, provenance, access control, and customer-data isolation.
 
-## Local persistence
+## Local persistence and security boundary
 
-`DesignSessionStore` writes append-only JSON snapshots under a caller-selected application-data directory:
+`DesignSessionStore` writes append-only JSON snapshots under an application-selected data root:
 
 ```text
 <application-data>/design-sessions/<session-id>/00000000000000000001.json
 ```
 
-The store validates session IDs against path traversal, creates each snapshot with exclusive file creation, flushes it to disk, loads the latest numbered snapshot, and lists sessions. It does not choose a global data directory or silently write into the repository; the application layer must supply the appropriate per-user/project storage root. Immutable snapshots preserve the review/evidence history rather than overwriting prior state.
+Session IDs are restricted to ASCII letters, digits, hyphens, and underscores. Snapshot files use exclusive creation and are flushed to disk; previous snapshots are not overwritten. Windows uses the per-user `%APPDATA%/RAi/design-sessions` root, with a home/temp fallback elsewhere.
+
+This is local per-user persistence, not encrypted storage, a multi-user database, or a synchronization service. It assumes the application-data root is trusted and controlled by the current user. Sensitive customer requirements should not be placed in shared folders without an explicit access-control design.
 
 ## Workbench integration
 
-The AI modeling workspace now exposes the first user-facing session lifecycle controls:
+The AI modeling workspace exposes controls to create a session from the current request, submit requirements for review, approve/reject, save append-only snapshots, and restore the latest snapshot. The natural-language request is recorded as purpose; the app must not pretend it extracted unprovided loads, materials, standards, or dimensions.
 
-- Create a design session from the current natural-language request (the request is recorded as purpose, not falsely parsed into unverified loads/materials/dimensions).
-- Submit requirements for review, approve them explicitly, or return them for revision.
-- Save immutable snapshots and restore the latest saved session.
-- Store data under the per-user application data root (`%APPDATA%/RAi/design-sessions` on Windows, with a home/temp fallback elsewhere).
+Supported parsed modeling intents can create a design session and record only dimensions that the parser actually knows. Unsupported or selection-dependent intents must not receive fabricated envelope dimensions. The native Apply action is gated on explicit approval and uses the existing native command/transaction and OCCT execution path.
 
-Approval currently authorizes the engineering requirements only. It does **not** automatically authorize geometry application, and the session is not yet marked Applied by the existing AI command executor. That final link must bind the actual native document revision and a SHA-256 calculated from the exact serialized model snapshot; do not substitute a placeholder hash.
+## Explicitly not complete
 
-### CAD plan binding and approval gate
-
-Parsing a supported native modeling request now creates a corresponding design session automatically. Where the parsed intent provides a known envelope (rectangular/circular extrusion, pocket variants, Boolean base, or loft sections), the session records that envelope in millimetres. The session also receives explicit geometry acceptance criteria and is snapshotted automatically.
-
-The native Apply action is now gated on the active session being explicitly approved. A merely parsed or previewed plan cannot be committed through that action. Unsupported/selection-dependent intents do not receive fabricated envelope dimensions.
-
-The final applied-state binding remains intentionally incomplete: the application must still expose a stable native document identity and hash the exact serialized model snapshot before calling mark_applied. Until that exists, RAi does not manufacture a placeholder SHA-256 or claim that validation evidence is attached.
-
-### Native OCCT validation evidence
-
-The AI apply path now binds the approved session to the exact native CadDocument snapshot after command-plan commit. RAi serializes the validated CadDocument using its canonical versioned JSON representation and calculates SHA-256 over those exact bytes. It then recomputes every Body through the existing OCCT-backed evaluator and checks: one resulting solid per document Body, valid B-Rep, finite positive volume, and finite non-degenerate bounds on all three axes. Passing evidence records the document ID, revision, and snapshot SHA-256 and advances the design session to Validated. A failure leaves the geometry applied but explicitly reports that validation is incomplete; it does not claim success. This validates geometric integrity and basic bounds/volume sanity, not engineering strength, fatigue, manufacturing suitability, or standards compliance.
-
-Review submissions, approvals, and rejections are now persisted immediately as append-only snapshots. The workbench also observes the tracked native document revision; when it changes after application/validation, the session is marked Stale and a new snapshot is saved. This revision check is intentionally lightweight and relies on the native document's revision counter being advanced for every committed model edit.
+- Build, unit-test, GUI runtime, and end-to-end verification have not been run.
+- A real LLM/provider integration and robust natural-language requirement extraction are not implemented by these lifecycle contracts.
+- The current parser is deterministic and limited to its supported command grammar; it is not a general mechanical-design reasoning engine.
+- Requirement envelopes are not yet universally compared against measured OCCT bounds with tolerance-aware acceptance rules.
+- Structural/thermal/kinematic analysis, standards checking, manufacturing validation, and certified engineering sign-off are not implemented by the OCCT geometry validator.
+- Design lesson candidates do not yet have an approved persistent knowledge repository or retrieval/ranking pipeline.
+- Detailed per-Body validation metrics are returned in memory but are not yet stored as durable report artifacts.
