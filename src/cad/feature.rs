@@ -373,6 +373,45 @@ mod tests {
     }
 
     #[test]
+    fn modifier_definitions_reject_duplicate_persistent_topology_references() {
+        let source = FeatureId::new("base");
+        let edge = TopologyReference {
+            source_feature: source.clone(),
+            kind: TopologyReferenceKind::Edge,
+            persistent_name: "rai-edge-v2:duplicate".into(),
+        };
+        let face = TopologyReference {
+            source_feature: source.clone(),
+            kind: TopologyReferenceKind::Face,
+            persistent_name: "rai-face-v1:duplicate".into(),
+        };
+        let radius = ParameterValue::Scalar {
+            value: 1.0, unit: ParameterUnit::Millimeter,
+        };
+        let fillet = FeatureDefinition::Fillet {
+            source: source.clone(), radius: radius.clone(),
+            edges: vec![edge.clone(), edge],
+        };
+        let chamfer = FeatureDefinition::Chamfer {
+            source: source.clone(), distance: radius.clone(),
+            edges: {
+                let reference = TopologyReference {
+                    source_feature: source.clone(),
+                    kind: TopologyReferenceKind::Edge,
+                    persistent_name: "rai-edge-v2:duplicate".into(),
+                };
+                vec![reference.clone(), reference]
+            },
+        };
+        let shell = FeatureDefinition::Shell {
+            source, thickness: radius, faces: vec![face.clone(), face],
+        };
+        assert!(fillet.validate().unwrap_err().contains("duplicate"));
+        assert!(chamfer.validate().unwrap_err().contains("duplicate"));
+        assert!(shell.validate().unwrap_err().contains("duplicate"));
+    }
+
+    #[test]
     fn through_all_pocket_extent_roundtrips() {
         let definition = FeatureDefinition::Pocket {
             target: FeatureId::new("base"),
