@@ -3473,14 +3473,14 @@ impl NativeModelingSession {
 
     /// Return a cloned cached OCCT solid for inspection without triggering evaluation.
     /// None means the feature has not been evaluated or currently has no solid output.
+    /// Return a retained OCCT solid without rebuilding topology, preserving exact
+    /// TShape identities and Builder History for downstream selection migration.
     pub fn cached_feature_solid(&self, feature_id: &FeatureId) -> Option<Solid> {
-        self.output_cache.borrow().get_solid(feature_id).cloned()
+        self.output_cache.borrow().get_solid(feature_id).map(Solid::shallow_clone)
     }
 
-    /// Retain the exact OCCT TShape identities needed to match a later Builder History.
-    /// Unlike cached_feature_solid (deep clone), this uses cadrum's explicit shallow handle.
     fn cached_feature_solid_shallow(&self, feature_id: &FeatureId) -> Option<Solid> {
-        self.output_cache.borrow().get_solid(feature_id).map(Solid::shallow_clone)
+        self.cached_feature_solid(feature_id)
     }
 
     /// Diagnose a Feature Tree selection against its currently cached source solid.
