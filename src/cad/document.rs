@@ -461,17 +461,10 @@ impl CadDocument {
         for id in ordered {
             let feature = &self.features[&id];
             if feature.suppressed {
-                skipped_suppressed.push(id);
-                continue;
+                skipped_suppressed.push(id.clone());
             }
-            for dependency in feature.definition.dependencies() {
-                if self.features.get(&dependency).is_some_and(|node| node.suppressed) {
-                    return Err(CadDocumentError {
-                        code: "FEATURE_DEPENDS_ON_SUPPRESSED",
-                        message: format!("Feature '{}' depends on suppressed feature '{}'.", id.0, dependency.0),
-                    });
-                }
-            }
+            // Suppressed solid operations remain in evaluation order as
+            // pass-through nodes so downstream features keep stable references.
             active.push(id);
         }
         Ok(RecomputePlan { ordered_features: active, skipped_suppressed })
