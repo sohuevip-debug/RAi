@@ -227,14 +227,37 @@ impl CadPlan {
         if self.commands.is_empty() {
             return Err("建模计划不能为空。".into());
         }
+        if preview.steps.len() != self.commands.len() {
+            return Err("预览步骤数量与当前建模计划不一致，请重新预览。".into());
+        }
         let mut isolated = session.clone();
         let mut final_solid = None;
         for (index, command) in self.commands.iter().enumerate() {
             let solid = command.execute(&mut isolated)
                 .map_err(|error| format!("第 {} 步（{}）执行失败，未提交任何步骤：{}", index + 1, command.label(), error))?;
-            CommandPreview::capture(preview.source_revision, isolated.document.revision, &solid)
-                .map_err(|error| format!("第 {} 步（{}）结果无效，未提交任何步骤：{}", index + 1, command.label(), error))?;
+            let actual = CommandPreview::capture(
+                preview.source_revision, isolated.document.revision, &solid,
+            ).map_err(|error| format!("第 {} 步（{}）结果无效，未提交任何步骤：{}", index + 1, command.label(), error))?;
+            let expected = &preview.steps[index];
+            let volume_tolerance = actual.volume_mm3.abs().max(expected.volume_mm3.abs()).max(1.0) * 1.0e-9;
+            let bounds_match = actual.bounds.iter().flatten().zip(expected.bounds.iter().flatten())
+                .all(|(a, b)| (a - b).abs() <= 1.0e-8);
+            if expected.index != index + 1
+                || expected.label != command.label()
+                || expected.revision != actual.result_revision
+                || !expected.volume_mm3.is_finite()
+                || (actual.volume_mm3 - expected.volume_mm3).abs() > volume_tolerance
+                || !bounds_match
+            {
+                return Err(format!(
+                    "第 {} 步的预览结果与重新执行结果不一致，未提交任何步骤，请重新预览。",
+                    index + 1
+                ));
+            }
             final_solid = Some(solid);
+        }
+        if preview.result_revision != isolated.document.revision {
+            return Err("预览最终版本与重新执行结果不一致，未提交任何步骤，请重新预览。".into());
         }
         let solid = final_solid.ok_or("建模计划没有可执行步骤")?;
         *session = isolated;
@@ -490,6 +513,18 @@ mod tests {
         }).is_err());
         assert_eq!(session.document, before.document);
         assert_eq!(session.can_undo(), before.can_undo());
+    }
+
+    #[test]
+    fn tampered_plan_preview_metrics_are_rejected_without_mutating_session() {
+        let mut session = NativeModelingSession::new();
+        let plan = CadPlan::new(vec![box_command()]).unwrap();
+        let mut preview = plan.preview(&session).unwrap();
+        preview.steps[0].volume_mm3 += 1.0;
+        let before = session.document.clone();
+        assert!(plan.apply_preview(&mut session, &preview).is_err());
+        assert_eq!(session.document, before);
+        assert!(!session.can_undo());
     }
 
     #[test]
