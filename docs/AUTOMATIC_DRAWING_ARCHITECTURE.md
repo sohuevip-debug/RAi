@@ -256,3 +256,20 @@ multi-view drawing sheets. The existing DXF writer remains the exact NURBS
 exchange route; SVG NURBS paths use the documented adaptive chord-deviation
 target. PDF generation, analytic radius/diameter/angle/hole dimensions,
 leader collision routing, and native UI approval/regeneration remain open.
+
+
+## Drawing pre-release audit (landed)
+
+`drawing::audit_drawing_plan` provides a renderer-independent release gate.
+It checks drawing/model identity, unique sheet numbering and dimensions,
+revision-bound projection coverage, printable view allocation, conservative
+projected-geometry containment, view overlap, unresolved authored dimensions,
+dimension witness/anchor bounds, dimension-label overlap, title-block collision,
+and note-band capacity. Findings use the shared `DrawingProblem` schema so
+the native UI and export commands can present consistent diagnostics.
+
+Geometry bounds retain analytic extents where represented and use the NURBS
+control-point hull as a conservative bound. Text collision uses a documented
+scalar-width estimate; renderer-specific font metrics remain a follow-up.
+The audit does not guess dimensions and does not weaken the OCCT-only geometry
+boundary.
