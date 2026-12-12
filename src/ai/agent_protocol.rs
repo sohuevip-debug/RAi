@@ -205,6 +205,10 @@ pub fn parse_native_agent_tool_call(
                     else { matches!(unit.as_str(), "mm"|"cm"|"m") };
                 if !valid { return Err(format!("约束类型 {kind} 不允许单位 {unit}。")); }
             }
+            if matches!(kind.as_str(), "distance"|"radius"|"diameter")
+                && value.is_some_and(|value| value <= 0.0) {
+                return Err(format!("{kind} 约束值必须大于零。"));
+            }
             Ok(NativeAgentToolRequest::ProposeSketchConstraint {
                 feature_id, constraint_id, kind, entities, value, unit
             })
@@ -545,7 +549,7 @@ mod tests {
         assert!(parse_native_agent_tool_call(
             "propose_sketch_constraint",
             r#"{"feature_id":"s","constraint_id":"c","kind":"radius","entities":["circle"],"value":-2.0,"unit":"mm"}"#,
-        ).is_ok());
+        ).is_err());
     }
 
     #[test]
