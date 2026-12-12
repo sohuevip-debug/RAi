@@ -235,6 +235,71 @@ impl NativeModelingSession {
         }
     }
 
+    /// Bind a native feature dimension to an expression and rebuild all Bodies atomically.
+    /// The evaluator validates the expression's physical dimension before OCCT receives it.
+    pub fn set_feature_parameter_expression_and_recompute(
+        &mut self, feature_id: &FeatureId, field: &str, expression: &str,
+    ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
+        if expression.trim().is_empty() {
+            return Err("特征参数表达式不能为空。".into());
+        }
+        let before = self.document.clone();
+        let Some(node) = self.document.features.get_mut(feature_id) else {
+            return Err(format!("特征 '{}' 不存在。", feature_id.0));
+        };
+        let value = match (&mut node.definition, field) {
+            (FeatureDefinition::Extrude { distance, .. }, "distance") => distance,
+            (FeatureDefinition::Revolve { angle, .. }, "angle") => angle,
+            (FeatureDefinition::Pocket { depth, .. }, "depth")
+            | (FeatureDefinition::LinearPocketPattern { depth, .. }, "depth")
+            | (FeatureDefinition::CircularPocketPattern { depth, .. }, "depth") => depth,
+            (FeatureDefinition::LinearPocketPattern { spacing, .. }, "spacing") => spacing,
+            (FeatureDefinition::Fillet { radius, .. }, "radius") => radius,
+            (FeatureDefinition::Chamfer { distance, .. }, "distance") => distance,
+            (FeatureDefinition::Shell { thickness, .. }, "thickness") => thickness,
+            _ => return Err(format!("特征 '{}' 不支持参数字段 '{}'.", feature_id.0, field)),
+        };
+        *value = ParameterValue::Expression(expression.trim().to_string());
+        node.state = FeatureState::Dirty;
+        node.last_error = None;
+        let mut affected = BTreeSet::from([feature_id.clone()]);
+        loop {
+            let count = affected.len();
+            for (id, candidate) in &self.document.features {
+                if !affected.contains(id)
+                    && candidate.definition.dependencies().iter().any(|dependency| affected.contains(dependency)) {
+                    affected.insert(id.clone());
+                }
+            }
+            if affected.len() == count { break; }
+        }
+        for id in affected {
+            if let Some(candidate) = self.document.features.get_mut(&id) {
+                if !candidate.suppressed { candidate.state = FeatureState::Dirty; }
+            }
+        }
+        self.document.revision = self.document.revision.saturating_add(1);
+        if let Err(error) = self.document.validate() {
+            self.document = before;
+            return Err(error.to_string());
+        }
+        match self.rebuild_current_body_solids().and_then(|solids| {
+            self.mark_recomputed_features()?;
+            Ok(solids)
+        }) {
+            Ok(solids) => {
+                self.undo.push(before);
+                self.redo.clear();
+                Ok(solids)
+            }
+            Err(error) => {
+                self.document = before;
+                self.output_cache.borrow_mut().clear();
+                Err(format!("特征参数修改重算失败，已回滚：{error}"))
+            }
+        }
+    }
+
     /// Remove a named parameter only when no remaining expression depends on it.
     /// Remove a named parameter and atomically rebuild all dependent Bodies.
     pub fn remove_parameter_and_recompute(
