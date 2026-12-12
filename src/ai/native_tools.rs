@@ -848,17 +848,20 @@ impl NativeSketchSolidProposal {
             "revolve" => { session.create_revolve_from_sketch_feature(&body, &sketch, self.axis.clone().ok_or("Revolve 轴缺失。")?, self.distance_or_angle)?; }
             "pocket" => { session.create_pocket_from_sketch_feature(&body, &sketch, self.distance_or_angle, self.pocket_extent.ok_or("Pocket extent 缺失。")?, None)?; }
             "counterbore" => {
-                let node = session.document.features.get(&sketch).ok_or("Counterbore 草图特征不存在。")?;
-                let FeatureDefinition::Sketch { sketch: definition } = &node.definition else {
-                    return Err("Counterbore 输入必须是 Sketch 特征。".into());
+                let (plane, center, diameter_mm) = {
+                    let node = session.document.features.get(&sketch).ok_or("Counterbore 草图特征不存在。")?;
+                    let FeatureDefinition::Sketch { sketch: definition } = &node.definition else {
+                        return Err("Counterbore 输入必须是 Sketch 特征。".into());
+                    };
+                    let crate::cad::SketchEntityGeometry::Circle { center, radius } = &definition.entities[0].geometry else {
+                        return Err("Counterbore 输入必须是单圆草图。".into());
+                    };
+                    let crate::cad::ParameterValue::Scalar { value: radius_mm, unit: crate::cad::ParameterUnit::Millimeter } = radius else {
+                        return Err("Counterbore 圆半径必须是毫米数值。".into());
+                    };
+                    (definition.plane.clone(), *center, *radius_mm * 2.0)
                 };
-                let crate::cad::SketchEntityGeometry::Circle { center, radius } = &definition.entities[0].geometry else {
-                    return Err("Counterbore 输入必须是单圆草图。".into());
-                };
-                let crate::cad::ParameterValue::Scalar { value: radius_mm, unit: crate::cad::ParameterUnit::Millimeter } = radius else {
-                    return Err("Counterbore 圆半径必须是毫米数值。".into());
-                };
-                session.create_counterbore_on_body(&body, definition.plane.clone(), *center, *radius_mm * 2.0, self.distance_or_angle)?;
+                session.create_counterbore_on_body(&body, plane, center, diameter_mm, self.distance_or_angle)?;
             }
             _ => return Err("实体特征操作类型无效。".into()),
         }
