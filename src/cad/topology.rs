@@ -395,6 +395,136 @@ pub fn transfer_topology_references_between_outputs(
     Ok(replacements)
 }
 
+/// Rebind references from an active feature output back to its exact predecessor
+/// solid when suppressing the feature. Every selected subshape must have exactly
+/// one OCCT history ancestor that exists in the predecessor output.
+pub fn transfer_topology_references_to_predecessor(
+    feature_id: &FeatureId,
+    old_output: &Solid,
+    predecessor_output: &Solid,
+    references: &[TopologyReference],
+) -> Result<std::collections::BTreeMap<String, TopologyReference>, TopologyResolutionError> {
+    if references.is_empty() {
+        return Err(TopologyResolutionError::InvalidReference("at least one topology reference is required".into()));
+    }
+    let mut replacements = std::collections::BTreeMap::new();
+    let mut used_targets = std::collections::HashSet::new();
+    for reference in references {
+        if &reference.source_feature != feature_id {
+            return Err(TopologyResolutionError::InvalidReference("selection contains a reference from another feature".into()));
+        }
+        if replacements.contains_key(&reference.persistent_name) {
+            return Err(TopologyResolutionError::InvalidReference("selection contains duplicate persistent names".into()));
+        }
+        let old_id = match reference.kind {
+            TopologyReferenceKind::Edge => resolve_edge_reference(feature_id, old_output, reference)?.id(),
+            TopologyReferenceKind::Face => resolve_face_reference(feature_id, old_output, reference)?.id(),
+            TopologyReferenceKind::Vertex => resolve_vertex_reference(feature_id, old_output, reference)?.id(),
+        };
+        let ancestors: std::collections::BTreeSet<u64> = old_output.iter_history()
+            .filter_map(|[post_id, source_id]| (post_id == old_id).then_some(source_id)).collect();
+        let Some(predecessor_id) = ancestors.iter().next().copied() else {
+            return Err(TopologyResolutionError::StaleReference("selected feature-output subshape has no OCCT predecessor history".into()));
+        };
+        if ancestors.len() != 1 {
+            return Err(TopologyResolutionError::AmbiguousReference("selected feature-output subshape has multiple predecessor ancestors".into()));
+        }
+        if !used_targets.insert(predecessor_id) {
+            return Err(TopologyResolutionError::AmbiguousReference("multiple selections converge on the same predecessor subshape".into()));
+        }
+        let replacement = match reference.kind {
+            TopologyReferenceKind::Edge => {
+                let mut matches = predecessor_output.iter_edge().filter(|edge| edge.id() == predecessor_id);
+                let Some(edge) = matches.next() else { return Err(TopologyResolutionError::StaleReference("predecessor edge is absent from the pass-through solid".into())); };
+                if matches.next().is_some() { return Err(TopologyResolutionError::AmbiguousReference("predecessor edge ID is not unique".into())); }
+                capture_edge_reference(feature_id.clone(), edge)?
+            }
+            TopologyReferenceKind::Face => {
+                let mut matches = predecessor_output.iter_face().filter(|face| face.id() == predecessor_id);
+                let Some(face) = matches.next() else { return Err(TopologyResolutionError::StaleReference("predecessor face is absent from the pass-through solid".into())); };
+                if matches.next().is_some() { return Err(TopologyResolutionError::AmbiguousReference("predecessor face ID is not unique".into())); }
+                capture_face_reference(feature_id.clone(), face)?
+            }
+            TopologyReferenceKind::Vertex => {
+                let mut matches = predecessor_output.iter_vertex().filter(|vertex| vertex.id() == predecessor_id);
+                let Some(vertex) = matches.next() else { return Err(TopologyResolutionError::StaleReference("predecessor vertex is absent from the pass-through solid".into())); };
+                if matches.next().is_some() { return Err(TopologyResolutionError::AmbiguousReference("predecessor vertex ID is not unique".into())); }
+                capture_vertex_reference(feature_id.clone(), vertex)?
+            }
+        };
+        replacements.insert(reference.persistent_name.clone(), replacement);
+    }
+    Ok(replacements)
+}
+
+/// Rebind references from a suppressed feature's predecessor pass-through solid
+/// into the restored feature output using the restored OCCT builder's exact history.
+pub fn transfer_topology_references_from_predecessor(
+    feature_id: &FeatureId,
+    predecessor_output: &Solid,
+    new_output: &Solid,
+    references: &[TopologyReference],
+) -> Result<std::collections::BTreeMap<String, TopologyReference>, TopologyResolutionError> {
+    if references.is_empty() {
+        return Err(TopologyResolutionError::InvalidReference("at least one topology reference is required".into()));
+    }
+    let mut replacements = std::collections::BTreeMap::new();
+    let mut used_targets = std::collections::HashSet::new();
+    for reference in references {
+        if &reference.source_feature != feature_id {
+            return Err(TopologyResolutionError::InvalidReference("selection contains a reference from another feature".into()));
+        }
+        if replacements.contains_key(&reference.persistent_name) {
+            return Err(TopologyResolutionError::InvalidReference("selection contains duplicate persistent names".into()));
+        }
+        let predecessor_id = match reference.kind {
+            TopologyReferenceKind::Edge => resolve_edge_reference(feature_id, predecessor_output, reference)?.id(),
+            TopologyReferenceKind::Face => resolve_face_reference(feature_id, predecessor_output, reference)?.id(),
+            TopologyReferenceKind::Vertex => resolve_vertex_reference(feature_id, predecessor_output, reference)?.id(),
+        };
+        let new_shape_ids: std::collections::HashSet<u64> = match reference.kind {
+            TopologyReferenceKind::Edge => new_output.iter_edge().map(|edge| edge.id()).collect(),
+            TopologyReferenceKind::Face => new_output.iter_face().map(|face| face.id()).collect(),
+            TopologyReferenceKind::Vertex => new_output.iter_vertex().map(|vertex| vertex.id()).collect(),
+        };
+        let descendants: std::collections::BTreeSet<u64> = new_output.iter_history()
+            .filter_map(|[post_id, source_id]| (source_id == predecessor_id && new_shape_ids.contains(&post_id)).then_some(post_id)).collect();
+        let Some(new_id) = descendants.iter().next().copied() else {
+            return Err(TopologyResolutionError::StaleReference("restored feature has no descendant for the selected predecessor subshape".into()));
+        };
+        if descendants.len() != 1 {
+            return Err(TopologyResolutionError::AmbiguousReference("restored feature maps the selected predecessor subshape to multiple descendants".into()));
+        }
+        let ancestors: std::collections::BTreeSet<u64> = new_output.iter_history()
+            .filter_map(|[post_id, source_id]| (post_id == new_id).then_some(source_id)).collect();
+        if ancestors.len() != 1 || !ancestors.contains(&predecessor_id) {
+            return Err(TopologyResolutionError::AmbiguousReference("restored result subshape has missing or multiple predecessor ancestors".into()));
+        }
+        if !used_targets.insert(new_id) {
+            return Err(TopologyResolutionError::AmbiguousReference("multiple predecessor selections converge on the same restored subshape".into()));
+        }
+        let replacement = match reference.kind {
+            TopologyReferenceKind::Edge => {
+                let edge = new_output.iter_edge().find(|edge| edge.id() == new_id)
+                    .ok_or_else(|| TopologyResolutionError::StaleReference("restored history target edge is absent".into()))?;
+                capture_edge_reference(feature_id.clone(), edge)?
+            }
+            TopologyReferenceKind::Face => {
+                let face = new_output.iter_face().find(|face| face.id() == new_id)
+                    .ok_or_else(|| TopologyResolutionError::StaleReference("restored history target face is absent".into()))?;
+                capture_face_reference(feature_id.clone(), face)?
+            }
+            TopologyReferenceKind::Vertex => {
+                let vertex = new_output.iter_vertex().find(|vertex| vertex.id() == new_id)
+                    .ok_or_else(|| TopologyResolutionError::StaleReference("restored history target vertex is absent".into()))?;
+                capture_vertex_reference(feature_id.clone(), vertex)?
+            }
+        };
+        replacements.insert(reference.persistent_name.clone(), replacement);
+    }
+    Ok(replacements)
+}
+
 /// Build an atomic old-token -> new-token map for a mixed downstream selection.
 /// Face, edge and vertex lineage are transferred from the same OCCT builder pass.
 /// Missing, stale or one-to-many descendants reject the entire map.
