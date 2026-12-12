@@ -61,3 +61,14 @@ The current implementation stores contracts only. It does not automatically extr
 ```
 
 The store validates session IDs against path traversal, creates each snapshot with exclusive file creation, flushes it to disk, loads the latest numbered snapshot, and lists sessions. It does not choose a global data directory or silently write into the repository; the application layer must supply the appropriate per-user/project storage root. Immutable snapshots preserve the review/evidence history rather than overwriting prior state.
+
+## Workbench integration
+
+The AI modeling workspace now exposes the first user-facing session lifecycle controls:
+
+- Create a design session from the current natural-language request (the request is recorded as purpose, not falsely parsed into unverified loads/materials/dimensions).
+- Submit requirements for review, approve them explicitly, or return them for revision.
+- Save immutable snapshots and restore the latest saved session.
+- Store data under the per-user application data root (`%APPDATA%/RAi/design-sessions` on Windows, with a home/temp fallback elsewhere).
+
+Approval currently authorizes the engineering requirements only. It does **not** automatically authorize geometry application, and the session is not yet marked Applied by the existing AI command executor. That final link must bind the actual native document revision and a SHA-256 calculated from the exact serialized model snapshot; do not substitute a placeholder hash.
