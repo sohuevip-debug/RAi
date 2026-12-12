@@ -6105,6 +6105,12 @@ impl eframe::App for RaiApp {
                                         cad::PocketExtent::ThroughAll => "贯穿切除 · 自动贯穿目标实体".to_string(),
                                         cad::PocketExtent::UpToFace => "面终止切除 · 关联持久面引用".to_string(),
                                     },
+                                cad::FeatureDefinition::Hole { diameter, depth, extent, .. } =>
+                                    format!("孔：Ø{diameter:?} · 深度 {depth:?} · 范围 {extent:?}"),
+                                cad::FeatureDefinition::Counterbore { diameter, depth, .. } =>
+                                    format!("沉孔：Ø{diameter:?} · 深度 {depth:?}"),
+                                cad::FeatureDefinition::Countersink { hole_diameter, outer_diameter, included_angle, .. } =>
+                                    format!("沉头孔：底孔 Ø{hole_diameter:?} · 大端 Ø{outer_diameter:?} · 全角 {included_angle:?}"),
                                 cad::FeatureDefinition::LinearPocketPattern { depth, count, spacing, direction, .. } =>
                                     format!("线性阵列：{count} 个 · 间距 {spacing:?} · 深度 {depth:?} · 方向 {direction:?}"),
                                 cad::FeatureDefinition::CircularPocketPattern { depth, count, center, .. } =>
@@ -6128,6 +6134,18 @@ impl eframe::App for RaiApp {
                                 cad::FeatureDefinition::Extrude { distance, .. } => vec![("distance".into(), "拉伸距离".into(), match distance { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() })],
                                 cad::FeatureDefinition::Revolve { angle, .. } => vec![("angle".into(), "旋转角度".into(), match angle { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() })],
                                 cad::FeatureDefinition::Pocket { depth, .. } => vec![("depth".into(), "切除深度".into(), match depth { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() })],
+                                cad::FeatureDefinition::Hole { diameter, depth, .. } => vec![
+                                    ("diameter".into(), "孔径".into(), match diameter { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() }),
+                                    ("depth".into(), "孔深".into(), match depth { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() }),
+                                ],
+                                cad::FeatureDefinition::Counterbore { diameter, depth, .. } => vec![
+                                    ("diameter".into(), "沉孔直径".into(), match diameter { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() }),
+                                    ("depth".into(), "沉孔深度".into(), match depth { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() }),
+                                ],
+                                cad::FeatureDefinition::Countersink { outer_diameter, included_angle, .. } => vec![
+                                    ("outer_diameter".into(), "沉头大端直径".into(), match outer_diameter { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() }),
+                                    ("included_angle".into(), "沉头全角".into(), match included_angle { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() }),
+                                ],
                                 cad::FeatureDefinition::LinearPocketPattern { depth, spacing, .. } => vec![
                                     ("depth".into(), "阵列切除深度".into(), match depth { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() }),
                                     ("spacing".into(), "阵列间距".into(), match spacing { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() }),
@@ -6243,6 +6261,9 @@ impl eframe::App for RaiApp {
                             let is_terminal_modifier = matches!(
                                 &feature.definition,
                                 cad::FeatureDefinition::Pocket { .. }
+                                    | cad::FeatureDefinition::Hole { .. }
+                                    | cad::FeatureDefinition::Counterbore { .. }
+                                    | cad::FeatureDefinition::Countersink { .. }
                                     | cad::FeatureDefinition::LinearPocketPattern { .. }
                                     | cad::FeatureDefinition::CircularPocketPattern { .. }
                                     | cad::FeatureDefinition::Boolean { .. }
