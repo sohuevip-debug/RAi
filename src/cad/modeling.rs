@@ -5529,6 +5529,48 @@ fn rectangle_dimensions(sketch: &SketchDefinition) -> Result<(f64, f64), String>
 mod tests {
     use super::*;
     #[test]
+    fn editing_upstream_fillet_rebinds_downstream_fillet_builder_edges_transactionally() {
+        let mut session = NativeModelingSession::new();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let body_id = BodyId::new(BODY_ID);
+        let base_feature = session.document.bodies[&body_id].tip.clone().unwrap();
+        let first_edge = capture_edge_reference(base_feature.clone(), base.iter_edge().next().unwrap()).unwrap();
+        let first_result = session.create_fillet_on_body(&body_id, &[first_edge], 1.0).unwrap();
+        let first_fillet = session.document.bodies[&body_id].tip.clone().unwrap();
+
+        // Pick an edge that OCCT accepts for a second Fillet; this makes the test
+        // independent of a particular edge iteration order in the B-Rep adapter.
+        let mut downstream_session = None;
+        for edge in first_result.iter_edge() {
+            let Ok(reference) = capture_edge_reference(first_fillet.clone(), &edge) else { continue; };
+            let mut candidate = session.clone();
+            if candidate.create_fillet_on_body(&body_id, &[reference], 0.5).is_ok() {
+                downstream_session = Some(candidate);
+                break;
+            }
+        }
+        let mut session = downstream_session.expect("at least one remaining edge should accept a second Fillet");
+        let second_fillet = session.document.bodies[&body_id].tip.clone().unwrap();
+        let before_ref = match &session.document.features[&second_fillet].definition {
+            FeatureDefinition::Fillet { edges, .. } => edges[0].clone(),
+            _ => panic!("expected downstream Fillet"),
+        };
+        assert_eq!(before_ref.source_feature, first_fillet);
+
+        session.edit_modifier_parameter_all_bodies(&first_fillet, 1.25).unwrap();
+
+        let FeatureDefinition::Fillet { source, edges, .. } = &session.document.features[&second_fillet].definition else {
+            panic!("downstream Fillet node must be preserved");
+        };
+        assert_eq!(source, &first_fillet);
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].source_feature, first_fillet);
+        assert!(session.validate_topology_reference_binding(&second_fillet, &edges[0]).is_ok(),
+            "downstream builder selection must resolve against the edited upstream OCCT output");
+        assert_eq!(session.document.features[&second_fillet].state, FeatureState::UpToDate);
+    }
+
+    #[test]
     fn history_transfer_does_not_try_to_migrate_the_result_features_builder_edges() {
         let mut session = NativeModelingSession::new();
         let source_solid = session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
