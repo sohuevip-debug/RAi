@@ -5605,6 +5605,17 @@ mod tests {
         };
         assert_eq!(before_ref.source_feature, first_fillet);
 
+        // A stale downstream token must reject the edit and restore document/cache exactly.
+        let mut broken = session.clone();
+        if let FeatureDefinition::Fillet { edges, .. } = &mut broken.document.features.get_mut(&second_fillet).unwrap().definition {
+            edges[0].persistent_name = "invalid-vertex-or-edge-token".into();
+        }
+        let broken_document_before = broken.document.clone();
+        let broken_cache_before = broken.output_cache.borrow().stats();
+        assert!(broken.edit_modifier_parameter_all_bodies(&first_fillet, 1.25).is_err());
+        assert_eq!(broken.document, broken_document_before);
+        assert_eq!(broken.output_cache.borrow().stats(), broken_cache_before);
+
         session.edit_modifier_parameter_all_bodies(&first_fillet, 1.25).unwrap();
 
         let FeatureDefinition::Fillet { source, edges, .. } = &session.document.features[&second_fillet].definition else {
