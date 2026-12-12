@@ -302,6 +302,42 @@ mod tests {
         });
         let graph = NativePlanGraph::from_request(&req, &[]).unwrap();
         assert_eq!(graph.nodes.iter().filter(|node| node.operation == "occt_pocket").count(), 2);
-        assert_eq!(graph.nodes.last().unwrap().depends_on, vec!["sketch-cut-02"]);
+        assert_eq!(graph.nodes.last().unwrap().depends_on, vec!["sketch-cut-02".to_string()]);
     }
+    #[test]
+    fn boolean_graph_has_two_inputs_before_boolean_result() {
+        let req = request(ModelingIntent::RectangularExtrusionWithBooleanTool {
+            width_mm: 80.0, height_mm: 60.0, depth_mm: 30.0,
+            tool_width_mm: 20.0, tool_height_mm: 20.0, tool_depth_mm: 40.0,
+            tool_center_x_mm: 0.0, tool_center_y_mm: 0.0,
+            operation: crate::cad::BooleanOperation::Cut,
+        });
+        let graph = NativePlanGraph::from_request(&req, &[]).unwrap();
+        let boolean = graph.nodes.iter().find(|node| node.id == "feature-boolean-result").unwrap();
+        assert_eq!(boolean.depends_on, vec!["feature-base".to_string(), "feature-boolean-tool-solid".to_string()]);
+    }
+
+    #[test]
+    fn rejects_nan_counterbore_radii() {
+        let req = request(ModelingIntent::RectangularExtrusionWithCounterborePocket {
+            width_mm: 80.0, height_mm: 60.0, depth_mm: 30.0,
+            pilot_radius_mm: f64::NAN, pilot_depth_mm: 5.0,
+            counterbore_radius_mm: 8.0, counterbore_depth_mm: 3.0,
+            center_x_mm: 0.0, center_y_mm: 0.0,
+        });
+        assert!(NativePlanGraph::from_request(&req, &[]).is_err());
+    }
+
+    #[test]
+    fn rejects_non_monotonic_loft_sections() {
+        let req = request(ModelingIntent::LoftedRectangularSections {
+            ruled: true,
+            sections: vec![
+                LoftSectionParameters { width_mm: 40.0, height_mm: 30.0, z_mm: 10.0 },
+                LoftSectionParameters { width_mm: 20.0, height_mm: 15.0, z_mm: 10.0 },
+            ],
+        });
+        assert!(NativePlanGraph::from_request(&req, &[]).is_err());
+    }
+
 }
