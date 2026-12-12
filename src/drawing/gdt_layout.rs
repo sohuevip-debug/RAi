@@ -291,3 +291,70 @@ pub fn write_sheet_svg_with_gdt(
         .ok_or_else(||format!("sheet {} does not exist",sheet_number))?;
     write_gdt_svg_overlay(&base,sheet,placed)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cad::{FeatureId,TopologyReferenceKind};
+    use crate::drawing::{DrawingStandard,DrawingUnits,SheetPolicy,SheetSize,SheetOrientation,TitleBlock,ViewIntent,ViewKind,PlannedSheet,PlannedView};
+
+    fn reference(name:&str)->TopologyReference {
+        TopologyReference { source_feature:FeatureId::new("pad"), kind:TopologyReferenceKind::Face, persistent_name:name.into() }
+    }
+    fn fixture()->(DrawingSpec,DrawingPlan,GdtIntent,Vec<GdtAttachment>) {
+        let spec=DrawingSpec {
+            schema_version:1,id:"D-GDT".into(),model_document_id:"M-GDT".into(),model_revision:4,
+            standard:DrawingStandard::Iso,units:DrawingUnits::Millimeter,sheet:SheetPolicy::default(),
+            title_block:TitleBlock::default(),
+            views:vec![ViewIntent{id:"front".into(),kind:ViewKind::Front,scale:None}],
+            dimensions:vec![],notes:vec![],
+        };
+        let plan=DrawingPlan {
+            drawing_id:"D-GDT".into(),model_document_id:"M-GDT".into(),model_revision:4,
+            sheets:vec![PlannedSheet{number:1,size:SheetSize::A3,orientation:SheetOrientation::Landscape,width_mm:420.0,height_mm:297.0}],
+            views:vec![PlannedView{view_id:"front".into(),sheet_number:1,center_mm:[75.0,75.0],bounds_mm:[50.0,50.0,100.0,100.0],scale:crate::drawing::DrawingScale::FULL_SIZE,basis:"OCCT HLR".into()}],
+            dimensions:vec![],problems:vec![],
+        };
+        let gdt=GdtIntent {
+            datums:vec![crate::drawing::gdt::DatumFeatureIntent{id:"datum-A".into(),label:"A".into(),view_id:"front".into(),reference:reference("face-A")}],
+            frames:vec![crate::drawing::gdt::FeatureControlFrameIntent{id:"frame-1".into(),view_id:"front".into(),characteristic:GdtCharacteristic::Position,tolerance:0.1,zone:ToleranceZone::Diameter,material_condition:None,datums:vec![crate::drawing::gdt::DatumReferenceIntent{datum_label:"A".into(),modifier:None}],controlled_feature:reference("face-B")}],
+        };
+        let attachments=vec![
+            GdtAttachment{item_id:"datum-A".into(),view_id:"front".into(),reference:reference("face-A"),anchor_mm:[120.0,120.0]},
+            GdtAttachment{item_id:"frame-1".into(),view_id:"front".into(),reference:reference("face-B"),anchor_mm:[120.0,105.0]},
+        ];
+        (spec,plan,gdt,attachments)
+    }
+
+    #[test]
+    fn plans_topology_matched_gdt_and_audits_sheet_clearance() {
+        let (spec,plan,gdt,attachments)=fixture();
+        let placed=plan_gdt_annotations(&spec,&plan,&gdt,&attachments).unwrap();
+        assert_eq!(placed.datums.len(),1);
+        assert_eq!(placed.frames.len(),1);
+        assert!(audit_gdt_annotations(&spec,&plan,&gdt,&placed).is_empty());
+        let svg=write_gdt_svg_overlay("<svg></svg>",&plan.sheets[0],&placed).unwrap();
+        assert!(svg.contains("class=\"gdt-datum\""));
+        assert!(svg.contains("class=\"gdt-frame\""));
+        assert!(svg.contains(">POS</text>"));
+    }
+
+    #[test]
+    fn refuses_unresolved_or_mismatched_occt_attachment() {
+        let (spec,plan,gdt,mut attachments)=fixture();
+        attachments[0].reference=reference("different-face");
+        assert!(plan_gdt_annotations(&spec,&plan,&gdt,&attachments).unwrap_err().contains("does not match"));
+        attachments[0].reference=reference("face-A");
+        attachments.pop();
+        assert!(plan_gdt_annotations(&spec,&plan,&gdt,&attachments).unwrap_err().contains("no OCCT-projected attachment"));
+    }
+
+    #[test]
+    fn independent_audit_rejects_annotation_overlap_with_view() {
+        let (spec,plan,gdt,attachments)=fixture();
+        let mut placed=plan_gdt_annotations(&spec,&plan,&gdt,&attachments).unwrap();
+        placed.datums[0].bounds_mm=[60.0,60.0,66.0,66.0];
+        assert!(audit_gdt_annotations(&spec,&plan,&gdt,&placed).iter()
+            .any(|problem|problem.code==DrawingProblemCode::AnnotationCollision));
+    }
+}
