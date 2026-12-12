@@ -4283,6 +4283,26 @@ fn ribbon_button(ui: &mut egui::Ui, label: &str, tip: &str) -> bool {
 
 impl eframe::App for RaiApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let current_document_id = self.native_modeling.document.id.clone();
+        let current_revision = self.native_modeling.document.revision;
+        let session_became_stale = if let Some(design) = self.design_session.as_mut() {
+            let tracked = matches!(design.status, ai::DesignSessionStatus::Applied | ai::DesignSessionStatus::Validated)
+                && design.target_document_id.as_deref() == Some(current_document_id.as_str())
+                && design.applied_document_revision != Some(current_revision);
+            if tracked {
+                design.observe_document_revision(&current_document_id, current_revision, "");
+            }
+            tracked
+        } else { false };
+        if session_became_stale {
+            if let Some(design) = self.design_session.as_ref() {
+                if let Err(error) = self.design_session_store.save_snapshot(design) {
+                    self.design_session_error = Some(format!("模型版本变化，设计证据已失效；状态快照保存失败：{error}"));
+                } else {
+                    self.design_session_error = Some("检测到原生文档版本变化：此前 OCCT 验证证据已标记为过期。".into());
+                }
+            }
+        }
         self.poll_step_load(ui.ctx());
         egui::Panel::top("ribbon").resizable(false).show(ui, |ui| {
             egui::Frame::new().fill(ui.visuals().panel_fill)
