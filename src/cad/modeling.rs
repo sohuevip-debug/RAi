@@ -501,6 +501,48 @@ impl NativeModelingSession {
         Ok(id)
     }
 
+    /// Add a native Sketch feature to an existing Body without creating a
+    /// parallel geometry representation. Sketch-only edits are document
+    /// transactions; solid geometry remains the responsibility of OCCT features.
+    pub fn create_sketch_on_body(
+        &mut self,
+        body_id: &BodyId,
+        feature_id: FeatureId,
+        name: impl Into<String>,
+        sketch: SketchDefinition,
+    ) -> Result<(), String> {
+        let name = name.into();
+        if name.trim().is_empty() || feature_id.0.trim().is_empty() {
+            return Err("Sketch Feature ID 和名称不能为空。".into());
+        }
+        if !self.document.bodies.contains_key(body_id) {
+            return Err(format!("Body '{}' 不存在。", body_id.0));
+        }
+        if self.document.features.contains_key(&feature_id) {
+            return Err(format!("Feature ID '{}' 已存在。", feature_id.0));
+        }
+        sketch.validate()?;
+        let before = self.document.clone();
+        self.document.features.insert(feature_id.clone(), FeatureNode {
+            id: feature_id,
+            body: body_id.clone(),
+            name,
+            definition: FeatureDefinition::Sketch { sketch },
+            suppressed: false,
+            state: FeatureState::Dirty,
+            last_error: None,
+        });
+        self.document.revision = self.document.revision.saturating_add(1);
+        if let Err(error) = self.document.validate() {
+            self.document = before;
+            return Err(error.to_string());
+        }
+        self.undo.push(before);
+        self.redo.clear();
+        self.active_body_id = Some(body_id.clone());
+        Ok(())
+    }
+
     pub fn rename_body(&mut self, body_id: &BodyId, name: impl Into<String>) -> Result<(), String> {
         let name = name.into();
         if name.trim().is_empty() {
