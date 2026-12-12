@@ -1301,6 +1301,36 @@ impl NativeModelingSession {
         depth_mm: f64,
         extent: PocketExtent,
     ) -> Result<Solid, String> {
+        self.create_hole_on_body_internal(body_id, plane, center, diameter_mm, depth_mm, extent, None)
+    }
+
+    /// Create a native Hole that terminates at a persistent planar Face.
+    pub fn create_hole_up_to_face(
+        &mut self,
+        body_id: &BodyId,
+        plane: SketchPlane,
+        center: [f64; 2],
+        diameter_mm: f64,
+        termination_face: TopologyReference,
+    ) -> Result<Solid, String> {
+        if termination_face.kind != TopologyReferenceKind::Face {
+            return Err("Up To Face Hole requires a persistent Face reference.".into());
+        }
+        self.create_hole_on_body_internal(
+            body_id, plane, center, diameter_mm, 1.0, PocketExtent::UpToFace, Some(termination_face),
+        )
+    }
+
+    fn create_hole_on_body_internal(
+        &mut self,
+        body_id: &BodyId,
+        plane: SketchPlane,
+        center: [f64; 2],
+        diameter_mm: f64,
+        depth_mm: f64,
+        extent: PocketExtent,
+        termination_face: Option<TopologyReference>,
+    ) -> Result<Solid, String> {
         if center.iter().any(|value| !value.is_finite()) {
             return Err("孔中心坐标必须是有限数值。".into());
         }
@@ -1309,23 +1339,29 @@ impl NativeModelingSession {
         if diameter_mm <= 0.0 {
             return Err("孔径必须是正数。".into());
         }
-        validate_depth(depth_mm)?;
-        if extent == PocketExtent::UpToFace {
-            return Err("Hole 当前支持盲孔和通孔；到面切除请使用 Pocket Up To Face。".into());
-        }
+        if extent != PocketExtent::UpToFace { validate_depth(depth_mm)?; }
         let target = self.document.bodies.get(body_id)
             .and_then(|body| body.tip.clone())
             .ok_or_else(|| format!("Body '{}' 没有实体 Tip。", body_id.0))?;
+        match (extent, termination_face.as_ref()) {
+            (PocketExtent::UpToFace, Some(face))
+                if face.source_feature == target && face.kind == TopologyReferenceKind::Face => {
+                    let solid = self.current_body_solid(body_id)?;
+                    super::topology::resolve_face_reference(&target, &solid, face)
+                        .map_err(|error| format!("Hole 终止面无法解析：{error}"))?;
+                }
+            (PocketExtent::UpToFace, _) => return Err("Up To Face Hole 必须引用当前 Body Tip 上的持久化 Face。".into()),
+            (_, Some(_)) => return Err("只有 Up To Face Hole 可以指定终止面。".into()),
+            (_, None) => {}
+        }
         let id = self.next_modifier_feature_id(&format!("{}-hole", body_id.0));
         self.append_feature_to_body(
             body_id, id, format!("{} Hole Ø{:.3}", body_id.0, diameter_mm),
             FeatureDefinition::Hole {
-                target,
-                plane,
-                center,
+                target, plane, center,
                 diameter: ParameterValue::Scalar { value: diameter_mm, unit: ParameterUnit::Millimeter },
-                depth: ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter },
-                extent,
+                depth: ParameterValue::Scalar { value: depth_mm.max(1.0), unit: ParameterUnit::Millimeter },
+                extent, termination_face,
             },
         )
     }
