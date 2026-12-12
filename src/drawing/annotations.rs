@@ -5,13 +5,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    DrawingNote, DrawingPlan, DrawingProblem, DrawingProblemCode, DrawingSpec,
+    DrawingNote, DrawingPlan, DrawingProblem, DrawingProblemCode, DrawingSpec, NoteKind,
     PlannedDimension, PlannedGdtAnnotations, ProblemSeverity,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlannedDrawingNote {
     pub note_id: String,
+    pub kind: NoteKind,
     pub view_id: Option<String>,
     pub sheet_number: u8,
     pub text: String,
@@ -113,7 +114,7 @@ pub fn plan_drawing_annotations(
             .fold(24.0_f64, f64::max).min(132.0);
         let text = lines.join("\n");
         notes.push(PlannedDrawingNote {
-            note_id: note.id.clone(), view_id: note.view_id.clone(), sheet_number,
+            note_id: note.id.clone(), kind: note.kind, view_id: note.view_id.clone(), sheet_number,
             text, line_count: lines.len(), origin_mm: [20.0, y_top],
             bounds_mm: [18.0, y_top - 1.0, 20.0 + width, y_top + height],
         });
@@ -171,10 +172,11 @@ pub fn audit_drawing_annotations(
                 "planned note has no authored note intent"));
             continue;
         };
+        let expected_text = note_lines(intent, 72).join("\n");
         if note.text.trim().is_empty() || note.line_count == 0
-            || note.view_id != intent.view_id {
+            || note.view_id != intent.view_id || note.kind != intent.kind || note.text != expected_text {
             out.push(DrawingProblem::error(DrawingProblemCode::MissingNoteText, Some(&note.note_id),
-                "planned note text or view binding is invalid"));
+                "planned note text/kind differs from authored note intent"));
         }
         let actual_lines = note.text.split('\n').count().max(1);
         let expected_width = note.text.lines().map(|line| line.chars().count() as f64 * 1.8)
