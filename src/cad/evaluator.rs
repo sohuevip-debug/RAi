@@ -1625,8 +1625,9 @@ mod tests {
             &mut document.features.get_mut(&orphan_sketch_id).unwrap().definition {
             sketch.plane = SketchPlane::GlobalYz;
         }
-        let locally_updated = recompute_document_bodies_from_changes_with_cache(
-            &document, &[orphan_sketch_id.clone()], &mut cache,
+        document.features.get_mut(&orphan_sketch_id).unwrap().state = FeatureState::Dirty;
+        let locally_updated = recompute_document_bodies_dirty_with_cache(
+            &document, &mut cache,
         ).unwrap();
         assert_eq!(locally_updated.len(), 1);
         assert_eq!(cache.stats(), FeatureOutputCacheStats { hits: 2, misses: 1, retained_outputs: 3 });
