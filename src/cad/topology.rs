@@ -699,4 +699,35 @@ mod tests {
             Err(TopologyResolutionError::StaleReference(_))
         ));
     }
+
+    #[test]
+    fn edge_history_transfer_rejects_missing_lineage_and_invalid_batches() {
+        let source_solid = Solid::cube(DVec3::ZERO, DVec3::splat(10.0));
+        let result_solid = Solid::cube(DVec3::ZERO, DVec3::splat(10.0));
+        let source = FeatureId::new("extrude-main");
+        let reference = capture_edge_reference(
+            source.clone(), source_solid.iter_edge().next().unwrap(),
+        ).unwrap();
+
+        assert!(matches!(
+            resolve_edge_reference_through_history(
+                &source, &source_solid, &result_solid, &reference,
+            ),
+            Err(TopologyResolutionError::StaleReference(_))
+        ));
+        assert!(matches!(
+            resolve_edge_references_through_history(
+                &source, &source_solid, &result_solid, &[],
+            ),
+            Err(TopologyResolutionError::InvalidReference(_))
+        ));
+        assert!(matches!(
+            resolve_edge_references_through_history(
+                &source, &source_solid, &result_solid,
+                &[reference.clone(), reference],
+            ),
+            Err(TopologyResolutionError::InvalidReference(_))
+        ));
+    }
+
 }
