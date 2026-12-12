@@ -1164,4 +1164,52 @@ mod tests {
         assert_eq!(document.features[&FeatureId::new("extrude-a")].state, FeatureState::UpToDate);
     }
 
+
+    #[test]
+    fn topology_reference_collection_is_source_scoped_and_deterministic() {
+        let body = BodyId::new("body-topology-refs");
+        let source = FeatureId::new("source-solid");
+        let face = super::super::feature::TopologyReference {
+            source_feature: source.clone(),
+            kind: super::super::feature::TopologyReferenceKind::Face,
+            persistent_name: "rai-face-v1:face-a".into(),
+        };
+        let edge = super::super::feature::TopologyReference {
+            source_feature: source.clone(),
+            kind: super::super::feature::TopologyReferenceKind::Edge,
+            persistent_name: "rai-edge-v2:edge-a".into(),
+        };
+        let foreign = super::super::feature::TopologyReference {
+            source_feature: FeatureId::new("other-solid"),
+            ..face.clone()
+        };
+        let mut document = CadDocument::new("doc-topology-refs", "Topology refs", CadLengthUnit::Millimeter);
+        document.features.insert(FeatureId::new("fillet-a"), FeatureNode {
+            id: FeatureId::new("fillet-a"), body: body.clone(), name: "Fillet".into(),
+            definition: FeatureDefinition::Fillet {
+                source: source.clone(),
+                radius: ParameterValue::Scalar { value: 1.0, unit: ParameterUnit::Millimeter },
+                edges: vec![edge.clone()],
+            }, suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+        document.features.insert(FeatureId::new("pocket-a"), FeatureNode {
+            id: FeatureId::new("pocket-a"), body, name: "Pocket".into(),
+            definition: FeatureDefinition::Pocket {
+                target: source.clone(), profile: FeatureId::new("profile"),
+                depth: ParameterValue::Scalar { value: 2.0, unit: ParameterUnit::Millimeter },
+                extent: PocketExtent::UpToFace, termination_face: Some(face.clone()),
+            }, suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+        document.features.insert(FeatureId::new("shell-foreign"), FeatureNode {
+            id: FeatureId::new("shell-foreign"), body: BodyId::new("other-body"), name: "Foreign Shell".into(),
+            definition: FeatureDefinition::Shell {
+                source: FeatureId::new("other-solid"),
+                thickness: ParameterValue::Scalar { value: 1.0, unit: ParameterUnit::Millimeter },
+                faces: vec![foreign],
+            }, suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+        let references = document.topology_references_for_source(&source);
+        assert_eq!(references, vec![edge, face]);
+    }
+
 }
