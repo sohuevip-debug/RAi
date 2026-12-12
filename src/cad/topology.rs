@@ -100,8 +100,9 @@ pub fn resolve_vertex_reference_through_history(
 ) -> Result<Vertex, TopologyResolutionError> {
     let source_vertex = resolve_vertex_reference(source_feature, source_solid, reference)?;
     let source_id = source_vertex.id();
+    let result_shape_ids: std::collections::BTreeSet<u64> = result_solid.iter_vertex().map(|vertex| vertex.id()).collect();
     let mut result_ids = result_solid.iter_history()
-        .filter_map(|[post_id, src_id]| (src_id == source_id).then_some(post_id));
+        .filter_map(|[post_id, src_id]| (src_id == source_id && result_shape_ids.contains(&post_id)).then_some(post_id));
     let Some(result_id) = result_ids.next() else {
         return Err(TopologyResolutionError::StaleReference(
             "OCCT builder did not report a surviving or modified result vertex".into(),
@@ -205,8 +206,9 @@ pub fn resolve_face_reference_through_history(
 ) -> Result<Face, TopologyResolutionError> {
     let source_face = resolve_face_reference(source_feature, source_solid, reference)?;
     let source_id = source_face.id();
+    let result_shape_ids: std::collections::BTreeSet<u64> = result_solid.iter_face().map(|face| face.id()).collect();
     let mut result_ids = result_solid.iter_history()
-        .filter_map(|[post_id, src_id]| (src_id == source_id).then_some(post_id));
+        .filter_map(|[post_id, src_id]| (src_id == source_id && result_shape_ids.contains(&post_id)).then_some(post_id));
     let Some(result_id) = result_ids.next() else {
         return Err(TopologyResolutionError::StaleReference(
             "OCCT builder did not report a surviving or modified result face for this source face".into(),
@@ -658,8 +660,9 @@ pub fn resolve_edge_reference_through_history(
 ) -> Result<Edge, TopologyResolutionError> {
     let source_edge = resolve_edge_reference(source_feature, source_solid, reference)?;
     let source_id = source_edge.id();
+    let result_shape_ids: std::collections::BTreeSet<u64> = result_solid.iter_edge().map(|edge| edge.id()).collect();
     let mut result_ids = result_solid.iter_history()
-        .filter_map(|[post_id, src_id]| (src_id == source_id).then_some(post_id));
+        .filter_map(|[post_id, src_id]| (src_id == source_id && result_shape_ids.contains(&post_id)).then_some(post_id));
     let Some(result_id) = result_ids.next() else {
         return Err(TopologyResolutionError::StaleReference(
             "OCCT builder did not report a surviving or modified result edge for this source edge".into(),
