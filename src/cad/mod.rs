@@ -15,7 +15,7 @@ pub mod modeling;
 pub mod command;
 pub use modeling::{
     DatumPlaneTreeEntry, FeatureDependencyEntry, FeatureDeletionPlan, FeatureTreeEntry, FeatureTreeSnapshot,
-    NativeModelingSession, RectExtrudeParameters,
+    NativeModelingSession, RectExtrudeParameters, TopologyReferenceHealth, TopologyReferenceImpactEntry,
 };
 pub mod topology;
 pub use topology::{
