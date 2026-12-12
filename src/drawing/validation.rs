@@ -97,6 +97,10 @@ pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proj
         if intent.view_id!=d.view_id||intent.kind!=d.kind||view.sheet_number!=d.sheet_number{
             out.push(issue(DrawingProblemCode::UnresolvedTopologyReference,Some(&d.dimension_id),"planned dimension does not match its authored intent or view placement"));
         }
+        if d.kind == super::DimensionKind::Angle {
+            out.push(issue(DrawingProblemCode::UnsupportedProjection,Some(&d.dimension_id),
+                "angle dimensions cannot pass release audit until exact angular geometry and renderer support are available"));
+        }
         if !d.value_mm.is_finite()||d.formatted_text.trim().is_empty()||d.basis.trim().is_empty(){
             out.push(issue(DrawingProblemCode::UnsupportedProjection,Some(&d.dimension_id),"dimension value, formatted text, or measurement basis is invalid"));
         }
