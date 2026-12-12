@@ -422,7 +422,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
             let mut output = match cache.entries.get(&feature_id) {
                 Some(entry)
                     if entry.fingerprint == fingerprint
-                        && affected.as_ref().is_none_or(|scope| !scope.contains(&feature_id)) =>
+                        && affected.as_ref().map_or(true, |scope| !scope.contains(&feature_id)) =>
                 {
                     cache_hits += 1;
                     entry.output.clone()
@@ -1600,6 +1600,21 @@ mod tests {
         let second = recompute_document_with_cache(&document, &mut cache).unwrap();
         assert!(second.is_valid());
         assert_eq!(cache.stats(), FeatureOutputCacheStats { hits: 3, misses: 0, retained_outputs: 3 });
+
+        // A local edit to an unrelated sketch evaluates only that root;
+        // the Body's existing OCCT output chain remains reusable.
+        if let FeatureDefinition::Sketch { sketch } =
+            &mut document.features.get_mut(&orphan_sketch_id).unwrap().definition {
+            let SketchEntityGeometry::Line { end, .. } = &mut sketch.entities[0].geometry else {
+                panic!("expected line geometry");
+            };
+            end[0] = 41.0;
+        }
+        let locally_updated = recompute_document_bodies_from_changes_with_cache(
+            &document, &[orphan_sketch_id.clone()], &mut cache,
+        ).unwrap();
+        assert_eq!(locally_updated.len(), 1);
+        assert_eq!(cache.stats(), FeatureOutputCacheStats { hits: 2, misses: 1, retained_outputs: 3 });
 
         let FeatureDefinition::Extrude { distance, .. } =
             &mut document.features.get_mut(&extrude_id).unwrap().definition else {
