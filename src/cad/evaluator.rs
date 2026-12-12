@@ -1632,6 +1632,15 @@ mod tests {
         assert_eq!(locally_updated.len(), 1);
         assert_eq!(cache.stats(), FeatureOutputCacheStats { hits: 2, misses: 1, retained_outputs: 3 });
 
+        // Two dirty roots are coalesced into one dependency closure. The
+        // profile's downstream Extrude is evaluated once, not once per root.
+        document.features.get_mut(&orphan_sketch_id).unwrap().state = FeatureState::Dirty;
+        document.features.get_mut(&sketch_id).unwrap().state = FeatureState::Dirty;
+        recompute_document_bodies_dirty_with_cache(&document, &mut cache).unwrap();
+        assert_eq!(cache.stats(), FeatureOutputCacheStats {
+            hits: 0, misses: 3, retained_outputs: 3,
+        });
+
         let FeatureDefinition::Extrude { distance, .. } =
             &mut document.features.get_mut(&extrude_id).unwrap().definition else {
                 panic!("expected Extrude definition");
