@@ -1131,7 +1131,7 @@ mod sketch_solid_proposal_tests {
         let body = session.create_body("agent-countersink-body", "Countersink Body").unwrap();
         let base_sketch_id = FeatureId::new("agent-countersink-base-sketch");
         let base_sketch = crate::cad::parse_profile_text(
-            "L,0,0,20,0\\nL,20,0,20,10\\nL,20,10,0,10\\nL,0,10,0,0"
+            "L,0,0,20,0\nL,20,0,20,10\nL,20,10,0,10\nL,0,10,0,0"
         ).unwrap();
         session.create_sketch_on_body(&body, base_sketch_id.clone(), "Base", base_sketch).unwrap();
         session.create_extrude_from_sketch_feature(&body, &base_sketch_id, 8.0, false).unwrap();
