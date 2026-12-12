@@ -985,6 +985,7 @@ mod tests {
         let new_output = source.fillet_edges(1.5, std::iter::once(selected)).unwrap();
         let old_history = old_output.iter_history().collect::<Vec<_>>();
         let new_history = new_output.iter_history().collect::<Vec<_>>();
+        let source_edge_ids: std::collections::BTreeSet<_> = source.iter_edge().map(|edge| edge.id()).collect();
 
         let edge_reference = old_output.iter_edge().find_map(|edge| {
             let ancestors: std::collections::BTreeSet<_> = old_history.iter()
@@ -1000,6 +1001,8 @@ mod tests {
                 .filter_map(|[post, source]| (*post == face.id()).then_some(*source)).collect();
             if ancestors.len() != 1 { return None; }
             let source_id = *ancestors.iter().next().unwrap();
+            // The edited Fillet face is generated from a source edge, not a source face.
+            if !source_edge_ids.contains(&source_id) { return None; }
             let descendants: std::collections::BTreeSet<_> = new_history.iter()
                 .filter_map(|[post, source]| (*source == source_id && new_output.iter_face().any(|item| item.id() == *post)).then_some(*post)).collect();
             (descendants.len() == 1).then(|| capture_face_reference(source_feature.clone(), face).unwrap())
