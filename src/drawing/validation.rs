@@ -93,12 +93,23 @@ pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proj
     for (sheet,items) in &labels{for i in 0..items.len(){for j in i+1..items.len(){if overlap(items[i].1,items[j].1){
         out.push(issue(DrawingProblemCode.AnnotationCollision,Some(&items[j].0),format!("dimension label overlaps '{}' on sheet {}",items[i].0,sheet)));
     }}}}
-    let mut note_y=14.0;
-    for n in &spec.notes{
-        if let Some(id)=&n.view_id{let Some(v)=plan.views.iter().find(|v|&v.view_id==id)else{out.push(issue(DrawingProblemCode.MissingView,Some(&n.id),format!("note references missing view '{id}'")));continue;};if v.sheet_number!=1{continue;}}
-        let left=sheets.get(&1).map(|s|(s.width_mm-160.0).max(12.0)).unwrap_or(12.0);
-        if format!("NOTE {}: {}",n.id,n.text).chars().count() as f64*1.6>left-24.0||note_y>38.0{out.push(issue(DrawingProblemCode.LayoutOverflow,Some(&n.id),"note exceeds reserved note band on sheet 1"));}
-        note_y+=4.5;
+    for (sheet_number,sheet) in &sheets {
+        let mut note_y=14.0;
+        for n in &spec.notes {
+            if let Some(id)=&n.view_id {
+                let Some(view)=plan.views.iter().find(|v|&v.view_id==id) else {
+                    out.push(issue(DrawingProblemCode::MissingView,Some(&n.id),format!("note references missing view '{id}'")));
+                    continue;
+                };
+                if view.sheet_number!=*sheet_number { continue; }
+            }
+            let left=(sheet.width_mm-160.0).max(12.0);
+            let text=format!("NOTE {}: {}",n.id,n.text);
+            if text.chars().count() as f64*1.6>left-24.0||note_y>38.0 {
+                out.push(issue(DrawingProblemCode::LayoutOverflow,Some(&n.id),format!("note exceeds reserved note band on sheet {sheet_number}")));
+            }
+            note_y+=4.5;
+        }
     }
     out
 }
