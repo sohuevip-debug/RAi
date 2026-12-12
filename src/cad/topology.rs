@@ -843,9 +843,8 @@ mod tests {
             &source_feature, FeatureId::new("fillet-vertex-result"), &source, &result, &restored,
         ).unwrap();
         assert_eq!(transferred.kind, TopologyReferenceKind::Vertex);
-        assert!(result.iter_vertex().any(|vertex| resolve_vertex_reference(
-            &transferred.source_feature, &result, &transferred,
-        ).map(|resolved| resolved.id() == vertex.id()).unwrap_or(false)));
+        let resolved = resolve_vertex_reference(&transferred.source_feature, &result, &transferred).unwrap();
+        assert!(result.iter_vertex().any(|vertex| vertex.id() == resolved.id()));
     }
 
     #[test]
