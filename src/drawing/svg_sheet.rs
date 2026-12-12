@@ -231,6 +231,24 @@ mod tests{
         assert!(svg.contains("40.00 mm"));
         assert!(svg.contains(r#"class="extension""#));
     }
+    #[test]fn renders_native_angular_arc_and_degree_label(){
+        use crate::cad::{FeatureId,TopologyReference,TopologyReferenceKind};
+        let (mut spec,mut plan,projections)=fixture();
+        spec.dimensions.push(DimensionIntent{id:"angle".into(),view_id:"front".into(),kind:DimensionKind::Angle,
+            references:vec![
+                TopologyReference{source_feature:FeatureId::new("pad"),kind:TopologyReferenceKind::Edge,persistent_name:"edge-a".into()},
+                TopologyReference{source_feature:FeatureId::new("pad"),kind:TopologyReferenceKind::Edge,persistent_name:"edge-b".into()},
+            ],placement:PlacementPreference::Automatic,prefix:None,suffix:None});
+        plan.dimensions.push(PlannedDimension{dimension_id:"angle".into(),view_id:"front".into(),sheet_number:1,
+            value_mm:90.0,formatted_text:"90.00°".into(),anchor_mm:[150.0,163.0],
+            witness_points_mm:[[158.0,150.0],[150.0,158.0]],
+            angle_geometry:Some(crate::drawing::PlannedAngleGeometry{
+                center_mm:[150.0,150.0],start_angle_rad:0.0,sweep_rad:std::f64::consts::FRAC_PI_2,radius_mm:8.0,
+            }),kind:DimensionKind::Angle,basis:"exact OCCT edge tangents".into()});
+        let svg=write_sheet_svg(&spec,&plan,&projections,1,super::super::svg::SvgExportOptions::default()).unwrap();
+        assert!(svg.contains(" A 8.000 8.000 0 0 0 "));
+        assert!(svg.contains("90.00°"));
+    }
     #[test]fn exports_all_sheets_in_deterministic_order(){
         let (mut spec,_,mut projections)=fixture();
         for index in 0..5{
