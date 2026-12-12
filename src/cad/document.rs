@@ -77,6 +77,9 @@ pub struct RecomputePlan {
 /// upstream outputs that a future geometry cache may reuse.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecomputeScopePlan {
+    /// All requested change roots, sorted and deduplicated for deterministic plans.
+    pub changed_features: Vec<FeatureId>,
+    /// Backward-compatible primary root (the first sorted changed feature).
     pub changed_feature: FeatureId,
     pub ordered_features: Vec<FeatureId>,
     pub required_inputs: Vec<FeatureId>,
@@ -474,18 +477,35 @@ impl CadDocument {
         Ok(RecomputePlan { ordered_features: active, skipped_suppressed })
     }
 
-    /// Build a partial recompute scope for a changed feature.
-    ///
-    /// The scope includes the changed node and every transitive dependent, ordered
-    /// topologically. Dependencies outside that closure are returned separately:
-    /// they are stable upstream inputs and can be supplied by a geometry cache.
+    /// Build a dependency-closed partial recompute scope for one changed feature.
     pub fn recompute_scope_from(&self, changed: &FeatureId) -> Result<RecomputeScopePlan, CadDocumentError> {
+        self.recompute_scope_from_many(std::slice::from_ref(changed))
+    }
+
+    /// Build one incremental recompute scope for a batch of changed features.
+    ///
+    /// This is important for multi-parameter edits and cross-Body Boolean graphs:
+    /// shared downstream consumers are evaluated once, and unaffected upstream
+    /// outputs are returned as reusable inputs. Roots and outputs are deterministic.
+    pub fn recompute_scope_from_many(
+        &self,
+        changed: &[FeatureId],
+    ) -> Result<RecomputeScopePlan, CadDocumentError> {
         self.validate()?;
-        if !self.features.contains_key(changed) {
+        let changed_features: BTreeSet<FeatureId> = changed.iter().cloned().collect();
+        if changed_features.is_empty() {
             return Err(CadDocumentError {
-                code: "FEATURE_NOT_FOUND",
-                message: format!("Cannot plan recompute for missing feature '{}'.", changed.0),
+                code: "FEATURE_CHANGE_SET_EMPTY",
+                message: "At least one changed feature is required to plan recompute.".into(),
             });
+        }
+        for id in &changed_features {
+            if !self.features.contains_key(id) {
+                return Err(CadDocumentError {
+                    code: "FEATURE_NOT_FOUND",
+                    message: format!("Cannot plan recompute for missing feature '{}'.", id.0),
+                });
+            }
         }
 
         let mut dependents: HashMap<FeatureId, Vec<FeatureId>> = HashMap::new();
@@ -496,7 +516,7 @@ impl CadDocument {
         }
 
         let mut affected = BTreeSet::new();
-        let mut queue = VecDeque::from([changed.clone()]);
+        let mut queue: VecDeque<FeatureId> = changed_features.iter().cloned().collect();
         while let Some(id) = queue.pop_front() {
             if !affected.insert(id.clone()) { continue; }
             if let Some(next) = dependents.get(&id) {
@@ -536,8 +556,11 @@ impl CadDocument {
             }
         }
 
+        let primary = changed_features.iter().next().cloned()
+            .expect("non-empty change set was checked above");
         Ok(RecomputeScopePlan {
-            changed_feature: changed.clone(),
+            changed_features: changed_features.into_iter().collect(),
+            changed_feature: primary,
             ordered_features,
             required_inputs: required_inputs.into_iter().collect(),
             skipped_suppressed,
@@ -862,4 +885,64 @@ mod tests {
         document.bodies.get_mut(&body_a).unwrap().tip = Some(FeatureId::new("boolean-a"));
         assert!(document.validate().is_ok());
     }
+
+    #[test]
+    fn batched_recompute_scope_deduplicates_shared_cross_body_consumers() {
+        let mut document = CadDocument::new("doc", "assembly", CadLengthUnit::Millimeter);
+        let body_a = add_body(&mut document, "body-a", "boolean-a");
+        let body_b = add_body(&mut document, "body-b", "extrude-b");
+        document.features.insert(FeatureId::new("sketch-a"), sketch_node("sketch-a", &body_a));
+        document.features.insert(FeatureId::new("sketch-b"), sketch_node("sketch-b", &body_b));
+        document.features.insert(FeatureId::new("extrude-a"), extrude_node("extrude-a", &body_a, "sketch-a"));
+        document.features.insert(FeatureId::new("extrude-b"), extrude_node("extrude-b", &body_b, "sketch-b"));
+        document.features.insert(FeatureId::new("boolean-a"), FeatureNode {
+            id: FeatureId::new("boolean-a"),
+            body: body_a.clone(),
+            name: "Cross Body Union".into(),
+            definition: FeatureDefinition::Boolean {
+                target: FeatureId::new("extrude-a"),
+                tool: FeatureId::new("extrude-b"),
+                operation: super::feature::BooleanOperation::Union,
+            },
+            suppressed: false,
+            state: FeatureState::UpToDate,
+            last_error: None,
+        });
+
+        let plan = document.recompute_scope_from_many(&[
+            FeatureId::new("extrude-b"),
+            FeatureId::new("extrude-a"),
+            FeatureId::new("extrude-a"),
+        ]).unwrap();
+
+        assert_eq!(plan.changed_features, vec![
+            FeatureId::new("extrude-a"),
+            FeatureId::new("extrude-b"),
+        ]);
+        assert_eq!(plan.changed_feature, FeatureId::new("extrude-a"));
+        assert_eq!(plan.ordered_features, vec![
+            FeatureId::new("extrude-a"),
+            FeatureId::new("extrude-b"),
+            FeatureId::new("boolean-a"),
+        ]);
+        assert_eq!(plan.required_inputs, vec![
+            FeatureId::new("sketch-a"),
+            FeatureId::new("sketch-b"),
+        ]);
+        assert!(plan.skipped_suppressed.is_empty());
+    }
+
+    #[test]
+    fn batched_recompute_scope_rejects_empty_or_missing_roots() {
+        let document = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
+        assert_eq!(
+            document.recompute_scope_from_many(&[]).unwrap_err().code,
+            "FEATURE_CHANGE_SET_EMPTY",
+        );
+        assert_eq!(
+            document.recompute_scope_from_many(&[FeatureId::new("missing")]).unwrap_err().code,
+            "FEATURE_NOT_FOUND",
+        );
+    }
+
 }
