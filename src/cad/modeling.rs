@@ -1346,7 +1346,10 @@ impl NativeModelingSession {
         if center.iter().any(|value| !value.is_finite()) {
             return Err("孔中心坐标必须是有限数值。".into());
         }
-        plane.validate()?;
+        match &plane {
+            SketchPlane::Datum(id) => { self.document.resolved_datum_plane(id)?; }
+            _ => plane.validate()?,
+        }
         validate_depth(diameter_mm)?;
         if diameter_mm <= 0.0 {
             return Err("孔径必须是正数。".into());
@@ -1511,7 +1514,10 @@ impl NativeModelingSession {
         if center.iter().any(|value| !value.is_finite()) {
             return Err("沉孔中心坐标必须是有限数值。".into());
         }
-        plane.validate()?;
+        match &plane {
+            SketchPlane::Datum(id) => { self.document.resolved_datum_plane(id)?; }
+            _ => plane.validate()?,
+        }
         validate_depth(diameter_mm)?;
         validate_depth(depth_mm)?;
         if diameter_mm <= 0.0 || depth_mm <= 0.0 {
