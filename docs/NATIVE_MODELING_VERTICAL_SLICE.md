@@ -351,7 +351,7 @@ zero degrees when loading documents written before angular attachments.
 
 ## Cascaded OCCT topology history for native edits
 
-- Parameter-expression edits, multi-parameter batches, full feature-definition edits, and Suppress/Unsuppress now propagate topology history through affected downstream modifier chains in native dependency order.
+- Parameter-expression edits, multi-parameter batches, full feature-definition edits, and Suppress/Unsuppress now propagate topology history through affected active downstream modifier chains in native dependency order. If a cascade crosses an already-suppressed intermediate feature whose pass-through alias lacks a fresh Builder History, the operation is rejected and rolled back rather than reusing its stale cached output.
 - Each hop first rebinds persistent selections with the exact OCCT Builder History for the preceding output, then recomputes that downstream feature through its existing evaluator, and finally transfers that feature's own output history to the next consumer. This supports chains such as Pocket → Chamfer → Fillet without adding a second topology resolver or relying on explorer indices.
 - The cascade is part of the enclosing native transaction. Missing cached predecessor outputs, stale/ambiguous Builder History, or a downstream OCCT recompute failure aborts the operation and restores the document and output cache.
 - Added a regression test covering an unchanged upstream Pocket edit across a two-level Chamfer → Fillet history chain, including document/undo preservation on invalid edits.
