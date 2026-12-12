@@ -585,11 +585,15 @@ fn feature_fingerprint(
     feature: &FeatureNode,
     dependency_fingerprints: &HashMap<FeatureId, u64>,
 ) -> Result<u64, String> {
-    let datum_plane = match &feature.definition {
-        FeatureDefinition::Sketch { sketch } => match &sketch.plane {
-            SketchPlane::Datum(id) => Some(document.resolved_datum_plane(id)?),
-            _ => None,
-        },
+    let datum_reference = match &feature.definition {
+        FeatureDefinition::Sketch { sketch } => Some(&sketch.plane),
+        FeatureDefinition::Hole { plane, .. }
+        | FeatureDefinition::Counterbore { plane, .. }
+        | FeatureDefinition::Countersink { plane, .. } => Some(plane),
+        _ => None,
+    };
+    let datum_plane = match datum_reference {
+        Some(SketchPlane::Datum(id)) => Some(document.resolved_datum_plane(id)?),
         _ => None,
     };
     let definition = serde_json::to_vec(&(
@@ -601,7 +605,7 @@ fn feature_fingerprint(
     )).map_err(|error| format!("无法生成特征缓存指纹：{error}"))?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     // Bump this whenever evaluator semantics or the OCCT adapter contract changes.
-    15u32.hash(&mut hasher);
+    16u32.hash(&mut hasher);
     definition.hash(&mut hasher);
     for dependency in feature.definition.dependencies() {
         dependency.hash(&mut hasher);
