@@ -175,5 +175,6 @@ payloads and inconsistent NURBS bases are rejected.
 To make trimmed source edges exportable without losing their limits, cadrum's
 OCCT curve extractor now exactly segments native B-spline bases to the edge's
 parameter interval before returning poles and knots. This uses OCCT knot
-insertion/segmentation, not approximation. Periodic NURBS export remains
-subject to explicit basis validation; no silent polyline fallback is allowed.
+insertion/segmentation, not approximation. Periodic NURBS are currently rejected by the DXF writer until a standards-safe
+lossless periodic knot/control-net encoding is implemented; no silent polyline
+fallback is allowed.
