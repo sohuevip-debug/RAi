@@ -19,7 +19,7 @@ pub use design::{
     DesignLessonCandidate, DesignReview, DesignSession, DesignSessionStatus, EngineeringInterface,
     EngineeringRequirements, Envelope, DesignLoad, LessonDecision, RequirementUnit, ValidationEvidence,
 };
-pub use planner::{FeaturePlan, PlanError, plan_from_text};
+pub use planner::{FeaturePlan, PlanError, plan_from_text, plan_from_text_with_selection};
 pub use request::{LengthUnit, LoftSectionParameters, ModelingIntent, ModelingRequest};
 
 pub use agent_protocol::{dispatch_native_agent_tool, execute_native_agent_turn, native_agent_tool_schema, parse_native_agent_tool_call, NativeAgentRun, NativeAgentRunStatus, NativeAgentToolCall, NativeAgentToolRequest, NativeAgentToolResponse, NativeAgentToolResult, NATIVE_AGENT_TOOL_NAMES, MAX_NATIVE_AGENT_TOOL_CALLS_PER_TURN};
