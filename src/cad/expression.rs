@@ -37,7 +37,8 @@ pub fn referenced_identifiers(source: &str) -> BTreeSet<String> {
             }
         }
     }
-    if !token.is_empty() && !matches!(token.as_str(), "mm" | "cm" | "m" | "in" | "ft" | "deg" | "rad") {
+    if token.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && !matches!(token.as_str(), "mm" | "cm" | "m" | "in" | "ft" | "deg" | "rad") {
         names.insert(token);
     }
     names
