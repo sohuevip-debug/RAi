@@ -242,6 +242,24 @@ impl FeatureDefinition {
         }).collect()
     }
 
+    /// Solid input preserved when this operation is suppressed. Sketch-based
+    /// generators intentionally return None because they have no prior solid.
+    pub fn suppressed_solid_predecessor(&self) -> Option<&FeatureId> {
+        match self {
+            Self::Hole { target, .. }
+            | Self::Counterbore { target, .. }
+            | Self::Countersink { target, .. }
+            | Self::Pocket { target, .. }
+            | Self::LinearPocketPattern { target, .. }
+            | Self::CircularPocketPattern { target, .. }
+            | Self::Boolean { target, .. } => Some(target),
+            Self::Fillet { source, .. }
+            | Self::Chamfer { source, .. }
+            | Self::Shell { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+
     pub fn dependencies(&self) -> Vec<FeatureId> {
         match self {
             Self::Sketch { .. } => Vec::new(),
