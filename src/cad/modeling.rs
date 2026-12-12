@@ -7333,4 +7333,29 @@ mod tests {
         assert_eq!(session.document.resolved_datum_plane("datum-only").unwrap().origin, [0.0, 0.0, 10.0]);
     }
 
+    #[test]
+    fn counterbore_is_a_native_feature_tree_operation_evaluated_by_occt() {
+        let mut session = NativeModelingSession::new();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 10.0, depth: 5.0,
+        }).unwrap();
+        let body_id = BodyId::new(BODY_ID);
+        let result = session.create_counterbore_on_body(
+            &body_id, SketchPlane::GlobalXy, [10.0, 5.0], 8.0, 2.0,
+        ).unwrap();
+        assert!(result.is_valid());
+        assert!(result.volume() > 0.0);
+        assert!(result.volume() < base.volume());
+        let tip = session.document.bodies[&body_id].tip.clone().unwrap();
+        assert!(matches!(
+            &session.document.features[&tip].definition,
+            FeatureDefinition::Counterbore { diameter: ParameterValue::Scalar { value: 8.0, .. }, .. }
+        ));
+        assert_eq!(session.feature_tree_snapshot_for_body(&body_id).unwrap().entries.len(), 3);
+        session.undo_bodies().unwrap();
+        let restored = session.current_body_solid(&body_id).unwrap();
+        assert!((restored.volume() - base.volume()).abs() < 1.0e-6);
+    }
+
+
 }
