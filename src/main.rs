@@ -946,6 +946,14 @@ struct RaiApp {
     design_session: Option<ai::DesignSession>,
     design_session_store: ai::DesignSessionStore,
     design_session_error: Option<String>,
+    agent_provider_rx: Option<mpsc::Receiver<Result<ai::ProviderTurn, String>>>,
+    agent_provider_busy: bool,
+    agent_messages: Vec<serde_json::Value>,
+    agent_response: String,
+    agent_status: Option<String>,
+    agent_error: Option<String>,
+    agent_proposal: Option<ai::NativeFeatureEditBatch>,
+    agent_rounds: usize,
     show_native_modeler: bool,
     native_modeling: NativeModelingSession,
     native_parameters: RectExtrudeParameters,
@@ -1080,6 +1088,14 @@ impl RaiApp {
                     .join("RAi").join("design-sessions"),
             ),
             design_session_error: None,
+            agent_provider_rx: None,
+            agent_provider_busy: false,
+            agent_messages: Vec::new(),
+            agent_response: String::new(),
+            agent_status: None,
+            agent_error: None,
+            agent_proposal: None,
+            agent_rounds: 0,
             show_native_modeler: false,
             native_modeling: NativeModelingSession::new(),
             native_parameters: RectExtrudeParameters::default(),
@@ -4281,6 +4297,154 @@ fn ribbon_button(ui: &mut egui::Ui, label: &str, tip: &str) -> bool {
     response.on_hover_text(tip).clicked()
 }
 
+impl RaiApp {
+    fn start_agent_provider_request(&mut self, messages: Vec<serde_json::Value>) {
+        if self.agent_provider_busy { return; }
+        let (sender, receiver) = mpsc::channel();
+        self.agent_provider_rx = Some(receiver);
+        self.agent_provider_busy = true;
+        self.agent_status = Some("正在请求模型…".into());
+        thread::spawn(move || {
+            let result = ai::OpenAiCompatibleConfig::from_env()
+                .and_then(ai::OpenAiCompatibleClient::new)
+                .and_then(|client| client.complete(&messages));
+            let _ = sender.send(result);
+        });
+    }
+
+    fn start_agent_from_prompt(&mut self) {
+        let prompt = self.ai_prompt.trim().to_string();
+        if prompt.is_empty() {
+            self.agent_error = Some("先输入机械设计需求，再发送给模型。".into());
+            return;
+        }
+        let snapshot = match ai::NativeCadContextSnapshot::capture(&self.native_modeling) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                self.agent_error = Some(format!("无法读取当前原生模型上下文：{error}"));
+                return;
+            }
+        };
+        let brief = ai::NativeAgentBrief::from_snapshot(&snapshot);
+        self.agent_messages = vec![
+            serde_json::json!({
+                "role": "system",
+                "content": "你是 RAi 原生机械 CAD 设计 Agent。必须以当前 RAi 原生文档和 Feature Tree 为事实来源；OCCT 是唯一几何内核。先检查模型再提出有依据的参数修改。尺寸必须有明确单位，不得猜测。只能调用提供的原生 CAD 工具；不得声称未执行的修改已经完成。修改工具只创建待审批提案，必须等待用户在 RAi 界面明确批准。"
+            }),
+            serde_json::json!({
+                "role": "user",
+                "content": format!("当前原生模型上下文：\n{}\n\n用户需求：\n{}", brief.prompt_context, prompt)
+            }),
+        ];
+        self.agent_response.clear();
+        self.agent_error = None;
+        self.agent_status = Some("已捕获当前 Feature Tree，正在请求模型…".into());
+        self.agent_proposal = None;
+        self.agent_rounds = 0;
+        self.start_agent_provider_request(self.agent_messages.clone());
+    }
+
+    fn poll_agent_provider(&mut self) {
+        let received = match self.agent_provider_rx.as_ref() {
+            Some(receiver) => match receiver.try_recv() {
+                Ok(result) => Some(result),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) =>
+                    Some(Err("模型请求线程意外退出。".into())),
+            },
+            None => None,
+        };
+        let Some(result) = received else { return; };
+        self.agent_provider_rx = None;
+        self.agent_provider_busy = false;
+        let turn = match result {
+            Ok(turn) => turn,
+            Err(error) => {
+                self.agent_error = Some(error);
+                self.agent_status = Some("模型请求失败".into());
+                return;
+            }
+        };
+        self.agent_messages.push(turn.assistant_message.clone());
+        if turn.tool_calls.is_empty() {
+            self.agent_response = turn.content.unwrap_or_else(|| "模型未返回文本或工具调用。".into());
+            self.agent_status = Some("模型已完成本轮回复".into());
+            return;
+        }
+        self.agent_rounds += 1;
+        let run = match ai::execute_native_agent_turn(&self.native_modeling, turn.native_tool_calls()) {
+            Ok(run) => run,
+            Err(error) => {
+                self.agent_error = Some(error);
+                self.agent_status = Some("原生工具执行被拒绝".into());
+                return;
+            }
+        };
+        let mut proposal = None;
+        for result in &run.results {
+            let content = match &result.response {
+                Ok(response) => {
+                    if let ai::NativeAgentToolResponse::FeatureBatchProposal(batch) = response {
+                        proposal = Some(batch.clone());
+                    }
+                    response.to_provider_json().unwrap_or_else(|error| {
+                        serde_json::json!({ "serialization_error": error }).to_string()
+                    })
+                }
+                Err(error) => serde_json::json!({ "error": error }).to_string(),
+            };
+            self.agent_messages.push(serde_json::json!({
+                "role": "tool",
+                "tool_call_id": result.call_id,
+                "content": content
+            }));
+        }
+        if run.status == ai::NativeAgentRunStatus::AwaitingUserApproval {
+            self.agent_proposal = proposal;
+            self.agent_status = Some("模型提出了原生 Feature 参数修改，等待用户审批；当前模型尚未修改。".into());
+            return;
+        }
+        if self.agent_rounds >= 5 {
+            self.agent_status = Some("已达到单次会话 5 轮工具调用上限；可继续发送新需求。".into());
+            return;
+        }
+        self.start_agent_provider_request(self.agent_messages.clone());
+    }
+
+    fn approve_agent_proposal(&mut self) {
+        let Some(mut proposal) = self.agent_proposal.take() else { return; };
+        proposal.approve();
+        match proposal.apply(&mut self.native_modeling) {
+            Ok(snapshot) => {
+                self.agent_messages.push(serde_json::json!({
+                    "role": "system",
+                    "content": format!(
+                        "用户已在 RAi 界面明确批准该批量修改，原生事务已成功提交并重新计算。当前文档 ID={}，修订号={}。请基于新上下文继续，不要重放旧工具调用。",
+                        snapshot.document_id, snapshot.document_revision
+                    )
+                }));
+                self.agent_status = Some("用户已批准；原生 Feature Tree 批量修改已提交并重算。".into());
+                self.start_agent_provider_request(self.agent_messages.clone());
+            }
+            Err(error) => {
+                self.agent_error = Some(format!("审批后的原生事务失败：{error}"));
+                self.agent_status = Some("提案未应用".into());
+            }
+        }
+    }
+
+    fn reject_agent_proposal(&mut self) {
+        if self.agent_proposal.take().is_some() {
+            self.agent_messages.push(serde_json::json!({
+                "role": "system",
+                "content": "用户拒绝了这项修改提案。不要尝试执行或重放该提案；请解释影响或提出新的、不同的方案。"
+            }));
+            self.agent_status = Some("提案已拒绝；正在让模型重新评估。".into());
+            self.start_agent_provider_request(self.agent_messages.clone());
+        }
+    }
+}
+
 impl eframe::App for RaiApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let current_document_id = self.native_modeling.document.id.clone();
@@ -4304,6 +4468,7 @@ impl eframe::App for RaiApp {
             }
         }
         self.poll_step_load(ui.ctx());
+        self.poll_agent_provider();
         egui::Panel::top("ribbon").resizable(false).show(ui, |ui| {
             egui::Frame::new().fill(ui.visuals().panel_fill)
                 .inner_margin(egui::Margin { left: 10, right: 10, top: 3, bottom: 0 })
@@ -4778,6 +4943,9 @@ impl eframe::App for RaiApp {
             let mut parse_plan = false;
             let mut preview_plan = false;
             let mut apply_plan = false;
+            let mut start_agent = false;
+            let mut approve_agent = false;
+            let mut reject_agent = false;
             egui::Window::new("AI 建模工作台 · 计划与隔离预览")
                 .open(&mut self.show_ai_workspace)
                 .default_size([700.0, 650.0])
@@ -4881,10 +5049,39 @@ impl eframe::App for RaiApp {
                     if response.changed() { self.ai_preview = None; }
                     ui.horizontal(|ui| {
                         if ui.button("解析并生成计划").clicked() { parse_plan = true; }
+                        if ui.button("发送给 AI 模型").clicked() { start_agent = true; }
                         if ui.button("清空").clicked() {
                             self.ai_prompt.clear(); self.ai_plan = None; self.ai_plan_error = None; self.ai_preview = None;
                         }
                     });
+                    if self.agent_provider_busy {
+                        ui.label("模型请求进行中…（网络请求在后台线程执行）");
+                    }
+                    if let Some(status) = &self.agent_status {
+                        ui.label(egui::RichText::new(status).weak());
+                    }
+                    if let Some(error) = &self.agent_error {
+                        ui.colored_label(Color32::from_rgb(230, 120, 105), error);
+                    }
+                    if !self.agent_response.is_empty() {
+                        ui.group(|ui| {
+                            ui.strong("AI 回复");
+                            ui.label(&self.agent_response);
+                        });
+                    }
+                    if let Some(proposal) = &self.agent_proposal {
+                        ui.group(|ui| {
+                            ui.strong(format!("待审批修改 · {} 项 · 影响 {} 个 Feature", proposal.changes.len(), proposal.impacted_feature_ids.len()));
+                            for (feature_id, field, expression) in &proposal.changes {
+                                ui.label(format!("{feature_id} · {field} = {expression}"));
+                            }
+                            ui.label(format!("目标文档修订：{}", proposal.expected_revision));
+                            ui.horizontal(|ui| {
+                                if ui.button("批准并应用原生事务").clicked() { approve_agent = true; }
+                                if ui.button("拒绝提案").clicked() { reject_agent = true; }
+                            });
+                        });
+                    }
                     if let Some(error) = &self.ai_plan_error {
                         ui.colored_label(Color32::from_rgb(230, 120, 105), error);
                     }
@@ -5036,6 +5233,9 @@ impl eframe::App for RaiApp {
                     ui.separator();
                     ui.label(egui::RichText::new("安全边界：AI 只编译为白名单 CadPlan；完整计划在克隆会话中逐步预览；确认后在隔离副本中整批执行，全部成功才提交。").weak().size(11.0));
                 });
+            if start_agent { self.start_agent_from_prompt(); }
+            if approve_agent { self.approve_agent_proposal(); }
+            if reject_agent { self.reject_agent_proposal(); }
             if parse_plan {
                 match ai::plan_from_text_with_selection(&self.ai_prompt, &self.native_selected_edge_references) {
                     Ok(plan) => {
