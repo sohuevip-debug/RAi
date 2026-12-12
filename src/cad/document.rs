@@ -265,6 +265,15 @@ impl CadDocument {
                 return Err(fail("FEATURE_BODY_MISSING", format!("Feature '{}' references missing body '{}'.", id.0, feature.body.0)));
             }
             feature.definition.validate().map_err(|message| fail("FEATURE_DEFINITION_INVALID", format!("Feature '{}': {message}", id.0)))?;
+            for source in feature.definition.parameter_expressions() {
+                for reference in super::expression::referenced_identifiers(source) {
+                    if !self.parameters.contains_key(&reference) {
+                        return Err(fail("FEATURE_PARAMETER_REFERENCE_MISSING", format!(
+                            "Feature '{}' references undefined parameter '{}'.", id.0, reference
+                        )));
+                    }
+                }
+            }
             if let FeatureDefinition::Sketch { sketch } = &feature.definition {
                 if let SketchPlane::Datum(datum_id) = &sketch.plane {
                     if !self.datum_planes.contains_key(datum_id) {
@@ -604,6 +613,20 @@ mod tests {
         assert!(document.resolved_parameters().unwrap_err().contains("循环依赖"));
         document.parameters.insert("b".into(), "missing + 1".into());
         assert!(document.validate().is_err());
+    }
+
+    #[test]
+    fn document_rejects_feature_expressions_with_missing_named_parameters() {
+        let mut document = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
+        let body = add_body(&mut document, "body-a", "extrude-a");
+        document.features.insert(FeatureId::new("sketch-a"), sketch_node("sketch-a", &body));
+        let mut extrusion = extrude_node("extrude-a", &body, "sketch-a");
+        if let FeatureDefinition::Extrude { distance, .. } = &mut extrusion.definition {
+            *distance = ParameterValue::Expression("undefined_depth".into());
+        }
+        document.features.insert(FeatureId::new("extrude-a"), extrusion);
+        let error = document.validate().unwrap_err();
+        assert_eq!(error.code, "FEATURE_PARAMETER_REFERENCE_MISSING");
     }
 
     #[test]
