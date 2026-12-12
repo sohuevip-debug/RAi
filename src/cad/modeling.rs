@@ -7153,10 +7153,14 @@ mod tests {
         assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref(), Some(&hole_id));
         assert!(session.document.features[&fillet_id].suppressed);
         assert!(!session.document.features[&hole_id].suppressed);
+        // The suppression bit participates in dependency fingerprints: the
+        // downstream Hole must not reuse its pre-suppression OCCT output.
+        assert!(session.recompute_cache_stats().misses >= 1);
 
         let restored = session.set_feature_suppressed(&fillet_id, false).unwrap();
         assert!(restored[&BodyId::new(BODY_ID)].is_valid());
         assert!(restored[&BodyId::new(BODY_ID)].volume() < suppressed_hole.volume());
+        assert!(session.recompute_cache_stats().misses >= 2);
         assert_eq!(session.document.bodies[&BodyId::new(BODY_ID)].tip.as_ref(), Some(&hole_id));
         assert!(!session.document.features[&fillet_id].suppressed);
     }
