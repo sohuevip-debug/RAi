@@ -838,7 +838,7 @@ fn evaluate_countersink(
     kernel: &dyn CadKernel,
 ) -> Result<FeatureOutput, String> {
     let FeatureDefinition::Countersink {
-        target, plane, center, hole_diameter, outer_diameter, included_angle,
+        target, plane, center, hole_diameter, hole_depth, outer_diameter, included_angle,
     } = &feature.definition else {
         return Err(format!("Feature '{}' is not a Countersink.", feature.id.0));
     };
@@ -853,6 +853,7 @@ fn evaluate_countersink(
         }
     };
     let hole_diameter_mm = scalar_mm(hole_diameter, "pilot-hole diameter")?;
+    let hole_depth_mm = scalar_mm(hole_depth, "pilot-hole depth")?;
     let outer_diameter_mm = scalar_mm(outer_diameter, "outer diameter")?;
     let angle_degrees = match included_angle {
         ParameterValue::Scalar { value, unit: ParameterUnit::Degree }
@@ -881,8 +882,11 @@ fn evaluate_countersink(
     };
     let axial_depth = (outer_diameter_mm - hole_diameter_mm) * 0.5
         / (angle_degrees.to_radians() * 0.5).tan();
-    if !axial_depth.is_finite() || axial_depth <= 0.0 {
-        return Err("Countersink cone depth is invalid.".into());
+    if !axial_depth.is_finite() || axial_depth <= 0.0 || axial_depth >= hole_depth_mm - 1.0e-9 {
+        return Err(format!(
+            "Countersink cone depth {:.6} mm must be less than pilot-hole depth {:.6} mm.",
+            axial_depth, hole_depth_mm
+        ));
     }
     let outer_radius = outer_diameter_mm * 0.5;
     let hole_radius = hole_diameter_mm * 0.5;
