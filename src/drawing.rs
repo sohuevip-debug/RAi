@@ -28,7 +28,8 @@ pub use dimensions::{plan_projection_layout_with_cache, plan_projection_layout_w
 pub use svg::{write_projection_svg, SvgExportOptions};
 pub use svg_sheet::{write_drawing_svg_sheets, write_sheet_svg};
 pub use validation::audit_drawing_plan;
-pub use pdf::{write_drawing_pdf, PdfExportOptions};
+pub use pdf::{write_drawing_pdf, write_drawing_pdf_with_gdt, PdfExportOptions};
+pub use dxf::write_sheet_dxf_with_gdt;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
