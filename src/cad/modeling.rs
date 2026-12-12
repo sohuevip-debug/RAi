@@ -422,6 +422,16 @@ impl NativeModelingSession {
             }
         }
 
+        let topology_edits: Vec<_> = changes.iter().filter_map(|(feature_id, _, _)| {
+            self.document.features.get(feature_id).and_then(|node| matches!(
+                node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. }
+            ).then_some(feature_id.clone()))
+        }).collect();
+        if topology_edits.len() > 1 || (!topology_edits.is_empty() && changes.len() > 1) {
+            return Err("一个表达式批量事务只能修改一个 Fillet/Chamfer/Shell 拓扑特征；请拆分操作，确保每次迁移对应唯一的 OCCT Builder History。".into());
+        }
+        let old_topology_output = topology_edits.first()
+            .and_then(|feature_id| self.cached_feature_solid_shallow(feature_id));
         let before = self.document.clone();
         let redo_before = self.redo.clone();
         let cache_before = self.output_cache.borrow().clone();
@@ -481,6 +491,9 @@ impl NativeModelingSession {
             self.document.revision = self.document.revision.checked_add(1)
                 .ok_or_else(|| "文档 revision 溢出，拒绝提交特征编辑。".to_owned())?;
             self.document.validate().map_err(|error| error.to_string())?;
+            if let Some(feature_id) = topology_edits.first() {
+                self.recompute_and_migrate_edited_modifier(feature_id, old_topology_output.as_ref())?;
+            }
             let solids = self.rebuild_current_body_solids()?;
             self.mark_recomputed_features()?;
             Ok(solids)
