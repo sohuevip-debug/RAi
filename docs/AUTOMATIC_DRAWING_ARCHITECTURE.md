@@ -354,8 +354,11 @@ copied measurement value is used. Ambiguous/stale face references and
 unsupported plane, cone, and torus cases fail closed.
 
 The resolved radius/diameter values now flow through the common sheet plan to
-SVG, DXF, and PDF. DXF maps the diameter symbol to its native %%c text
-control sequence; PDF's current base-font route uses the ASCII label DIA
-because embedded Unicode font support is still outstanding. This does not
+SVG, DXF, and PDF. DXF emits the native AcDbRadialDimension /
+AcDbDiametricDimension subclasses with their radial/diametric definition
+points and leader length; the diameter symbol maps to its native %%c text
+control sequence. PDF's current base-font route uses the ASCII label DIA
+because embedded Unicode font support is still outstanding. Radius/diameter
+intent validation requires exactly one Face reference, not an edge or vertex. This does not
 implement angle dimensions, torus major/minor radius selection, or semantic
 hole callouts/depth extraction.
