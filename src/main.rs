@@ -4477,6 +4477,21 @@ impl RaiApp {
                 "content": content
             }));
         }
+        // Every provider tool_call in the assistant message must receive a tool result,
+        // even when RAi pauses the remainder of the batch at an approval barrier.
+        // These calls are explicitly acknowledged as deferred, never executed.
+        for deferred in &run.deferred_calls {
+            let content = serde_json::json!({
+                "deferred": true,
+                "executed": false,
+                "reason": "RAi paused this tool call because an earlier native edit requires explicit user approval. Re-evaluate after the approved model revision is available."
+            }).to_string();
+            self.agent_messages.push(serde_json::json!({
+                "role": "tool",
+                "tool_call_id": deferred.id,
+                "content": content
+            }));
+        }
         if run.status == ai::NativeAgentRunStatus::AwaitingUserApproval {
             if let Some(plan) = modeling_plan {
                 self.agent_proposal = None;
