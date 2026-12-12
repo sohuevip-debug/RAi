@@ -152,3 +152,33 @@ impl OcctHlrView {
         Ok(projection)
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::projection::{Curve2, Point3};
+
+    #[test]
+    fn exact_hlr_edges_transfer_to_revision_bound_projection() {
+        let solid = cadrum::Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(10.0));
+        let frame = ProjectionFrame {
+            origin: Point3 { x: 0.0, y: 0.0, z: 0.0 },
+            right: Point3 { x: 1.0, y: 0.0, z: 0.0 },
+            up: Point3 { x: 0.0, y: 1.0, z: 0.0 },
+            direction: Point3 { x: 0.0, y: 0.0, z: 1.0 },
+        };
+        let view = OcctHlrView::compute(
+            &solid, "model-a", 7, "front", frame, 1.0e-6,
+        ).expect("OCCT HLR should succeed");
+        let projection = view.to_projection_result()
+            .expect("exact HLR edges should serialize without tessellation");
+
+        assert!(!projection.curves.is_empty());
+        assert!(projection.curves.iter().all(|curve| {
+            matches!(curve.geometry, Curve2::Nurbs { .. })
+        }));
+        assert!(projection.validate_for_model("model-a", 7, "front").is_empty());
+        assert!(projection.validate_for_model("model-a", 8, "front").len() > 0);
+    }
+}
