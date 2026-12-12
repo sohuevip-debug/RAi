@@ -377,7 +377,7 @@ pub fn write_sheet_dxf(
     let mut annotations = String::new();
     for (index, dimension) in plan.dimensions.iter()
         .filter(|dimension| dimension.sheet_number == sheet_number).enumerate() {
-        if !matches!(dimension.kind, super::DimensionKind::Linear | super::DimensionKind::Coordinate | super::DimensionKind::Radius | super::DimensionKind::Diameter) {
+        if !matches!(dimension.kind, super::DimensionKind::Linear | super::DimensionKind::Coordinate | super::DimensionKind::Radius | super::DimensionKind::Diameter | super::DimensionKind::HoleCallout) {
             return Err(format!("dimension '{}' has no supported DXF dimension entity mapping", dimension.dimension_id));
         }
         let [first, second] = dimension.witness_points_mm;
@@ -392,7 +392,7 @@ pub fn write_sheet_dxf(
         let dimension_type = match dimension.kind {
             super::DimensionKind::Linear => 1,
             super::DimensionKind::Coordinate => 6,
-            super::DimensionKind::Diameter => 3,
+            super::DimensionKind::Diameter | super::DimensionKind::HoleCallout => 3,
             super::DimensionKind::Radius => 4,
             _ => unreachable!("dimension kinds were filtered above"),
         };
@@ -424,7 +424,7 @@ pub fn write_sheet_dxf(
                 pair(&mut annotations, 100, "AcDbRadialDimension");
                 pair(&mut annotations, 40, format!("{:.12}", (dimension.anchor_mm[0]-second[0]).hypot(dimension.anchor_mm[1]-second[1])));
             }
-            super::DimensionKind::Diameter => {
+            super::DimensionKind::Diameter | super::DimensionKind::HoleCallout => {
                 // Group 10 is the opposite diameter endpoint; group 15 is
                 // the first endpoint on the circle.
                 point(&mut annotations, 10, 20, 30, first[0], first[1]);
