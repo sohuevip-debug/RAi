@@ -347,7 +347,11 @@ pub fn execute_native_agent_turn(
             }
         };
         let response = dispatch_native_agent_tool(session, request);
-        let requires_approval = matches!(response, Ok(NativeAgentToolResponse::FeatureBatchProposal(_)));
+        let requires_approval = matches!(
+            response,
+            Ok(NativeAgentToolResponse::FeatureBatchProposal(_)
+                | NativeAgentToolResponse::ModelingPlanProposal { .. })
+        );
         results.push(NativeAgentToolResult {
             call_id: call.id,
             tool_name: call.name,
@@ -375,7 +379,7 @@ mod tests {
 
     #[test]
     fn tool_catalog_is_closed_and_schemas_reject_unknown_fields() {
-        assert_eq!(NATIVE_AGENT_TOOL_NAMES.len(), 3);
+        assert_eq!(NATIVE_AGENT_TOOL_NAMES.len(), 4);
         for name in NATIVE_AGENT_TOOL_NAMES {
             assert!(native_agent_tool_schema(name).is_some());
         }
@@ -400,6 +404,30 @@ mod tests {
             r#"{"changes":[{"feature_id":"x","field":"delete","expression":"1"}]}"#,
         ).is_err());
         assert!(parse_native_agent_tool_call("execute_code", "{}").is_err());
+    }
+
+    #[test]
+    fn parses_native_modeling_plan_request_text() {
+        let request = parse_native_agent_tool_call(
+            "propose_native_modeling_plan",
+            r#"{"request_text":"长方体 宽=80mm 高=60mm 深=20mm"}"#
+        ).unwrap();
+        assert_eq!(
+            request,
+            NativeAgentToolRequest::ProposeNativeModelingPlan {
+                request_text: "长方体 宽=80mm 高=60mm 深=20mm".into()
+            }
+        );
+    }
+
+    #[test]
+    fn rejects_extra_fields_and_oversized_native_modeling_plan() {
+        assert!(parse_native_agent_tool_call(
+            "propose_native_modeling_plan",
+            r#"{"request_text":"长方体 宽=80mm 高=60mm 深=20mm","units":"mm"}"#
+        ).is_err());
+        let request = format!(r#"{{"request_text":"{}"}}"#, "x".repeat(12_001));
+        assert!(parse_native_agent_tool_call("propose_native_modeling_plan", &request).is_err());
     }
 
     #[test]
