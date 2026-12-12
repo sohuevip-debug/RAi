@@ -111,7 +111,7 @@ impl OpenAiCompatibleClient {
     }
 
     /// Submit the existing conversation to an OpenAI-compatible Chat Completions API.
-    /// Only the three closed native CAD tools are exposed; no shell/file/code tools exist.
+    /// Only the closed native CAD tool catalog is exposed; no shell/file/code tools exist.
     pub fn complete(&self, messages: &[Value]) -> Result<ProviderTurn, String> {
         if messages.is_empty() {
             return Err("模型请求至少需要一条消息。".into());
