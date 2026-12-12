@@ -197,6 +197,12 @@ pub fn audit_gdt_annotations(
         if !plan.views.iter().any(|v| v.view_id == datum.view_id && v.sheet_number == datum.sheet_number) {
             out.push(DrawingProblem::error(DrawingProblemCode::MissingView, Some(&datum.datum_id), "planned datum view/sheet placement does not match the drawing plan"));
         }
+        if let Some(sheet) = plan.sheets.iter().find(|s| s.number == datum.sheet_number) {
+            if datum.anchor_mm[0] < 10.0 || datum.anchor_mm[0] > sheet.width_mm-10.0
+                || datum.anchor_mm[1] < 42.0 || datum.anchor_mm[1] > sheet.height_mm-10.0 {
+                out.push(DrawingProblem::error(DrawingProblemCode::LayoutOverflow, Some(&datum.datum_id), "datum leader anchor is outside the printable sheet"));
+            }
+        }
         let [cx,cy] = datum.center_mm;
         let expected = [cx-3.0,cy-3.0,cx+3.0,cy+3.0];
         if datum.anchor_mm.iter().chain(datum.center_mm.iter()).any(|v| !v.is_finite())
@@ -220,6 +226,12 @@ pub fn audit_gdt_annotations(
         }
         if !plan.views.iter().any(|v| v.view_id == frame.view_id && v.sheet_number == frame.sheet_number) {
             out.push(DrawingProblem::error(DrawingProblemCode::MissingView, Some(&frame.frame_id), "planned frame view/sheet placement does not match the drawing plan"));
+        }
+        if let Some(sheet) = plan.sheets.iter().find(|s| s.number == frame.sheet_number) {
+            if frame.anchor_mm[0] < 10.0 || frame.anchor_mm[0] > sheet.width_mm-10.0
+                || frame.anchor_mm[1] < 42.0 || frame.anchor_mm[1] > sheet.height_mm-10.0 {
+                out.push(DrawingProblem::error(DrawingProblemCode::LayoutOverflow, Some(&frame.frame_id), "feature-control-frame leader anchor is outside the printable sheet"));
+            }
         }
         let expected_cells = intent.map(frame_cells).unwrap_or_default();
         let expected_width = expected_cells.iter().map(|cell| cell.chars().count() as f64*1.8+4.0).sum::<f64>();
