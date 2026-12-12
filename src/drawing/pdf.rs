@@ -12,6 +12,14 @@ pub struct PdfExportOptions { pub nurbs_chord_tolerance:f64 }
 impl Default for PdfExportOptions { fn default()->Self{Self{nurbs_chord_tolerance:0.05}} }
 
 fn push(out:&mut String,args:std::fmt::Arguments<'_>){let _=out.write_fmt(args);}
+fn gdt_cell_ascii(value:&str)->String{
+    value.replace("S⌀","SDIA").replace("⌀","DIA")
+        .replace("⏤","STR").replace("⏥","FLAT").replace("○","CIRC")
+        .replace("⌭","CYL").replace("⌒","PROF-L").replace("⌓","PROF-S")
+        .replace("∥","PAR").replace("⟂","PERP").replace("∠","ANG")
+        .replace("⌖","POS").replace("◎","CONC").replace("≡","SYM")
+        .replace("↗↗","TRUN").replace("↗","RUN")
+}
 fn pdf_text(out:&mut String,x:f64,y:f64,size:f64,value:&str)->Result<(),String>{
     if !x.is_finite()||!y.is_finite()||!size.is_finite()||size<=0.0{return Err("invalid PDF text placement".into());}
     let mut encoded=String::new();
@@ -185,13 +193,8 @@ fn write_drawing_pdf_inner(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Pro
                 for cell in &frame.cells {
                     let width=cell.chars().count() as f64*1.8+4.0;
                     rect(&mut c,x,frame.origin_mm[1]-3.5,width,7.0,0.25);
-                    let label=match cell.as_str() {
-                        "⏤"=>"STR","⏥"=>"FLAT","○"=>"CIRC","⌭"=>"CYL","⌒"=>"PROF-L",
-                        "⌓"=>"PROF-S","∥"=>"PAR","⟂"=>"PERP","∠"=>"ANG","⌖"=>"POS",
-                        "◎"=>"CONC","≡"=>"SYM","↗"=>"RUN","↗↗"=>"TRUN",
-                        "⌀"=>"DIA","S⌀"=>"SDIA","P"=>"P",other=>other,
-                    };
-                    pdf_text(&mut c,x+1.0,frame.origin_mm[1]-0.9,2.2,label)?;
+                    let label=gdt_cell_ascii(cell);
+                    pdf_text(&mut c,x+1.0,frame.origin_mm[1]-0.9,2.2,&label)?;
                     x+=width;
                 }
             }
