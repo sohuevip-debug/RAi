@@ -3432,7 +3432,16 @@ impl NativeModelingSession {
         source_solid: &Solid,
         result_solid: &Solid,
     ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
-        let references = self.document.topology_references_for_source(source_feature);
+        // The result feature owns the selections consumed by its OCCT builder.
+        // Those are inputs, not downstream references: transferring them can fail
+        // legitimately when the selected edge/face is consumed by the operation.
+        let references_by_name: std::collections::BTreeMap<_, _> = self.document
+            .topology_reference_bindings_for_source(source_feature)
+            .into_iter()
+            .filter(|(owner, _)| owner != result_feature)
+            .map(|(_, reference)| (reference.persistent_name.clone(), reference))
+            .collect();
+        let references: Vec<_> = references_by_name.into_values().collect();
         if references.is_empty() {
             return Ok(self.current_body_solids()?);
         }
