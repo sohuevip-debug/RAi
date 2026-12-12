@@ -180,9 +180,6 @@ fn plan_projection_layout_with_lookup<'a>(
                         continue;
                     }
                 };
-                let origin = Point3 { x: projection.frame.origin.x, y: projection.frame.origin.y, z: projection.frame.origin.z };
-                let origin_local = projection.frame.project(origin).unwrap_or(Point2 { x: 0.0, y: 0.0 });
-                let _ = origin_local;
                 let value = local.x;
                 let p0 = cadrum::DVec3::new(projection.frame.origin.x, projection.frame.origin.y, projection.frame.origin.z);
                 let p1 = p0
