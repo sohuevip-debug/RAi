@@ -314,12 +314,13 @@ impl FeatureDefinition {
                         return Err(format!("Countersink {label} expression must be evaluated before recompute."));
                     }
                 }
-                let (pilot, outer, angle) = match (hole_diameter, outer_diameter, included_angle) {
+                let (pilot, depth, outer, angle) = match (hole_diameter, hole_depth, outer_diameter, included_angle) {
                     (
                         ParameterValue::Scalar { value: pilot, .. },
+                        ParameterValue::Scalar { value: depth, .. },
                         ParameterValue::Scalar { value: outer, .. },
                         ParameterValue::Scalar { value: angle, .. },
-                    ) => (*pilot, *outer, *angle),
+                    ) => (*pilot, *depth, *outer, *angle),
                     _ => return Err("Countersink dimensions must be scalar values.".into()),
                 };
                 if outer <= pilot + 1.0e-9 {
@@ -327,6 +328,10 @@ impl FeatureDefinition {
                 }
                 if !(0.0 < angle && angle < 180.0) {
                     return Err("Countersink included angle must be between 0 and 180 degrees.".into());
+                }
+                let cone_depth = (outer - pilot) * 0.5 / (angle.to_radians() * 0.5).tan();
+                if !cone_depth.is_finite() || cone_depth >= depth - 1.0e-9 {
+                    return Err("Countersink cone depth must be less than its pilot-hole depth.".into());
                 }
                 Ok(())
             }
