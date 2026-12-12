@@ -5041,7 +5041,7 @@ impl eframe::App for RaiApp {
                     }
                     ui.separator();
                     ui.heading("自然语言需求 → 类型化 CAD 命令 → 隔离 B-Rep 预览");
-                    ui.label(egui::RichText::new("本地确定性解析器；尚未连接大模型。预览在独立 NativeModelingSession 副本中执行，不修改当前文档。").weak());
+                    ui.label(egui::RichText::new("已接入 OpenAI 兼容模型接口；Agent 可读取原生 Feature Tree、提出已有特征参数修改并调用 OCCT 验证。新特征创建仍走下方类型化计划与隔离预览；模型修改必须经用户审批。").weak());
                     ui.label("当前支持：多 Body、OCCT Boolean、Extrude / Revolve / Sweep / Loft / Pocket、孔阵列、Fillet / Chamfer / Shell；特征历史按 Body 管理。长度单位必须明确声明 mm、cm 或 m。");
                     ui.label(format!("当前捕获的原生边选择：{} 条。圆角/倒角不会猜测边；请先在视口选择实体边。", self.native_selected_edge_references.len()));
                     let response = ui.add(egui::TextEdit::multiline(&mut self.ai_prompt)
