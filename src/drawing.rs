@@ -333,11 +333,12 @@ impl DrawingSpec {
                 problems.push(DrawingProblem::error(DrawingProblemCode::InvalidReferenceCount, Some(&dimension.id),
                     format!("{:?} dimension requires at least {} topology reference(s).", dimension.kind, required)));
             }
-            if matches!(dimension.kind, DimensionKind::Radius | DimensionKind::Diameter)
+            if matches!(dimension.kind, DimensionKind::Radius | DimensionKind::Diameter | DimensionKind::HoleCallout)
                 && (dimension.references.len() != 1
                     || dimension.references.first().map_or(true, |reference| reference.kind != crate::cad::TopologyReferenceKind::Face)) {
+                let label=if dimension.kind==DimensionKind::HoleCallout{"Hole callouts"}else{"Radius/diameter dimensions"};
                 problems.push(DrawingProblem::error(DrawingProblemCode::InvalidReferenceCount, Some(&dimension.id),
-                    "Radius/diameter dimensions require exactly one persistent OCCT face reference."));
+                    format!("{label} require exactly one persistent OCCT face reference.")));
             }
         }
         for note in &self.notes {
