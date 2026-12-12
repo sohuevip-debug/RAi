@@ -300,8 +300,11 @@ pub fn write_sheet_dxf(
     for planned in plan.dimensions.iter().filter(|dimension| dimension.sheet_number == sheet_number) {
         let intent = spec.dimensions.iter().find(|intent| intent.id == planned.dimension_id)
             .ok_or_else(|| format!("planned dimension '{}' has no matching drawing intent", planned.dimension_id))?;
-        if intent.view_id != planned.view_id || intent.kind != planned.kind {
-            return Err(format!("planned dimension '{}' does not match its drawing intent", planned.dimension_id));
+        let placed_view = plan.views.iter().find(|view| view.view_id == planned.view_id)
+            .ok_or_else(|| format!("dimension '{}' references an unplaced view", planned.dimension_id))?;
+        if intent.view_id != planned.view_id || intent.kind != planned.kind
+            || placed_view.sheet_number != planned.sheet_number {
+            return Err(format!("planned dimension '{}' does not match its drawing intent/view placement", planned.dimension_id));
         }
     }
     for intent in &spec.dimensions {
@@ -453,7 +456,8 @@ pub fn write_sheet_dxf(
                 .ok_or_else(|| format!("note '{}' references an unplaced view '{}'", note.id, view_id))?;
             if note_view.sheet_number != sheet_number { continue; }
         }
-        let estimated_width = note.text.chars().count() as f64 * 1.6;
+        let rendered_note = format!("NOTE {}: {}", note.id, note.text);
+        let estimated_width = rendered_note.chars().count() as f64 * 1.6;
         if estimated_width > title_x - 24.0 || note_y > title_top {
             return Err(format!("notes do not fit in the reserved note area on sheet {sheet_number}; refusing to clip note '{}'", note.id));
         }
@@ -463,7 +467,7 @@ pub fn write_sheet_dxf(
         pair(&mut annotations, 100, "AcDbText");
         point(&mut annotations, 10, 20, 30, 12.0, note_y);
         pair(&mut annotations, 40, "2.5");
-        pair(&mut annotations, 1, format!("NOTE {}: {}", note.id, note.text));
+        pair(&mut annotations, 1, rendered_note);
         pair(&mut annotations, 50, "0.0");
         note_y += 4.5;
     }
