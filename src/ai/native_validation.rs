@@ -77,6 +77,16 @@ pub fn validate_native_document(
     })
 }
 
+/// Return the stable identity of the exact current native document snapshot.
+pub fn native_snapshot_identity(
+    native: &NativeModelingSession,
+) -> Result<(String, u64, String), String> {
+    let document = &native.document;
+    let snapshot = document.to_json().map_err(|error| error.to_string())?;
+    let digest = Sha256::digest(snapshot.as_bytes());
+    Ok((document.id.clone(), document.revision, format!("{:x}", digest)))
+}
+
 /// Attach freshly computed evidence only when the approved design session has
 /// already been marked Applied against this exact native document snapshot.
 pub fn validate_applied_design(
