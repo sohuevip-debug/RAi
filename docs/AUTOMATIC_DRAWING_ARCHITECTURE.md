@@ -145,3 +145,19 @@ revision/origin/tolerance. Each view runs OCCT HLR and passes through the same
 exact curve serializer. This is geometry production only: automatic sheet
 placement, scale selection, dimension extraction, and vector rendering remain
 separate stages.
+
+
+## Exact section producer
+
+cadrum now exposes `Solid::section_by_plane`, backed by OCCT
+`BRepAlgoAPI_Section`. It intersects the exact solid with an infinite plane,
+returns native section edges, and verifies that each result edge has a
+reconstructable 3D curve. The RAi adapter
+`OcctHlrView::compute_section_view` converts those curves into
+`ProjectionResult` records marked `visibility=section` and
+`role=section_boundary`. Section geometry is not tessellated.
+
+The section API validates plane inputs and tolerance, and regression coverage
+includes a mid-plane cut through a cube (four exact boundary edges) plus
+invalid-plane rejection. Section source-edge lineage is not yet established;
+the adapter deliberately leaves `source_edges` empty.
