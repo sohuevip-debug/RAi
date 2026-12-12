@@ -10,6 +10,8 @@
 //! they must use OCCT through cadrum and must not substitute tessellated meshes for
 //! production drawing geometry.
 
+pub mod projection;
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
