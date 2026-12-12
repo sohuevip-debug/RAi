@@ -1221,6 +1221,13 @@ mod tests {
                 faces: vec![foreign],
             }, suppressed: false, state: FeatureState::UpToDate, last_error: None,
         });
+        let bindings = document.topology_reference_bindings_for_source(&source);
+        assert_eq!(bindings.len(), 2);
+        assert!(bindings.iter().any(|(owner, reference)| owner == &FeatureId::new("fillet-a")
+            && reference.kind == super::super::feature::TopologyReferenceKind::Edge));
+        assert!(bindings.iter().any(|(owner, reference)| owner == &FeatureId::new("pocket-a")
+            && reference.kind == super::super::feature::TopologyReferenceKind::Face));
+
         let references = document.topology_references_for_source(&source);
         assert_eq!(references, vec![edge, face]);
     }
