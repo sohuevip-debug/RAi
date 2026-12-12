@@ -10,6 +10,7 @@ use super::projection::{Curve2, ProjectionResult};
 use std::collections::BTreeMap;
 
 const MARGIN_MM: f64 = 10.0;
+const FRAME_INSET_MM: f64 = 10.0;
 const GAP_MM: f64 = 12.0;
 const TITLE_BLOCK_RESERVE_MM: f64 = 32.0;
 const VIEWS_PER_SHEET: usize = 6;
@@ -123,8 +124,8 @@ pub fn plan_projection_layout(
     if spec.sheet.orientation == SheetOrientation::Portrait {
         std::mem::swap(&mut sheet_width, &mut sheet_height);
     }
-    let usable_width = sheet_width - 2.0 * MARGIN_MM;
-    let usable_height = sheet_height - 2.0 * MARGIN_MM - TITLE_BLOCK_RESERVE_MM;
+    let usable_width = sheet_width - 2.0 * (MARGIN_MM + FRAME_INSET_MM);
+    let usable_height = sheet_height - 2.0 * (MARGIN_MM + FRAME_INSET_MM) - TITLE_BLOCK_RESERVE_MM;
     let cell_width = (usable_width - 2.0 * GAP_MM) / 3.0;
     let cell_height = (usable_height - GAP_MM) / 2.0;
     let mut sheets = Vec::new();
@@ -188,9 +189,9 @@ pub fn plan_projection_layout(
         let factor = rational.factor();
         let width = bounds.width() * factor;
         let height = bounds.height() * factor;
-        let cell_x = MARGIN_MM + col as f64 * (cell_width + GAP_MM);
-        let cell_y = sheet_height - MARGIN_MM - TITLE_BLOCK_RESERVE_MM
-            - (row + 1) as f64 * cell_height - row as f64 * GAP_MM;
+        let cell_x = MARGIN_MM + FRAME_INSET_MM + col as f64 * (cell_width + GAP_MM);
+        let cell_y = MARGIN_MM + FRAME_INSET_MM + TITLE_BLOCK_RESERVE_MM
+            + (1 - row) as f64 * (cell_height + GAP_MM);
         let center = [cell_x + cell_width * 0.5, cell_y + cell_height * 0.5];
         let placed = [center[0] - width * 0.5, center[1] - height * 0.5,
             center[0] + width * 0.5, center[1] + height * 0.5];
@@ -266,6 +267,9 @@ mod tests {
         assert_eq!(plan.sheets.len(), 1);
         assert_eq!(plan.views.len(), 6);
         assert!(plan.views.iter().all(|view| view.sheet_number == 1 && view.scale.validate().is_ok()));
+        assert!(plan.views.iter().all(|view|
+            view.bounds_mm[0] >= 20.0 && view.bounds_mm[1] >= 52.0
+                && view.bounds_mm[2] <= 400.0 && view.bounds_mm[3] <= 277.0));
         for (i, a) in plan.views.iter().enumerate() {
             for b in plan.views.iter().skip(i + 1) {
                 assert!(a.bounds_mm[2] <= b.bounds_mm[0] || b.bounds_mm[2] <= a.bounds_mm[0]
