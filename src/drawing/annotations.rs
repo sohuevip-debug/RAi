@@ -107,7 +107,7 @@ pub fn plan_drawing_annotations(
         };
         let lines = note_lines(note, 72);
         let row = row_by_sheet.entry(sheet_number).or_default();
-        let y_top = 42.0 + *row as f64 * 4.5;
+        let y_top = 44.0 + *row as f64 * 4.5;
         let height = lines.len().max(1) as f64 * 4.0 + 1.5;
         let width = lines.iter().map(|line| line.chars().count() as f64 * 1.8)
             .fold(24.0_f64, f64::max).min(132.0);
@@ -176,7 +176,7 @@ pub fn audit_drawing_annotations(
             out.push(DrawingProblem::error(DrawingProblemCode::MissingNoteText, Some(&note.note_id),
                 "planned note text or view binding is invalid"));
         }
-        let actual_lines = note.text.lines().count().max(1);
+        let actual_lines = note.text.split('\n').count().max(1);
         let expected_width = note.text.lines().map(|line| line.chars().count() as f64 * 1.8)
             .fold(24.0_f64, f64::max).min(132.0);
         let expected_height = actual_lines as f64 * 4.0 + 1.5;
@@ -266,5 +266,18 @@ mod tests {
         assert!(lines.len() > 1);
         assert_eq!(lines.join(" ").split_whitespace().collect::<Vec<_>>(),
             note.text.split_whitespace().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn note_wrapping_splits_unbroken_tokens_without_losing_characters() {
+        let note = DrawingNote {
+            id: "note-long".into(),
+            text: "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".into(),
+            kind: super::super::NoteKind::Manufacturing,
+            view_id: None,
+        };
+        let lines = note_lines(&note, 8);
+        assert!(lines.iter().all(|line| line.chars().count() <= 8));
+        assert_eq!(lines.concat(), note.text);
     }
 }
