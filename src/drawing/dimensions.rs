@@ -695,7 +695,7 @@ mod tests {
             dimensions:vec![PlannedDimension{
                 dimension_id:"first".into(),view_id:"front".into(),sheet_number:1,value_mm:10.0,
                 formatted_text:"10.00 mm".into(),anchor_mm:[210.0,72.0],witness_points_mm:[[180.0,60.0],[240.0,60.0]],
-                kind:DimensionKind::Linear,basis:"test".into(),
+                angle_geometry:None,kind:DimensionKind::Linear,basis:"test".into(),
             }],problems:Vec::new(),
         };
         let chosen=choose_dimension_anchor([180.0,60.0],[240.0,60.0],&view,&plan,"20.00 mm",super::super::PlacementPreference::Automatic).unwrap();
