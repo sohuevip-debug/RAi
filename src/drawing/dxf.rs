@@ -176,13 +176,14 @@ pub fn write_projection_dxf(projection: &ProjectionResult) -> Result<String, Str
 
     pair(&mut out, 0, "TABLE");
     pair(&mut out, 2, "LAYER");
-    pair(&mut out, 70, 5);
+    pair(&mut out, 70, 6);
     for (name, color, ltype) in [
         ("VISIBLE", 7, "CONTINUOUS"),
         ("HIDDEN", 8, "HIDDEN"),
         ("SILHOUETTE", 7, "CONTINUOUS"),
         ("SECTION", 3, "CONTINUOUS"),
         ("DIMENSIONS", 2, "CONTINUOUS"),
+        ("GDT", 4, "CONTINUOUS"),
     ] {
         pair(&mut out, 0, "LAYER");
         pair(&mut out, 100, "AcDbSymbolTableRecord");
@@ -549,6 +550,72 @@ pub fn write_sheet_dxf(
     let marker = "0\\nENDSEC\\n0\\nEOF\\n";
     let position = output.rfind(marker).ok_or_else(|| "generated DXF has no ENTITIES section terminator".to_string())?;
     output.insert_str(position, &annotations);
+    Ok(output)
+}
+
+
+/// Export a full sheet with native DXF GD&T entities on the dedicated GDT layer.
+pub fn write_sheet_dxf_with_gdt(
+    spec:&super::DrawingSpec,plan:&super::DrawingPlan,projections:&[ProjectionResult],
+    sheet_number:u8,gdt:&super::gdt::GdtIntent,placed:&super::gdt_layout::PlannedGdtAnnotations
+)->Result<String,String>{
+    let findings=super::gdt_layout::audit_gdt_annotations(spec,plan,gdt,placed);
+    if !findings.is_empty(){
+        return Err(format!("GD&T DXF audit failed: {}",findings.iter().map(|p|p.message.as_str()).collect::<Vec<_>>().join("; ")));
+    }
+    let mut output=write_sheet_dxf(spec,plan,projections,sheet_number)?;
+    let mut entities=String::new();
+    for datum in placed.datums.iter().filter(|item|item.sheet_number==sheet_number){
+        entity_header(&mut entities,"LINE","GDT");
+        pair(&mut entities,100,"AcDbLine");
+        point(&mut entities,10,20,30,datum.anchor_mm[0],datum.anchor_mm[1]);
+        point(&mut entities,11,21,31,datum.center_mm[0],datum.center_mm[1]);
+        entity_header(&mut entities,"CIRCLE","GDT");
+        pair(&mut entities,100,"AcDbCircle");
+        point(&mut entities,10,20,30,datum.center_mm[0],datum.center_mm[1]);
+        pair(&mut entities,40,"3.0");
+        entity_header(&mut entities,"TEXT","GDT");
+        pair(&mut entities,100,"AcDbText");
+        point(&mut entities,10,20,30,datum.center_mm[0]-1.0,datum.center_mm[1]-0.9);
+        pair(&mut entities,40,"2.5");
+        pair(&mut entities,1,&datum.label);
+        pair(&mut entities,50,"0.0");
+    }
+    for frame in placed.frames.iter().filter(|item|item.sheet_number==sheet_number){
+        entity_header(&mut entities,"LINE","GDT");
+        pair(&mut entities,100,"AcDbLine");
+        point(&mut entities,10,20,30,frame.anchor_mm[0],frame.anchor_mm[1]);
+        point(&mut entities,11,21,31,frame.origin_mm[0],frame.origin_mm[1]);
+        let mut x=frame.origin_mm[0];
+        for cell in &frame.cells{
+            let width=cell.chars().count() as f64*1.8+4.0;
+            let x0=x;let x1=x+width;let y0=frame.origin_mm[1]-3.5;let y1=frame.origin_mm[1]+3.5;
+            for (a,b) in [
+                ([x0,y0],[x1,y0]),([x1,y0],[x1,y1]),([x1,y1],[x0,y1]),([x0,y1],[x0,y0])
+            ]{
+                entity_header(&mut entities,"LINE","GDT");
+                pair(&mut entities,100,"AcDbLine");
+                point(&mut entities,10,20,30,a[0],a[1]);
+                point(&mut entities,11,21,31,b[0],b[1]);
+            }
+            let label=match cell.as_str(){
+                "⏤"=>"STR","⏥"=>"FLAT","○"=>"CIRC","⌭"=>"CYL","⌒"=>"PROF-L",
+                "⌓"=>"PROF-S","∥"=>"PAR","⟂"=>"PERP","∠"=>"ANG","⌖"=>"POS",
+                "◎"=>"CONC","≡"=>"SYM","↗"=>"RUN","↗↗"=>"TRUN",
+                "⌀"=>"DIA","S⌀"=>"SDIA",other=>other,
+            };
+            entity_header(&mut entities,"TEXT","GDT");
+            pair(&mut entities,100,"AcDbText");
+            point(&mut entities,10,20,30,x+1.0,frame.origin_mm[1]-0.9);
+            pair(&mut entities,40,"2.2");
+            pair(&mut entities,1,label);
+            pair(&mut entities,50,"0.0");
+            x=x1;
+        }
+    }
+    let marker="0\nENDSEC\n0\nEOF\n";
+    let position=output.rfind(marker).ok_or_else(||"generated DXF has no ENTITIES section terminator".to_string())?;
+    output.insert_str(position,&entities);
     Ok(output)
 }
 
