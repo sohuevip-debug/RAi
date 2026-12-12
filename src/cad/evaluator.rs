@@ -15,7 +15,7 @@ use super::{
     feature::{BodyId, BooleanOperation, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, PocketExtent},
     profile::{build_profile_edges, build_profile_edges_on_plane, evaluate_profile},
     sketch::{SketchConstraintKind, SketchDefinition, SketchEntityGeometry, SketchPlane},
-    topology::{resolve_edge_references, resolve_face_reference},
+    topology::{resolve_edge_references, resolve_face_reference, resolve_face_references},
 };
 
 /// Transient output produced while evaluating a native feature.
@@ -943,7 +943,8 @@ fn evaluate_shell(feature: &FeatureNode, inputs: &HashMap<FeatureId, FeatureOutp
     let FeatureDefinition::Shell { source, thickness, faces } = &feature.definition else { return Err(format!("Feature '{}' is not a Shell.", feature.id.0)); };
     let thickness_mm = match thickness { ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } if value.is_finite() && value.abs() > 1.0e-9 => *value, ParameterValue::Expression(_) => return Err("Shell 壁厚表达式尚未求值。".into()), _ => return Err("Shell 壁厚必须是非零毫米数值。".into()) };
     let source_solid = match inputs.get(source) { Some(FeatureOutput::Solid(solid)) => solid, Some(FeatureOutput::Sketch(_)) => return Err("Shell 源必须是实体输出。".into()), None => return Err(format!("Shell 源实体 '{}' 尚未求值。", source.0)) };
-    let resolved = faces.iter().map(|r| resolve_face_reference(source, source_solid, r).map_err(|e| e.to_string())).collect::<Result<Vec<_>, _>>()?;
+    let resolved = resolve_face_references(source, source_solid, faces)
+        .map_err(|error| format!("Shell 开口面集合无法原子解析：{error}"))?;
     Ok(FeatureOutput::Solid(kernel.shell_faces(source_solid, &resolved, thickness_mm)?))
 }
 
