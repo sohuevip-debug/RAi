@@ -3,7 +3,7 @@
 //! OCCT TShape IDs and explorer order are runtime identities, not serialized
 //! names. Edge, face and vertex tokens use conservative geometric signatures
 //! and reject ambiguous matches. Direct OCCT Builder History transfers surviving
-//! or modified subshapes across Fillet, Chamfer and Shell without guessed matches.
+//! or modified subshapes across Boolean, Fillet, Chamfer and Shell operations.
 
 use cadrum::{Edge, Face, Solid, Tessellation, Vertex};
 use serde::{Deserialize, Serialize};
@@ -1026,6 +1026,45 @@ mod tests {
                 TopologyReferenceKind::Edge => { resolve_edge_reference(&source_feature, &new_output, replacement).unwrap(); }
                 TopologyReferenceKind::Face => { resolve_face_reference(&source_feature, &new_output, replacement).unwrap(); }
                 TopologyReferenceKind::Vertex => { resolve_vertex_reference(&source_feature, &new_output, replacement).unwrap(); }
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_edge_face_vertex_selection_transfers_through_boolean_history() {
+        let source = Solid::cube(DVec3::ZERO, DVec3::splat(10.0));
+        let tool = Solid::cube(DVec3::new(5.0, 0.0, 0.0), DVec3::splat(10.0));
+        let result = (&source + &tool).build().expect("overlapping solids should fuse");
+        let history: Vec<[u64; 2]> = result.iter_history().collect();
+        let has_unique_descendant = |source_id: u64| {
+            let mut matches = history.iter().filter(|[_, ancestor]| *ancestor == source_id);
+            let Some([result_id, _]) = matches.next() else { return false; };
+            matches.next().is_none()
+                && history.iter().all(|[candidate, ancestor]| *candidate != *result_id || *ancestor == source_id)
+        };
+        let source_feature = FeatureId::new("boolean-source");
+        let result_feature = FeatureId::new("boolean-result");
+        let edge = source.iter_edge().find(|edge| has_unique_descendant(edge.id()))
+            .expect("Boolean history should retain at least one uniquely mapped source edge");
+        let face = source.iter_face().find(|face| has_unique_descendant(face.id()))
+            .expect("Boolean history should retain at least one uniquely mapped source face");
+        let vertex = source.iter_vertex().find(|vertex| has_unique_descendant(vertex.id()))
+            .expect("Boolean history should retain at least one uniquely mapped source vertex");
+        let references = vec![
+            capture_edge_reference(source_feature.clone(), edge).unwrap(),
+            capture_face_reference(source_feature.clone(), face).unwrap(),
+            capture_vertex_reference(source_feature.clone(), vertex).unwrap(),
+        ];
+        let transferred = transfer_topology_references_through_history(
+            &source_feature, result_feature.clone(), &source, &result, &references,
+        ).unwrap();
+        assert_eq!(transferred.len(), 3);
+        assert!(transferred.values().all(|reference| reference.source_feature == result_feature));
+        for reference in transferred.values() {
+            match reference.kind {
+                TopologyReferenceKind::Edge => { resolve_edge_reference(&result_feature, &result, reference).unwrap(); }
+                TopologyReferenceKind::Face => { resolve_face_reference(&result_feature, &result, reference).unwrap(); }
+                TopologyReferenceKind::Vertex => { resolve_vertex_reference(&result_feature, &result, reference).unwrap(); }
             }
         }
     }
