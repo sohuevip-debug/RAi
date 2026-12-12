@@ -5069,7 +5069,9 @@ impl eframe::App for RaiApp {
             }
             if apply_plan {
                 if let (Some(plan), Some(preview)) = (&self.ai_plan, self.ai_preview.clone()) {
-                    if preview.source_revision != self.native_modeling.document.revision {
+                    if self.design_session.as_ref().map(|session| session.status) != Some(ai::DesignSessionStatus::Approved) {
+                        self.ai_plan_error = Some("应用已阻止：请先提交工程评审，并明确批准当前设计会话。".into());
+                    } else if preview.source_revision != self.native_modeling.document.revision {
                         self.ai_preview = None;
                         self.ai_plan_error = Some("预览已过期：原生文档版本发生变化，请重新执行隔离预览。".into());
                     } else {
