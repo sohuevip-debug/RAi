@@ -139,6 +139,14 @@ pub enum FeatureDefinition {
     },
     /// Removes material from the target solid along the inward normal of its
     /// sketch plane. GlobalXY preserves the legacy top-face (-Z) behavior.
+    Hole {
+        target: FeatureId,
+        center: [f64; 2],
+        diameter: ParameterValue,
+        depth: ParameterValue,
+        #[serde(default)]
+        extent: PocketExtent,
+    },
     Pocket {
         target: FeatureId,
         profile: FeatureId,
@@ -185,6 +193,7 @@ impl FeatureDefinition {
             Extrude { distance, .. } => vec![distance],
             Revolve { angle, .. } => vec![angle],
             Pocket { depth, .. } | CircularPocketPattern { depth, .. } => vec![depth],
+            Hole { diameter, depth, .. } => vec![diameter, depth],
             LinearPocketPattern { depth, spacing, .. } => vec![depth, spacing],
             Fillet { radius, .. } => vec![radius],
             Chamfer { distance, .. } => vec![distance],
@@ -202,6 +211,7 @@ impl FeatureDefinition {
             Self::Sketch { .. } => Vec::new(),
             Self::Extrude { profile, .. } | Self::Revolve { profile, .. } =>
                 vec![profile.clone()],
+            Self::Hole { target, .. } => vec![target.clone()],
             Self::Pocket { target, profile, .. } | Self::LinearPocketPattern { target, profile, .. } | Self::CircularPocketPattern { target, profile, .. } =>
                 vec![target.clone(), profile.clone()],
             Self::Sweep { profile, path } => vec![profile.clone(), path.clone()],
@@ -225,6 +235,17 @@ impl FeatureDefinition {
                 }
                 if let Some(local) = &axis.sketch_local { local.validate()?; }
                 angle.validate_positive("revolve angle")
+            }
+            Self::Hole { center, diameter, depth, extent, .. } => {
+                if center.iter().any(|value| !value.is_finite()) {
+                    return Err("Hole center coordinates must be finite.".into());
+                }
+                diameter.validate_positive("hole diameter")?;
+                depth.validate_positive("hole depth")?;
+                if *extent == PocketExtent::UpToFace {
+                    return Err("Hole currently supports Blind and ThroughAll extents; use Pocket Up To Face for face-terminated cuts.".into());
+                }
+                Ok(())
             }
             Self::Pocket { target, depth, extent, termination_face, .. } => {
                 depth.validate_positive("pocket depth")?;
