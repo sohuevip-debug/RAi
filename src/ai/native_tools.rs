@@ -1038,4 +1038,30 @@ mod sketch_solid_proposal_tests {
         assert!(captured_sketch.solve_report.is_some());
     }
 
+    #[test]
+    fn topology_modifier_proposal_is_revision_bound_and_requires_approval() {
+        let mut session = NativeModelingSession::new();
+        let body = session.create_body("topology-proposal-body", "Topology Proposal Body").unwrap();
+        let sketch_id = FeatureId::new("topology-proposal-sketch");
+        let sketch = crate::cad::parse_profile_text(
+            "L,0,0,20,0\\nL,20,0,20,10\\nL,20,10,0,10\\nL,0,10,0,0"
+        ).unwrap();
+        session.create_sketch_on_body(&body, sketch_id.clone(), "Profile", sketch).unwrap();
+        session.create_extrude_from_sketch_feature(&body, &sketch_id, 12.0, false).unwrap();
+        let source = session.document.bodies[&body].tip.clone().unwrap();
+        let solid = session.current_body_solid(&body).unwrap();
+        let edge = solid.iter_edge().next().unwrap();
+        let reference = crate::cad::capture_edge_reference(source.clone(), edge).unwrap();
+        let mut proposal = NativeTopologyModifierProposal::new(
+            &session, body.0.clone(), source.0.clone(), "fillet", vec![reference], 1.0,
+        ).unwrap();
+        assert!(!proposal.is_approved());
+        assert!(proposal.apply(&mut session).is_err());
+        proposal.approve();
+        session.create_body("topology-revision-change", "Revision Change").unwrap();
+        let error = proposal.apply(&mut session).unwrap_err();
+        assert!(error.contains("已变化"));
+        assert_eq!(session.document.bodies[&body].tip.as_ref(), Some(&source));
+    }
+
 }
