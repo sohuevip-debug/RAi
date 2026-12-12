@@ -3,7 +3,7 @@ use std::{cell::RefCell, collections::BTreeSet};
 use super::{
     document::{Body, CadDocument, CadLengthUnit, FeatureState},
     feature::{AxisReference, SketchLocalAxis, BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, PocketExtent, TopologyReference, TopologyReferenceKind},
-    topology::{capture_edge_reference, capture_face_reference, capture_vertex_reference},
+    topology::{capture_edge_reference, capture_face_reference},
     sketch::{DatumPlane, DatumPlaneAttachment, SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
     profile::{evaluate_profile, polygon_points, polygon_sketch, profile_to_text, validate_polygon},
 };
@@ -5575,6 +5575,7 @@ fn rectangle_dimensions(sketch: &SketchDefinition) -> Result<(f64, f64), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::topology::capture_vertex_reference;
     #[test]
     fn editing_upstream_fillet_rebinds_downstream_fillet_builder_edges_transactionally() {
         let mut session = NativeModelingSession::new();
