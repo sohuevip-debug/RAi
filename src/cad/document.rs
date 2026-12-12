@@ -1256,6 +1256,50 @@ mod tests {
     }
 
     #[test]
+    fn document_topology_remap_rejects_uncomposed_multi_stage_dependency_chains() {
+        use super::super::feature::{TopologyReference, TopologyReferenceKind};
+        let mut document = CadDocument::new("doc-chain-guard", "Topology chain", CadLengthUnit::Millimeter);
+        let body = add_body(&mut document, "body-chain", "extrude-chain");
+        document.features.insert(FeatureId::new("sketch-chain"), sketch_node("sketch-chain", &body));
+        document.features.insert(FeatureId::new("extrude-chain"), extrude_node("extrude-chain", &body, "sketch-chain"));
+        let source = FeatureId::new("extrude-chain");
+        let first = FeatureId::new("fillet-chain-1");
+        let second = FeatureId::new("fillet-chain-2");
+        let source_edge = TopologyReference {
+            source_feature: source.clone(), kind: TopologyReferenceKind::Edge,
+            persistent_name: "rai-edge-v2:source".into(),
+        };
+        let first_edge = TopologyReference {
+            source_feature: first.clone(), kind: TopologyReferenceKind::Edge,
+            persistent_name: "rai-edge-v2:first".into(),
+        };
+        document.features.insert(first.clone(), FeatureNode {
+            id: first.clone(), body: body.clone(), name: "First Fillet".into(),
+            definition: FeatureDefinition::Fillet {
+                source: source.clone(), radius: ParameterValue::Scalar { value: 1.0, unit: ParameterUnit::Millimeter },
+                edges: vec![source_edge.clone()],
+            }, suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+        document.features.insert(second.clone(), FeatureNode {
+            id: second.clone(), body, name: "Second Fillet".into(),
+            definition: FeatureDefinition::Fillet {
+                source: first.clone(), radius: ParameterValue::Scalar { value: 0.5, unit: ParameterUnit::Millimeter },
+                edges: vec![first_edge],
+            }, suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+        let replacements = [(
+            source_edge.persistent_name.clone(), TopologyReference {
+                source_feature: source.clone(), kind: TopologyReferenceKind::Edge,
+                persistent_name: "rai-edge-v2:source-new".into(),
+            },
+        )].into_iter().collect();
+        let before = document.clone();
+        let error = document.remap_topology_references(&source, &source, &replacements).unwrap_err();
+        assert_eq!(error.code, "TOPOLOGY_REMAP_CHAIN_UNSUPPORTED");
+        assert_eq!(document, before, "rejected multi-stage remap must not mutate the document");
+    }
+
+    #[test]
     fn topology_reference_collection_is_source_scoped_and_deterministic() {
         let body = BodyId::new("body-topology-refs");
         let source = FeatureId::new("source-solid");
