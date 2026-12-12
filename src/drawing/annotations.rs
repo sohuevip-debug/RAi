@@ -126,9 +126,10 @@ pub fn plan_drawing_annotations(
 pub fn audit_drawing_annotations(
     spec: &DrawingSpec,
     plan: &DrawingPlan,
+    gdt_intent: &super::gdt::GdtIntent,
     annotations: &DrawingAnnotationPlan,
 ) -> Vec<DrawingProblem> {
-    let mut out = Vec::new();
+    let mut out = super::gdt_layout::audit_gdt_annotations(spec, plan, gdt_intent, &annotations.gdt);
     if annotations.drawing_id != plan.drawing_id
         || annotations.model_document_id != plan.model_document_id
         || annotations.model_revision != plan.model_revision {
