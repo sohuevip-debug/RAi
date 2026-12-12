@@ -235,7 +235,7 @@ impl NativeEditProposal {
                 if !context.features.iter().any(|feature| feature.id.as_str() == feature_id.as_str()) {
                     return Err(format!("Feature Tree 中不存在特征 '{}'。", feature_id));
                 }
-                if !matches!(field.as_str(), "distance" | "angle" | "depth" | "spacing" | "radius" | "thickness") {
+                if !matches!(field.as_str(), "distance" | "angle" | "depth" | "diameter" | "spacing" | "radius" | "thickness") {
                     return Err(format!("不允许 AI 修改特征参数字段 '{}'。", field));
                 }
             }
@@ -321,7 +321,7 @@ impl NativeFeatureEditBatch {
             if !context.features.iter().any(|feature| feature.id == *feature_id) {
                 return Err(format!("Feature Tree 中不存在特征 '{}'。", feature_id));
             }
-            if !matches!(field.as_str(), "distance" | "angle" | "depth" | "spacing" | "radius" | "thickness") {
+            if !matches!(field.as_str(), "distance" | "angle" | "depth" | "diameter" | "spacing" | "radius" | "thickness") {
                 return Err(format!("不允许修改特征参数字段 '{}'。", field));
             }
         }
