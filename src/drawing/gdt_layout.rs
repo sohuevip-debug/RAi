@@ -358,7 +358,7 @@ mod tests {
         let svg=write_gdt_svg_overlay("<svg></svg>",&plan.sheets[0],&placed).unwrap();
         assert!(svg.contains("class=\"gdt-datum\""));
         assert!(svg.contains("class=\"gdt-frame\""));
-        assert!(svg.contains(">POS</text>"));
+        assert!(svg.contains(">⌖</text>"));
     }
 
     #[test]
