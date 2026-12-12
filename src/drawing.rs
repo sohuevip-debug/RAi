@@ -407,6 +407,16 @@ pub struct PlannedView {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlannedAngleGeometry {
+    /// Arc center in sheet millimeters.
+    pub center_mm: [f64; 2],
+    /// Counter-clockwise start angle and positive sweep, in radians.
+    pub start_angle_rad: f64,
+    pub sweep_rad: f64,
+    pub radius_mm: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlannedDimension {
     pub dimension_id: String,
     pub view_id: String,
@@ -417,6 +427,9 @@ pub struct PlannedDimension {
     /// Exact projected witness points in sheet millimeters.
     #[serde(default)]
     pub witness_points_mm: [[f64; 2]; 2],
+    /// Present only for Angle dimensions; renderers must use this arc geometry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle_geometry: Option<PlannedAngleGeometry>,
     pub kind: DimensionKind,
     pub basis: String,
 }
@@ -439,6 +452,13 @@ impl DrawingPlan {
                     && dimension.anchor_mm.iter().chain(dimension.witness_points_mm.iter().flatten()).all(|v| v.is_finite())
                     && !dimension.formatted_text.trim().is_empty()
                     && !dimension.basis.trim().is_empty()
+                    && dimension.angle_geometry.as_ref().map_or(
+                        dimension.kind != DimensionKind::Angle,
+                        |arc| arc.center_mm.iter().all(|v| v.is_finite())
+                            && arc.start_angle_rad.is_finite()
+                            && arc.sweep_rad.is_finite() && arc.sweep_rad > 0.0
+                            && arc.radius_mm.is_finite() && arc.radius_mm > 0.0
+                    )
             })
     }
 }
