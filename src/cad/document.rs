@@ -527,20 +527,13 @@ impl CadDocument {
             let Some(feature) = self.features.get(&id) else { continue; };
             if affected.contains(&id) {
                 if feature.suppressed {
-                    skipped_suppressed.push(id);
-                    continue;
+                    skipped_suppressed.push(id.clone());
                 }
                 for dependency in feature.definition.dependencies() {
-                    let upstream = self.features.get(&dependency).ok_or_else(|| CadDocumentError {
+                    self.features.get(&dependency).ok_or_else(|| CadDocumentError {
                         code: "FEATURE_DEPENDENCY_MISSING",
                         message: format!("Feature '{}' references missing feature '{}'.", id.0, dependency.0),
                     })?;
-                    if upstream.suppressed {
-                        return Err(CadDocumentError {
-                            code: "FEATURE_DEPENDS_ON_SUPPRESSED",
-                            message: format!("Feature '{}' depends on suppressed feature '{}'.", id.0, dependency.0),
-                        });
-                    }
                     if !affected.contains(&dependency) {
                         required_inputs.insert(dependency);
                     }
