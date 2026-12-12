@@ -56,6 +56,8 @@ pub struct NativeBodyTopologyContext {
     /// Opaque persistent references, never transient viewport indices.
     pub face_references: Vec<crate::cad::TopologyReference>,
     pub edge_references: Vec<crate::cad::TopologyReference>,
+    pub omitted_face_count: usize,
+    pub omitted_edge_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -127,17 +129,26 @@ impl NativeCadContextSnapshot {
             let solid = session.current_body_solid(&body.id)?;
             let face_count = solid.iter_face().count();
             let edge_count = solid.iter_edge().count();
-            let face_references = if face_count == 0 { Vec::new() } else {
-                session.capture_body_face_references(&body.id, &(0..face_count).collect::<Vec<_>>())?
+            // Bound prompt growth on production models with thousands of
+            // faces/edges. The full topology remains in the native model;
+            // this is an inspection window, not a topology deletion.
+            const MAX_AGENT_FACES: usize = 64;
+            const MAX_AGENT_EDGES: usize = 96;
+            let face_limit = face_count.min(MAX_AGENT_FACES);
+            let edge_limit = edge_count.min(MAX_AGENT_EDGES);
+            let face_references = if face_limit == 0 { Vec::new() } else {
+                session.capture_body_face_references(&body.id, &(0..face_limit).collect::<Vec<_>>())?
             };
-            let edge_references = if edge_count == 0 { Vec::new() } else {
-                session.capture_body_edge_references(&body.id, &(0..edge_count).collect::<Vec<_>>())?
+            let edge_references = if edge_limit == 0 { Vec::new() } else {
+                session.capture_body_edge_references(&body.id, &(0..edge_limit).collect::<Vec<_>>())?
             };
             topology.push(NativeBodyTopologyContext {
                 body_id: body.id.0.clone(),
                 source_feature_id: source_feature_id.0.clone(),
                 face_references,
                 edge_references,
+                omitted_face_count: face_count.saturating_sub(face_limit),
+                omitted_edge_count: edge_count.saturating_sub(edge_limit),
             });
         }
         let datum_planes = document.datum_planes.iter().filter_map(|(id, _)| {
