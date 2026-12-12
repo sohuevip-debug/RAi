@@ -3332,6 +3332,12 @@ impl NativeModelingSession {
         self.document.topology_reference_bindings_for_source(source_feature)
     }
 
+    /// Return a cloned cached OCCT solid for inspection without triggering evaluation.
+    /// None means the feature has not been evaluated or currently has no solid output.
+    pub fn cached_feature_solid(&self, feature_id: &FeatureId) -> Option<Solid> {
+        self.output_cache.borrow().get_solid(feature_id).cloned()
+    }
+
     pub fn remap_topology_references_through_history(
         &mut self,
         source_feature: &FeatureId,
