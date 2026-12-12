@@ -362,3 +362,16 @@ because embedded Unicode font support is still outstanding. Radius/diameter
 intent validation requires exactly one Face reference, not an edge or vertex. This does not
 implement angle dimensions, torus major/minor radius selection, or semantic
 hole callouts/depth extraction.
+
+## Independent serialized annotation-geometry audit (landed)
+
+The release audit in `drawing::validation::audit_drawing_plan` now reconstructs the
+same three line segments consumed by the vector renderers for every planned
+dimension: both witness extensions and the offset dimension line. It checks
+those serialized segments against the reserved note/title-block bands, other
+dimension labels, and the other dimensions' linework. This is deliberately
+independent of the planner's candidate-placement checks: a deserialized or
+externally authored plan cannot inherit a claim that it was collision-free
+merely because the in-process planner normally avoids collisions. The audit
+uses a small geometric tolerance and emits `AnnotationCollision` diagnostics;
+it does not silently move authored annotations during export.
