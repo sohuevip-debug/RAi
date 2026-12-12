@@ -646,7 +646,9 @@ fn resolve_feature_parameters(definition: &mut FeatureDefinition, values: &BTree
             resolve_parameter(diameter, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "沉孔直径")?;
             resolve_parameter(depth, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "沉孔深度")?;
         },
-        Countersink { outer_diameter, included_angle, .. } => {
+        Countersink { hole_diameter, hole_depth, outer_diameter, included_angle, .. } => {
+            resolve_parameter(hole_diameter, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "沉头底孔直径")?;
+            resolve_parameter(hole_depth, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "沉头底孔深度")?;
             resolve_parameter(outer_diameter, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "沉头大端直径")?;
             resolve_parameter(included_angle, ParameterUnit::Degree, super::expression::Dimension::Angle, values, "沉头全角")?;
         },
