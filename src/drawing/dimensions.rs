@@ -214,4 +214,61 @@ mod tests {
         spec.units = super::super::DrawingUnits::Inch;
         assert_eq!(format_length(25.4, &spec, Some("⌀"), None), "⌀1.00 in");
     }
+
+    #[test]
+    fn outward_dimension_offset_is_outside_the_view_bounds() {
+        let view = super::super::PlannedView {
+            view_id: "front".into(), sheet_number: 1, center_mm: [50.0,50.0],
+            bounds_mm: [20.0,20.0,80.0,80.0],
+            scale: super::super::DrawingScale { numerator: 1, denominator: 1 },
+            basis: "test".into(),
+        };
+        let anchor = outward_anchor([30.0,40.0],[70.0,40.0],&view);
+        assert!((anchor[1]-40.0).abs() == 8.0);
+        assert!(anchor[1] < 20.0 || anchor[1] > 80.0 || anchor[0] < 20.0 || anchor[0] > 80.0 || anchor[1] < 40.0);
+    }
+
+    #[test]
+    fn dimensions_without_live_occt_outputs_remain_incomplete() {
+        use crate::cad::{FeatureId, TopologyReference, TopologyReferenceKind};
+        use super::super::{DimensionIntent, DrawingStandard, DrawingUnits, SheetPolicy, TitleBlock, ViewIntent, ViewKind};
+        use super::super::projection::{Curve2, CurveRole, CurveVisibility, Point2, Point3, ProjectedCurve, ProjectionFrame};
+        let spec = DrawingSpec {
+            schema_version: 1, id: "d".into(), model_document_id: "m".into(), model_revision: 2,
+            standard: DrawingStandard::Iso, units: DrawingUnits::Millimeter,
+            sheet: SheetPolicy::default(), title_block: TitleBlock::default(),
+            views: vec![ViewIntent { id: "front".into(), kind: ViewKind::Front, scale: None }],
+            dimensions: vec![DimensionIntent {
+                id: "width".into(), view_id: "front".into(), kind: DimensionKind::Linear,
+                references: vec![
+                    TopologyReference { source_feature: FeatureId::new("pad"), kind: TopologyReferenceKind::Vertex, persistent_name: "stale-a".into() },
+                    TopologyReference { source_feature: FeatureId::new("pad"), kind: TopologyReferenceKind::Vertex, persistent_name: "stale-b".into() },
+                ],
+                placement: super::super::PlacementPreference::Automatic, prefix: None, suffix: None,
+            }],
+            notes: Vec::new(),
+        };
+        let projection = ProjectionResult {
+            schema_version: 1, model_document_id: "m".into(), model_revision: 2, view_id: "front".into(),
+            frame: ProjectionFrame {
+                origin: Point3 { x: 0.0,y: 0.0,z: 0.0 },
+                right: Point3 { x: 1.0,y: 0.0,z: 0.0 },
+                up: Point3 { x: 0.0,y: 1.0,z: 0.0 },
+                direction: Point3 { x: 0.0,y: 0.0,z: 1.0 },
+            },
+            tolerance: 1.0e-6,
+            curves: vec![ProjectedCurve {
+                id: "edge".into(), visibility: CurveVisibility::Visible, role: CurveRole::SharpEdge,
+                geometry: Curve2::Line { start: Point2 { x: -10.0,y: -10.0 }, end: Point2 { x: 10.0,y: 10.0 } },
+                source_edges: Vec::new(),
+            }],
+        };
+        let cache = FeatureOutputCache::default();
+        let plan = plan_projection_layout_with_cache(&spec, &[projection], &cache);
+        assert!(!plan.is_complete());
+        assert!(plan.problems.iter().any(|problem|
+            problem.code == DrawingProblemCode::UnresolvedTopologyReference
+                && problem.item_id.as_deref() == Some("width")));
+        assert!(plan.dimensions.is_empty());
+    }
 }
