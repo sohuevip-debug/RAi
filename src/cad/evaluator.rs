@@ -1449,10 +1449,12 @@ mod tests {
         assert!(!expected.is_empty(), "Fillet should carry OCCT builder history");
 
         let output = FeatureOutput::Solid(result);
-        let cloned = output.clone();
-        let FeatureOutput::Solid(cloned_solid) = cloned else { panic!("solid output expected") };
-        assert_eq!(cloned_solid.iter_history().collect::<Vec<_>>(), expected,
-            "cache/output cloning must not discard exact OCCT topology lineage");
+        let mut cache = FeatureOutputCache::default();
+        let feature_id = FeatureId::new("history-cache-output");
+        cache.entries.insert(feature_id.clone(), CachedFeatureOutput { fingerprint: 7, output });
+        let cloned_cache = cache.clone();
+        assert_eq!(cloned_cache.get_solid(&feature_id).unwrap().iter_history().collect::<Vec<_>>(), expected,
+            "cloning the FeatureOutputCache must not discard exact OCCT topology lineage");
     }
 
     #[test]
