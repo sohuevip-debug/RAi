@@ -388,3 +388,7 @@ mm/cm/m unit; ThroughAll is labeled `THRU`, and UpToFace requires a persistent
 termination-face reference. Expression-driven or unitless dimensions fail
 closed rather than emitting guessed values. The resolved callout is carried
 through SVG, PDF, and native DXF diametric-dimension output.
+
+## Note/annotation collision audit hardening
+
+The independent serialized-plan audit now checks dimension label rectangles against the actual reserved note-text rows, in addition to checking dimension leaders against the full note band. It uses the same conservative text-width estimate and baseline spacing as the vector sheet renderers. Repeated intersections from multiple segments are deduplicated into one actionable collision finding per item/message, so a single bad dimension does not flood the release report. This remains a conservative geometric audit; exact font metrics and renderer-specific text shaping are still outside the current ASCII base-font PDF implementation.
