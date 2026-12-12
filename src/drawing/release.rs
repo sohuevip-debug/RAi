@@ -1,0 +1,281 @@
+//! Append-only drawing approval and release records.
+//!
+//! A release ledger commits to the exact spec, resolved plan, audit findings,
+//! and exported artifact bytes. Events form a SHA-256 hash chain so edits,
+//! reordering, and truncation are detectable when the ledger is re-verified.
+//! This is tamper-evident evidence, not a digital signature or trusted timestamp.
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use super::{DrawingPlan, DrawingProblem, DrawingSpec, ProblemSeverity};
+
+const SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseStage {
+    Checked,
+    Approved,
+    Released,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseAction {
+    Check,
+    Approve,
+    Release,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleaseEvent {
+    pub sequence: u64,
+    pub action: ReleaseAction,
+    pub actor: String,
+    /// Caller-supplied RFC 3339 timestamp. It is recorded, not independently trusted.
+    pub timestamp: String,
+    pub evidence_sha256: String,
+    pub previous_event_sha256: Option<String>,
+    pub event_sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct ReleaseEventPayload<'a> {
+    sequence: u64,
+    action: ReleaseAction,
+    actor: &'a str,
+    timestamp: &'a str,
+    evidence_sha256: &'a str,
+    previous_event_sha256: &'a Option<String>,
+}
+
+/// Fields are private to prevent ordinary callers from editing a committed
+/// package in place. Deserialize untrusted ledgers only after verify_integrity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DrawingReleaseLedger {
+    schema_version: u32,
+    drawing_id: String,
+    model_document_id: String,
+    model_revision: u64,
+    spec_sha256: String,
+    plan_sha256: String,
+    audit_sha256: String,
+    artifact_sha256: String,
+    events: Vec<ReleaseEvent>,
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn event_hash(
+    sequence: u64,
+    action: ReleaseAction,
+    actor: &str,
+    timestamp: &str,
+    evidence_sha256: &str,
+    previous_event_sha256: &Option<String>,
+) -> Result<String, String> {
+    let payload = ReleaseEventPayload {
+        sequence, action, actor, timestamp, evidence_sha256, previous_event_sha256,
+    };
+    let bytes = serde_json::to_vec(&payload)
+        .map_err(|error| format!("cannot serialize release event: {error}"))?;
+    Ok(sha256(&bytes))
+}
+
+fn valid_digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+impl DrawingReleaseLedger {
+    /// Create a checked release candidate only from a complete plan with no
+    /// error-severity findings. The artifact is committed byte-for-byte.
+    pub fn create_checked(
+        spec: &DrawingSpec,
+        plan: &DrawingPlan,
+        artifact: &[u8],
+        audit_findings: &[DrawingProblem],
+        checker: &str,
+        timestamp: &str,
+    ) -> Result<Self, String> {
+        if checker.trim().is_empty() || timestamp.trim().is_empty() {
+            return Err("checker and timestamp are required".into());
+        }
+        if artifact.is_empty() {
+            return Err("cannot check an empty drawing artifact".into());
+        }
+        if spec.id != plan.drawing_id
+            || spec.model_document_id != plan.model_document_id
+            || spec.model_revision != plan.model_revision
+        {
+            return Err("drawing spec and plan identity/revision do not match".into());
+        }
+        if !plan.is_complete() {
+            return Err("cannot check an incomplete drawing plan".into());
+        }
+        if audit_findings.iter().any(|finding| finding.severity == ProblemSeverity::Error) {
+            return Err("drawing audit contains error-severity findings".into());
+        }
+
+        let spec_bytes = serde_json::to_vec(spec)
+            .map_err(|error| format!("cannot serialize drawing spec: {error}"))?;
+        let plan_bytes = serde_json::to_vec(plan)
+            .map_err(|error| format!("cannot serialize drawing plan: {error}"))?;
+        let audit_bytes = serde_json::to_vec(audit_findings)
+            .map_err(|error| format!("cannot serialize drawing audit: {error}"))?;
+        let spec_sha256 = sha256(&spec_bytes);
+        let plan_sha256 = sha256(&plan_bytes);
+        let audit_sha256 = sha256(&audit_bytes);
+        let artifact_sha256 = sha256(artifact);
+
+        let mut ledger = Self {
+            schema_version: SCHEMA_VERSION,
+            drawing_id: spec.id.clone(),
+            model_document_id: spec.model_document_id.clone(),
+            model_revision: spec.model_revision,
+            spec_sha256,
+            plan_sha256,
+            audit_sha256: audit_sha256.clone(),
+            artifact_sha256,
+            events: Vec::new(),
+        };
+        ledger.append(ReleaseAction::Check, checker, timestamp, audit_sha256)?;
+        Ok(ledger)
+    }
+
+    pub fn approve(&mut self, approver: &str, timestamp: &str) -> Result<(), String> {
+        let checker = self.events.first().map(|event| event.actor.as_str()).unwrap_or("");
+        if approver.trim().is_empty() || approver == checker {
+            return Err("approval requires a non-empty approver distinct from the checker".into());
+        }
+        self.append(ReleaseAction::Approve, approver, timestamp, self.plan_sha256.clone())
+    }
+
+    pub fn release(&mut self, releaser: &str, timestamp: &str) -> Result<(), String> {
+        self.append(ReleaseAction::Release, releaser, timestamp, self.artifact_sha256.clone())
+    }
+
+    fn append(
+        &mut self,
+        action: ReleaseAction,
+        actor: &str,
+        timestamp: &str,
+        evidence_sha256: String,
+    ) -> Result<(), String> {
+        if actor.trim().is_empty() || timestamp.trim().is_empty() || !valid_digest(&evidence_sha256) {
+            return Err("release event requires actor, timestamp, and a SHA-256 evidence digest".into());
+        }
+        let expected = match (self.stage(), action) {
+            (None, ReleaseAction::Check) => true,
+            (Some(ReleaseStage::Checked), ReleaseAction::Approve) => true,
+            (Some(ReleaseStage::Approved), ReleaseAction::Release) => true,
+            _ => false,
+        };
+        if !expected {
+            return Err(format!("invalid release transition from {:?} via {:?}", self.stage(), action));
+        }
+        let sequence = self.events.len() as u64;
+        let previous_event_sha256 = self.events.last().map(|event| event.event_sha256.clone());
+        let digest = event_hash(sequence, action, actor, timestamp, &evidence_sha256, &previous_event_sha256)?;
+        self.events.push(ReleaseEvent {
+            sequence, action, actor: actor.to_owned(), timestamp: timestamp.to_owned(),
+            evidence_sha256, previous_event_sha256, event_sha256: digest,
+        });
+        Ok(())
+    }
+
+    pub fn stage(&self) -> Option<ReleaseStage> {
+        match self.events.last().map(|event| event.action) {
+            Some(ReleaseAction::Check) => Some(ReleaseStage::Checked),
+            Some(ReleaseAction::Approve) => Some(ReleaseStage::Approved),
+            Some(ReleaseAction::Release) => Some(ReleaseStage::Released),
+            None => None,
+        }
+    }
+
+    pub fn drawing_id(&self) -> &str { &self.drawing_id }
+    pub fn model_document_id(&self) -> &str { &self.model_document_id }
+    pub fn model_revision(&self) -> u64 { self.model_revision }
+    pub fn artifact_sha256(&self) -> &str { &self.artifact_sha256 }
+    pub fn events(&self) -> &[ReleaseEvent] { &self.events }
+
+    /// Re-check event order, transition legality, evidence digests, and every
+    /// hash link. This detects tampering but does not authenticate identities.
+    pub fn verify_integrity(&self) -> Result<(), String> {
+        if self.schema_version != SCHEMA_VERSION
+            || !valid_digest(&self.spec_sha256)
+            || !valid_digest(&self.plan_sha256)
+            || !valid_digest(&self.audit_sha256)
+            || !valid_digest(&self.artifact_sha256)
+        {
+            return Err("release package schema or committed digest is invalid".into());
+        }
+        let mut previous: Option<String> = None;
+        let mut stage: Option<ReleaseStage> = None;
+        let mut checker: Option<&str> = None;
+        for (index, event) in self.events.iter().enumerate() {
+            if event.sequence != index as u64
+                || event.previous_event_sha256 != previous
+                || event.actor.trim().is_empty()
+                || event.timestamp.trim().is_empty()
+                || !valid_digest(&event.evidence_sha256)
+            {
+                return Err(format!("release event {} has invalid sequence or fields", index));
+            }
+            let legal = match (stage, event.action) {
+                (None, ReleaseAction::Check) => {
+                    checker = Some(event.actor.as_str());
+                    true
+                }
+                (Some(ReleaseStage::Checked), ReleaseAction::Approve) => {
+                    Some(event.actor.as_str()) != checker
+                }
+                (Some(ReleaseStage::Approved), ReleaseAction::Release) => true,
+                _ => false,
+            };
+            if !legal {
+                return Err(format!("release event {} violates the approval state machine", index));
+            }
+            let expected = event_hash(
+                event.sequence, event.action, &event.actor, &event.timestamp,
+                &event.evidence_sha256, &event.previous_event_sha256,
+            )?;
+            if expected != event.event_sha256 {
+                return Err(format!("release event {} hash does not match its contents", index));
+            }
+            stage = match event.action {
+                ReleaseAction::Check => Some(ReleaseStage::Checked),
+                ReleaseAction::Approve => Some(ReleaseStage::Approved),
+                ReleaseAction::Release => Some(ReleaseStage::Released),
+            };
+            previous = Some(event.event_sha256.clone());
+        }
+        if stage.is_none() {
+            return Err("release ledger has no check event".into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn digest_is_stable_and_sha256_sized() {
+        let digest = sha256(b"RAi drawing release");
+        assert_eq!(digest.len(), 64);
+        assert_eq!(digest, sha256(b"RAi drawing release"));
+    }
+
+    #[test]
+    fn event_hash_commits_to_order_and_previous_event() {
+        let first = event_hash(0, ReleaseAction::Check, "checker", "2026-12-12T10:00:00Z", &"a".repeat(64), &None).unwrap();
+        let second = event_hash(1, ReleaseAction::Approve, "approver", "2026-12-12T11:00:00Z", &"b".repeat(64), &Some(first.clone())).unwrap();
+        let altered = event_hash(1, ReleaseAction::Approve, "approver", "2026-12-12T11:00:00Z", &"b".repeat(64), &None).unwrap();
+        assert_ne!(second, altered);
+    }
+}
