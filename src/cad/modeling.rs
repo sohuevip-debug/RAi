@@ -435,12 +435,18 @@ impl NativeModelingSession {
             }
         }
 
-        let history_edits: Vec<_> = changes.iter().filter_map(|(feature_id, _, _)| {
+        let history_candidates: BTreeSet<_> = changes.iter().filter_map(|(feature_id, _, _)| {
             self.document.topology_reference_bindings_for_source(feature_id)
                 .into_iter().any(|(owner, _)| owner != *feature_id).then_some(feature_id.clone())
-        }).collect::<BTreeSet<_>>().into_iter().collect();
+        }).collect();
+        // A downstream history-sensitive edit is handled by the cascade rooted
+        // at its earliest changed history-sensitive ancestor.
+        let history_edits: Vec<_> = history_candidates.iter().filter(|candidate| {
+            !history_candidates.iter().any(|other| other != *candidate
+                && self.feature_depends_on(candidate, other))
+        }).cloned().collect();
         if history_edits.len() > 1 {
-            return Err("一个参数批量事务暂只接受一个拓扑历史根；多个独立历史根需要分别提交，避免混合 OCCT Builder History。".into());
+            return Err("一个参数批量事务暂只接受一条拓扑历史链；多个独立历史根需要分别提交，避免混合 OCCT Builder History。".into());
         }
         if let Some(root) = history_edits.first() {
             if changes.iter().any(|(changed, _, _)| changed != root && self.feature_depends_on(root, changed)) {
@@ -1164,12 +1170,16 @@ impl NativeModelingSession {
             }
             definition.validate()?;
         }
-        let history_edits: Vec<_> = changes.iter().filter_map(|(id, _)| {
+        let history_candidates: BTreeSet<_> = changes.iter().filter_map(|(id, _)| {
             self.document.topology_reference_bindings_for_source(id)
                 .into_iter().any(|(owner, _)| owner != *id).then_some(id.clone())
-        }).collect::<BTreeSet<_>>().into_iter().collect();
+        }).collect();
+        let history_edits: Vec<_> = history_candidates.iter().filter(|candidate| {
+            !history_candidates.iter().any(|other| other != *candidate
+                && self.feature_depends_on(candidate, other))
+        }).cloned().collect();
         if history_edits.len() > 1 {
-            return Err("一个特征定义事务暂只接受一个拓扑历史根；多个独立历史根需要分别提交，避免混合 OCCT Builder History。".into());
+            return Err("一个特征定义事务暂只接受一条拓扑历史链；多个独立历史根需要分别提交，避免混合 OCCT Builder History。".into());
         }
         if let Some(root) = history_edits.first() {
             if changes.iter().any(|(changed, _)| changed != root && self.feature_depends_on(root, changed)) {
