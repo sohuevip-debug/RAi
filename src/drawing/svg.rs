@@ -123,7 +123,7 @@ fn sample_curve(curve:&ProjectedCurve,tolerance:f64)->Result<Vec<[f64;2]>,String
     Ok(pts)
 }
 
-fn xml_escape(value:&str)->String{
+pub(super) fn xml_escape(value:&str)->String{
     value.replace('&',"&amp;").replace('<',"&lt;").replace('>',"&gt;").replace('"',"&quot;").replace('\'',"&apos;")
 }
 fn stroke(curve:&ProjectedCurve)->(&'static str,&'static str){
@@ -138,7 +138,7 @@ fn write_polyline(out:&mut String,points:&[[f64;2]]) {
     for p in points.iter().skip(1){let _=write!(out," L {:.9} {:.9}",p[0],p[1]);}
 }
 
-fn write_svg_curve(out:&mut String,curve:&ProjectedCurve,tolerance:f64)->Result<(),String>{
+pub(super) fn write_svg_curve(out:&mut String,curve:&ProjectedCurve,tolerance:f64)->Result<(),String>{
     let (color,dash)=stroke(curve);
     let id=xml_escape(&curve.id);
     let common=format!("fill=\"none\" stroke=\"{color}\" stroke-width=\"0.25\" {dash} data-curve-id=\"{id}\"");
