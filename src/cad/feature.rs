@@ -165,6 +165,7 @@ pub enum FeatureDefinition {
         plane: SketchPlane,
         center: [f64; 2],
         hole_diameter: ParameterValue,
+        hole_depth: ParameterValue,
         outer_diameter: ParameterValue,
         included_angle: ParameterValue,
     },
@@ -295,10 +296,12 @@ impl FeatureDefinition {
                     return Err("Countersink center coordinates must be finite.".into());
                 }
                 hole_diameter.validate_positive("countersink pilot-hole diameter")?;
+                hole_depth.validate_positive("countersink pilot-hole depth")?;
                 outer_diameter.validate_positive("countersink outer diameter")?;
                 included_angle.validate_positive("countersink included angle")?;
                 for (label, value) in [
                     ("pilot-hole diameter", hole_diameter),
+                    ("pilot-hole depth", hole_depth),
                     ("outer diameter", outer_diameter),
                     ("included angle", included_angle),
                 ] {
