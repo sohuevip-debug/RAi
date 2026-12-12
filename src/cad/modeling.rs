@@ -3507,6 +3507,13 @@ impl NativeModelingSession {
             format!("拓扑修改特征 '{}' 没有产生 OCCT Solid。", feature_id.0)
         )?;
         self.apply_topology_history_for_feature(feature_id, feature_id, old_solid, &new_solid)?;
+        // The target-only evaluator has already produced the current modifier
+        // output. Keep it out of the following dirty closure so downstream
+        // consumers reuse this exact TShape/history result instead of rebuilding it.
+        if let Some(node) = self.document.features.get_mut(feature_id) {
+            node.state = FeatureState::UpToDate;
+            node.last_error = None;
+        }
         Ok(())
     }
 
