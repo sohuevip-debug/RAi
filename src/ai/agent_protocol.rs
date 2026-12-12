@@ -22,7 +22,7 @@ pub const NATIVE_AGENT_TOOL_NAMES: &[&str] = &[
 /// Schemas intentionally contain no arbitrary code, file, shell, or raw B-Rep inputs.
 pub fn native_agent_tool_schema(name: &str) -> Option<&'static str> {
     match name {
-        "inspect_native_model" => Some(r#"{"type":"object","properties":{},"additionalProperties":false}"#),
+        "inspect_native_model" => Some(r#"{"type":"object","properties":{},"required":[],"additionalProperties":false}"#),
         "propose_feature_parameter_batch" => Some(r#"{"type":"object","properties":{"changes":{"type":"array","minItems":1,"items":{"type":"object","properties":{"feature_id":{"type":"string","minLength":1},"field":{"type":"string","enum":["distance","angle","depth","spacing","radius","thickness"]},"expression":{"type":"string","minLength":1}},"required":["feature_id","field","expression"],"additionalProperties":false}}},"required":["changes"],"additionalProperties":false}"#),
         "propose_native_modeling_plan" => Some(r#"{"type":"object","properties":{"request_text":{"type":"string","minLength":1}},"required":["request_text"],"additionalProperties":false}"#),
         "validate_native_document" => Some(r#"{"type":"object","properties":{},"additionalProperties":false}"#),
@@ -384,6 +384,15 @@ mod tests {
             assert!(native_agent_tool_schema(name).is_some());
         }
         assert!(native_agent_tool_schema("run_shell").is_none());
+        let empty_schema: serde_json::Value = serde_json::from_str(
+            native_agent_tool_schema("inspect_native_model").unwrap()
+        ).unwrap();
+        assert_eq!(empty_schema["required"], serde_json::json!([]));
+        let plan_schema: serde_json::Value = serde_json::from_str(
+            native_agent_tool_schema("propose_native_modeling_plan").unwrap()
+        ).unwrap();
+        assert_eq!(plan_schema["required"], serde_json::json!(["request_text"]));
+        assert_eq!(plan_schema["additionalProperties"], false);
         let schema: serde_json::Value = serde_json::from_str(
             native_agent_tool_schema("propose_feature_parameter_batch").unwrap()
         ).unwrap();
