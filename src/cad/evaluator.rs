@@ -19,10 +19,20 @@ use super::{
 };
 
 /// Transient output produced while evaluating a native feature.
-#[derive(Clone)]
 pub enum FeatureOutput {
     Sketch(SketchDefinition),
     Solid(Solid),
+}
+
+impl Clone for FeatureOutput {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Sketch(sketch) => Self::Sketch(sketch.clone()),
+            // Keep exact OCCT TShape identities and Builder History tokens.
+            // A deep Solid clone rebuilds topology and intentionally drops lineage.
+            Self::Solid(solid) => Self::Solid(solid.shallow_clone()),
+        }
+    }
 }
 
 /// Geometry operations required by native feature evaluators.
@@ -1405,6 +1415,23 @@ mod tests {
         let new_volume = cache.get_solid(&extrude_id).unwrap().volume();
         assert!(new_volume > old_volume);
         assert_eq!(cache.get_solid(&extrude_id).map(Solid::volume), Some(new_volume));
+    }
+
+    #[test]
+    fn feature_output_clone_preserves_occt_builder_history() {
+        use glam::DVec3;
+
+        let source = Solid::cube(DVec3::ZERO, DVec3::splat(10.0));
+        let selected = source.iter_edge().next().expect("cube has edges");
+        let result = source.fillet_edges(1.0, [selected]).expect("valid fillet");
+        let expected: Vec<_> = result.iter_history().collect();
+        assert!(!expected.is_empty(), "Fillet should carry OCCT builder history");
+
+        let output = FeatureOutput::Solid(result);
+        let cloned = output.clone();
+        let FeatureOutput::Solid(cloned_solid) = cloned else { panic!("solid output expected") };
+        assert_eq!(cloned_solid.iter_history().collect::<Vec<_>>(), expected,
+            "cache/output cloning must not discard exact OCCT topology lineage");
     }
 
     #[test]
