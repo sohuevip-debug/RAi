@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
-use super::feature::{BodyId, FeatureDefinition, FeatureId, FeatureNode};
+use super::feature::{BodyId, FeatureDefinition, FeatureId, FeatureNode, PocketExtent};
 use super::sketch::{DatumPlane, DatumPlaneAttachment, SketchPlane};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
