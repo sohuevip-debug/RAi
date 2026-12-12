@@ -61,6 +61,80 @@ impl OcctHlrView {
         )
     }
 
+    /// Compute an exact section view with OCCT BRepAlgoAPI_Section.
+    /// The section plane normal is the projection direction; resulting edges are
+    /// serialized as section-boundary NURBS without tessellating the intersection.
+    pub fn compute_section_view(
+        solid: &cadrum::Solid,
+        model_document_id: impl Into<String>,
+        model_revision: u64,
+        view_id: impl Into<String>,
+        frame: ProjectionFrame,
+        tolerance: f64,
+    ) -> Result<ProjectionResult, String> {
+        frame.validate().map_err(str::to_owned)?;
+        if !tolerance.is_finite() || tolerance <= 0.0 {
+            return Err("section tolerance must be finite and positive".into());
+        }
+        let edges = solid.section_by_plane(
+            cadrum::DVec3::new(frame.origin.x, frame.origin.y, frame.origin.z),
+            cadrum::DVec3::new(frame.direction.x, frame.direction.y, frame.direction.z),
+            tolerance,
+        ).map_err(|error| error.to_string())?;
+
+        let mut curves = Vec::with_capacity(edges.len());
+        for (index, edge) in edges.iter().enumerate() {
+            let basis = edge.nurbs_data().ok_or_else(|| {
+                format!("section edge {index} has an unsupported OCCT curve type")
+            })?;
+            let poles = basis.control_points.iter().map(|point| {
+                frame.project(Point3 { x: point.x, y: point.y, z: point.z })
+                    .map_err(str::to_owned)
+            }).collect::<Result<Vec<Point2>, String>>()?;
+            let multiplicities = basis.multiplicities.into_iter().map(|value| {
+                u32::try_from(value).map_err(|_| format!("section edge {index} has invalid knot multiplicity"))
+            }).collect::<Result<Vec<_>, _>>()?;
+            let geometry = Curve2::Nurbs {
+                degree: basis.degree,
+                rational: !basis.weights.is_empty(),
+                periodic: basis.periodic,
+                reversed: basis.reversed,
+                first: basis.first,
+                last: basis.last,
+                poles,
+                weights: basis.weights,
+                knots: basis.knots,
+                multiplicities,
+            };
+            geometry.validate().map_err(|error| {
+                format!("section edge {index} produced invalid exact curve: {error}")
+            })?;
+            curves.push(ProjectedCurve {
+                id: format!("section-{index:06}"),
+                visibility: CurveVisibility::Section,
+                role: CurveRole::SectionBoundary,
+                geometry,
+                source_edges: Vec::new(),
+            });
+        }
+        let projection = ProjectionResult {
+            schema_version: 1,
+            model_document_id: model_document_id.into(),
+            model_revision,
+            view_id: view_id.into(),
+            frame,
+            tolerance,
+            curves,
+        };
+        let errors = projection.validate_for_model(
+            &projection.model_document_id, projection.model_revision, &projection.view_id,
+        );
+        if !errors.is_empty() {
+            return Err(format!("invalid OCCT section projection: {}", errors.join("; ")));
+        }
+        Ok(projection)
+    }
+
     /// Generate the six standard orthographic/isometric drawing views in one call.
     /// Each view is computed by OCCT HLR independently and returned as an exact,
     /// revision-bound ProjectionResult. The origin is shared by all view frames.
