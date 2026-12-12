@@ -827,6 +827,28 @@ mod tests {
     }
 
     #[test]
+    fn vertex_reference_transfers_through_occt_fillet_builder_history() {
+        let source = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
+        let source_feature = FeatureId::new("extrude-vertex-source");
+        let result = source.fillet_edges(1.0, std::iter::once(source.iter_edge().next().unwrap())).unwrap();
+        let history = result.iter_history().collect::<Vec<_>>();
+        let source_vertex = source.iter_vertex()
+            .find(|vertex| history.iter().any(|[_, source_id]| *source_id == vertex.id()))
+            .expect("fillet builder history should retain or modify at least one source vertex");
+        let reference = capture_vertex_reference(source_feature.clone(), source_vertex).unwrap();
+        let encoded = serde_json::to_string(&reference).unwrap();
+        let restored: TopologyReference = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(resolve_vertex_reference(&source_feature, &source, &restored).unwrap().id(), source_vertex.id());
+        let transferred = transfer_vertex_reference_through_history(
+            &source_feature, FeatureId::new("fillet-vertex-result"), &source, &result, &restored,
+        ).unwrap();
+        assert_eq!(transferred.kind, TopologyReferenceKind::Vertex);
+        assert!(result.iter_vertex().any(|vertex| resolve_vertex_reference(
+            &transferred.source_feature, &result, &transferred,
+        ).map(|resolved| resolved.id() == vertex.id()).unwrap_or(false)));
+    }
+
+    #[test]
     fn topology_selection_transfer_is_atomic_and_rejects_duplicate_names() {
         let source = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
         let result = source.fillet_edges(1.0, std::iter::once(source.iter_edge().next().unwrap())).unwrap();
