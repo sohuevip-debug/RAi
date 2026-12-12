@@ -127,10 +127,26 @@ pub fn write_drawing_pdf(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proje
             pdf_text(&mut c,v.bounds_mm[0],v.bounds_mm[3]+3.0,2.5,&format!("{}  {}:{}",v.view_id,v.scale.numerator,v.scale.denominator))?;
         }
         for d in plan.dimensions.iter().filter(|d|d.sheet_number==sheet.number){
-            if d.kind == DimensionKind::Angle {
-                return Err(format!("PDF angle dimension '{}' is not implemented; refusing linearized output",d.dimension_id));
+            if d.kind == DimensionKind::Angle && d.angle_geometry.is_none() {
+                return Err(format!("PDF angle dimension '{}' has no resolved angular arc geometry",d.dimension_id));
             }
-            if !matches!(d.kind,DimensionKind::Linear|DimensionKind::Coordinate|DimensionKind::Radius|DimensionKind::Diameter|DimensionKind::HoleCallout){return Err(format!("PDF dimension '{}' is not supported by the current renderer",d.dimension_id));}
+            if !matches!(d.kind,DimensionKind::Linear|DimensionKind::Coordinate|DimensionKind::Radius|DimensionKind::Diameter|DimensionKind::HoleCallout|DimensionKind::Angle){return Err(format!("PDF dimension '{}' is not supported by the current renderer",d.dimension_id));}
+            if let Some(arc) = &d.angle_geometry {
+                let start=arc.start_angle_rad;let end=start+arc.sweep_rad;
+                cubic_arc(&mut c,arc.center_mm,arc.radius_mm,arc.radius_mm,0.0,start,end);
+                c.push_str("0.18 w S\n");
+                for (angle,sign) in [(start,1.0),(end,-1.0)] {
+                    let tip=[arc.center_mm[0]+arc.radius_mm*angle.cos(),arc.center_mm[1]+arc.radius_mm*angle.sin()];
+                    let tangent=angle+sign*std::f64::consts::FRAC_PI_2;
+                    for side in [-1.0,1.0] {
+                        let wing=tangent+side*0.55;
+                        line(&mut c,tip,[tip[0]+2.0*wing.cos(),tip[1]+2.0*wing.sin()],0.18);
+                    }
+                }
+                let label=d.formatted_text.replace("°"," deg");
+                pdf_text(&mut c,d.anchor_mm[0],d.anchor_mm[1],2.5,&label)?;
+                continue;
+            }
             let [a,b]=d.witness_points_mm;let mid=[(a[0]+b[0])/2.0,(a[1]+b[1])/2.0];let off=[d.anchor_mm[0]-mid[0],d.anchor_mm[1]-mid[1]];
             let p0=[a[0]+off[0],a[1]+off[1]];let p1=[b[0]+off[0],b[1]+off[1]];let n=off[0].hypot(off[1]).max(1e-9);let e=[off[0]/n*1.5,off[1]/n*1.5];
             line(&mut c,a,[p0[0]+e[0],p0[1]+e[1]],0.15);line(&mut c,b,[p1[0]+e[0],p1[1]+e[1]],0.15);line(&mut c,p0,p1,0.18);
