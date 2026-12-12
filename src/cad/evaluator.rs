@@ -582,7 +582,7 @@ pub fn recompute_document_bodies_with_cache(
 ) -> Result<BTreeMap<BodyId, Solid>, String> {
     document.validate().map_err(|error| error.to_string())?;
     let mut resolved = document.clone();
-    let parameters = document.resolved_parameters()?;
+    let parameters = document.resolved_parameter_quantities()?;
     for feature in resolved.features.values_mut() {
         resolve_feature_parameters(&mut feature.definition, &parameters)?;
     }
