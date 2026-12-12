@@ -1136,21 +1136,24 @@ impl NativeModelingSession {
             self.document.validate().map_err(|error| error.to_string())?;
 
             if let Some(feature_id) = topology_edits.first() {
-                let old_solid = cache_before.get_solid(feature_id).cloned();
                 let suppressed = self.document.features.get(feature_id).map(|node| node.suppressed).unwrap_or(false);
-                let output = {
-                    let mut cache = self.output_cache.borrow_mut();
-                    super::evaluator::recompute_feature_output_with_cache(&self.document, feature_id, &mut cache)?
-                };
                 if !suppressed {
-                    let old_solid = old_solid.ok_or_else(|| format!(
-                        "无法编辑拓扑特征 '{}'：缺少修改前的 OCCT 输出缓存，拒绝猜测拓扑迁移。", feature_id.0
-                    ))?;
-                    let new_solid = match output {
-                        super::evaluator::FeatureOutput::Solid(solid) => solid,
-                        super::evaluator::FeatureOutput::Sketch(_) => return Err("拓扑修改特征没有产生 OCCT Solid。".into()),
-                    };
-                    self.apply_topology_history_for_feature(feature_id, feature_id, &old_solid, &new_solid)?;
+                    let has_downstream_bindings = self.document.topology_reference_bindings_for_source(feature_id)
+                        .into_iter().any(|(owner, _)| owner != *feature_id);
+                    if has_downstream_bindings {
+                        let old_solid = cache_before.get_solid(feature_id).cloned().ok_or_else(|| format!(
+                            "无法编辑拓扑特征 '{}'：存在下游拓扑引用，但缺少修改前的 OCCT 输出缓存；拒绝猜测迁移。", feature_id.0
+                        ))?;
+                        let output = {
+                            let mut cache = self.output_cache.borrow_mut();
+                            super::evaluator::recompute_feature_output_with_cache(&self.document, feature_id, &mut cache)?
+                        };
+                        let new_solid = match output {
+                            super::evaluator::FeatureOutput::Solid(solid) => solid,
+                            super::evaluator::FeatureOutput::Sketch(_) => return Err("拓扑修改特征没有产生 OCCT Solid。".into()),
+                        };
+                        self.apply_topology_history_for_feature(feature_id, feature_id, &old_solid, &new_solid)?;
+                    }
                 }
             }
             let solids = self.rebuild_current_body_solids()?;
