@@ -15,6 +15,10 @@ RAi is the foundation for an AI-assisted CAD platform, derived from the native d
 
 RAi now has a first native modeling vertical slice under `src/cad/`: a global-XY rectangular sketch, parameterized extrusion depth, an OCCT `BRepPrimAPI_MakePrism` exact rectangular prism, viewport tessellation, dimension-edit/rebuild, undo/redo, versioned `.rai` save/open, and exact-B-Rep STEP export. The current profile/kernel path is intentionally limited to axis-aligned rectangles; general wire extrusion and sketch solving are not yet implemented. Imported cad-IR source models remain a separate domain. See [docs/NATIVE_MODELING_VERTICAL_SLICE.md](docs/NATIVE_MODELING_VERTICAL_SLICE.md).
 
+## AI mechanical design lifecycle
+
+RAi includes provider-neutral engineering requirement, design-session review/approval, model-version-bound validation evidence, and reusable design-lesson contracts. These lifecycle records complement the native CAD command/Feature Tree path; they do not introduce a second geometry kernel or a mandatory external database. See [docs/AI_DESIGN_SESSIONS.md](docs/AI_DESIGN_SESSIONS.md).
+
 ## Architecture boundaries
 
 The project-wide architecture, document model, module boundaries, API contracts, and delivery phases are defined in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
