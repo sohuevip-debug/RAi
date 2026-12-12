@@ -3323,6 +3323,15 @@ impl NativeModelingSession {
     /// Transfer every stored downstream Edge/Face selection using the actual
     /// OCCT history attached to a completed builder result, then transactionally
     /// recompute all affected features. Ambiguous or missing lineage aborts the edit.
+    /// Return persistent topology selections together with the Feature Tree node
+    /// that owns each selection, for impact previews and stale-reference diagnostics.
+    pub fn topology_reference_bindings_for_source(
+        &self,
+        source_feature: &FeatureId,
+    ) -> Vec<(FeatureId, TopologyReference)> {
+        self.document.topology_reference_bindings_for_source(source_feature)
+    }
+
     pub fn remap_topology_references_through_history(
         &mut self,
         source_feature: &FeatureId,
