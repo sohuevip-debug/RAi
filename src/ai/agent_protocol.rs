@@ -271,11 +271,11 @@ pub fn parse_native_agent_tool_call(
                 let geometry = match kind {
                     "point" if p.is_some() && start.is_none() && end.is_none() && center.is_none() && radius.is_none() && start_angle.is_none() && end_angle.is_none() =>
                         crate::cad::SketchEntityGeometry::Point { position:p.unwrap() },
-                    "line" if p.is_none() && start.is_some() && end.is_some() && center.is_none() && radius.is_none() && start_angle.is_none() && end_angle.is_none() =>
+                    "line" if p.is_none() && start.is_some() && end.is_some() && start != end && center.is_none() && radius.is_none() && start_angle.is_none() && end_angle.is_none() =>
                         crate::cad::SketchEntityGeometry::Line { start:start.unwrap(), end:end.unwrap() },
                     "circle" if p.is_none() && start.is_none() && end.is_none() && center.is_some() && radius.is_some_and(|v|v>0.0) && start_angle.is_none() && end_angle.is_none() =>
                         crate::cad::SketchEntityGeometry::Circle { center:center.unwrap(), radius:crate::cad::ParameterValue::Scalar { value:radius.unwrap(), unit:crate::cad::ParameterUnit::Millimeter } },
-                    "arc" if p.is_none() && start.is_none() && end.is_none() && center.is_some() && radius.is_some_and(|v|v>0.0) && start_angle.is_some() && end_angle.is_some() =>
+                    "arc" if p.is_none() && start.is_none() && end.is_none() && center.is_some() && radius.is_some_and(|v|v>0.0) && start_angle.is_some() && end_angle.is_some_and(|end| (end-start_angle.unwrap()).abs() > f64::EPSILON) =>
                         crate::cad::SketchEntityGeometry::Arc { center:center.unwrap(), radius:crate::cad::ParameterValue::Scalar { value:radius.unwrap(), unit:crate::cad::ParameterUnit::Millimeter }, start_angle:start_angle.unwrap(), end_angle:end_angle.unwrap() },
                     _ => return Err(format!("entities[{index}] 的 kind 与几何字段不匹配，或半径/角度无效。")),
                 };
@@ -656,7 +656,7 @@ mod tests {
         assert!(parse_native_agent_tool_call(
             "propose_sketch_geometry",
             r#"{"feature_id":"s","entities":[{"id":"l","kind":"line","point":null,"start":[0.0,0.0],"end":[0.0,0.0],"center":null,"radius":null,"start_angle":null,"end_angle":null}]}"#,
-        ).is_ok());
+        ).is_err());
         assert!(parse_native_agent_tool_call(
             "propose_sketch_geometry",
             r#"{"feature_id":"s","entities":[{"id":"p","kind":"point","point":[0.0,0.0],"start":null,"end":null,"center":null,"radius":null,"start_angle":null,"end_angle":null,"code":"bad"}]}"#,
