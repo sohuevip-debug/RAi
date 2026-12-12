@@ -167,7 +167,7 @@ pub fn write_drawing_svg_sheets(
 #[cfg(test)]
 mod tests{
     use super::*;
-    use crate::drawing::{plan_projection_layout,DrawingStandard,DrawingUnits,DrawingNote,NoteKind,SheetPolicy,TitleBlock,ViewIntent,ViewKind};
+    use crate::drawing::{plan_projection_layout,DrawingStandard,DrawingUnits,DrawingNote,DimensionIntent,DimensionKind,PlacementPreference,PlannedDimension,NoteKind,SheetPolicy,TitleBlock,ViewIntent,ViewKind};
     use crate::drawing::projection::{CurveRole,Point3,ProjectionFrame};
     fn fixture()->(DrawingSpec,DrawingPlan,Vec<ProjectionResult>){
         let spec=DrawingSpec{schema_version:1,id:"sheet-svg".into(),model_document_id:"part".into(),model_revision:9,
@@ -188,6 +188,22 @@ mod tests{
         assert!(svg.contains("<svg"));assert_eq!(svg.matches("class=\\"view-geometry\\"").count(),2);
         assert!(svg.contains("DRAWING P-009"));assert!(svg.contains("Test bracket"));assert!(svg.contains("NOTE N1: Deburr edges"));
         assert!(svg.contains("revision=9"));assert!(svg.ends_with("</svg>"));
+    }
+    #[test]fn renders_resolved_dimensions_with_witnesses_and_arrows(){
+        use crate::cad::{FeatureId,TopologyReference,TopologyReferenceKind};
+        let (mut spec,mut plan,projections)=fixture();
+        spec.dimensions.push(DimensionIntent{id:"width".into(),view_id:"front".into(),kind:DimensionKind::Linear,
+            references:vec![
+                TopologyReference{source_feature:FeatureId::new("pad"),kind:TopologyReferenceKind::Vertex,persistent_name:"v-left".into()},
+                TopologyReference{source_feature:FeatureId::new("pad"),kind:TopologyReferenceKind::Vertex,persistent_name:"v-right".into()},
+            ],placement:PlacementPreference::Automatic,prefix:None,suffix:None});
+        plan.dimensions.push(PlannedDimension{dimension_id:"width".into(),view_id:"front".into(),sheet_number:1,
+            value_mm:40.0,formatted_text:"40.00 mm".into(),anchor_mm:[150.0,150.0],
+            witness_points_mm:[[130.0,140.0],[170.0,140.0]],kind:DimensionKind::Linear,basis:"OCCT topology".into()});
+        let svg=write_sheet_svg(&spec,&plan,&projections,1,super::super::svg::SvgExportOptions::default()).unwrap();
+        assert!(svg.contains("marker-start:url(#dim-arrow)"));
+        assert!(svg.contains("40.00 mm"));
+        assert!(svg.contains("class=\\"extension\\""));
     }
     #[test]fn rejects_stale_plan_and_missing_sheet(){
         let (spec,mut plan,projections)=fixture();
