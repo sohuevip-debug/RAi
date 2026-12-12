@@ -297,6 +297,10 @@ impl NativeModelingSession {
         if expression.trim().is_empty() {
             return Err("特征参数表达式不能为空。".into());
         }
+        let topology_modifier = self.document.features.get(feature_id).map(|node| matches!(
+            node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. }
+        )).unwrap_or(false);
+        let old_topology_output = topology_modifier.then(|| self.cached_feature_solid_shallow(feature_id)).flatten();
         let before = self.document.clone();
         let cache_before = self.output_cache.borrow().clone();
         let Some(node) = self.document.features.get_mut(feature_id) else {
@@ -357,10 +361,15 @@ impl NativeModelingSession {
             self.document = before;
             return Err(error.to_string());
         }
-        match self.rebuild_current_body_solids().and_then(|solids| {
+        let recompute_result = (|| {
+            if topology_modifier {
+                self.recompute_and_migrate_edited_modifier(feature_id, old_topology_output.as_ref())?;
+            }
+            let solids = self.rebuild_current_body_solids()?;
             self.mark_recomputed_features()?;
             Ok(solids)
-        }) {
+        })();
+        match recompute_result {
             Ok(solids) => {
                 self.undo.push(before);
                 self.redo.clear();
