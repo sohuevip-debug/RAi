@@ -4609,18 +4609,27 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
                         || source_diameter != hole_diameter || source_depth != hole_depth {
                         return Err("Countersink 的底孔参数、中心和平面必须与上游 Hole 保持一致；请删除并重新创建失配的沉头特征。".into());
                     }
-                    match (hole_diameter, hole_depth, outer_diameter, included_angle) {
+                    let pilot = match (hole_diameter, hole_depth) {
                         (
-                            ParameterValue::Scalar { value: hole_diameter, unit: ParameterUnit::Millimeter },
-                            ParameterValue::Scalar { value: hole_depth, unit: ParameterUnit::Millimeter },
-                            ParameterValue::Scalar { value: outer_diameter, unit: ParameterUnit::Millimeter },
+                            ParameterValue::Scalar { value: pilot, unit: ParameterUnit::Millimeter },
+                            ParameterValue::Scalar { value: pilot_depth, unit: ParameterUnit::Millimeter },
+                        ) if pilot.is_finite() && *pilot > 0.0 && pilot_depth.is_finite() && *pilot_depth > 0.0 =>
+                            (*pilot, *pilot_depth),
+                        _ => return Err("Countersink 来源孔径和孔深必须是有效的毫米数值。".into()),
+                    };
+                    match (outer_diameter, included_angle) {
+                        (
+                            ParameterValue::Scalar { value: outer, unit: ParameterUnit::Millimeter },
                             ParameterValue::Scalar { value: angle, unit: ParameterUnit::Degree },
-                        ) if hole_diameter.is_finite() && *hole_diameter > 0.0
-                            && hole_depth.is_finite() && *hole_depth > 0.0
-                            && outer_diameter.is_finite() && *outer_diameter > *hole_diameter
+                        ) if outer.is_finite() && *outer > pilot.0
                             && angle.is_finite() && (60.0..=120.0).contains(angle)
-                            && ((outer_diameter - hole_diameter) * 0.5 / (angle.to_radians() * 0.5).tan()) < *hole_depth => {}
-                        _ => return Err("Countersink 底孔/大端直径、锥深或全角参数无效。".into()),
+                            && ((*outer - pilot.0) * 0.5 / (angle.to_radians() * 0.5).tan()) < pilot.1 => {}
+                        (ParameterValue::Scalar { value: outer, unit: ParameterUnit::Millimeter }, ParameterValue::Expression(_))
+                            if outer.is_finite() && *outer > pilot.0 => {}
+                        (ParameterValue::Expression(_), ParameterValue::Scalar { value: angle, unit: ParameterUnit::Degree })
+                            if angle.is_finite() && (60.0..=120.0).contains(angle) => {}
+                        (ParameterValue::Expression(_), ParameterValue::Expression(_)) => {}
+                        _ => return Err("Countersink 大端直径或全角参数无效。".into()),
                     }
                 }
                 FeatureDefinition::Boolean { target, tool, .. } => {
