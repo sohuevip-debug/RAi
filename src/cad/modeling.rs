@@ -3532,7 +3532,7 @@ impl NativeModelingSession {
             .into_iter().any(|(owner, _)| owner != *feature_id);
         if !has_downstream_bindings { return Ok(()); }
         let old_solid = old_solid.ok_or_else(|| format!(
-            "无法编辑拓扑特征 '{}'：存在下游拓扑引用，但缺少修改前的 OCCT 输出缓存；拒绝猜测迁移。", feature_id.0
+            "无法编辑特征 '{}'：存在下游拓扑引用，但缺少修改前的 OCCT 输出缓存；拒绝猜测迁移。", feature_id.0
         ))?;
         {
             let mut cache = self.output_cache.borrow_mut();
@@ -3542,7 +3542,7 @@ impl NativeModelingSession {
             format!("特征 '{}' 没有产生 OCCT Solid。", feature_id.0)
         )?;
         self.apply_topology_rebuild_history_for_feature(feature_id, old_solid, &new_solid)?;
-        // The target-only evaluator has already produced the current modifier
+        // The target-only evaluator has already produced the current feature
         // output. Keep it out of the following dirty closure so downstream
         // consumers reuse this exact TShape/history result instead of rebuilding it.
         if let Some(node) = self.document.features.get_mut(feature_id) {
