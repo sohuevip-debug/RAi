@@ -241,8 +241,14 @@ impl FeatureDefinition {
                 if let Some(local) = &axis.sketch_local { local.validate()?; }
                 angle.validate_positive("revolve angle")
             }
-            Self::Hole { plane, center, diameter, depth, extent, .. } => {
+            Self::Hole { target, plane, attachment_face, center, diameter, depth, extent } => {
                 plane.validate()?;
+                if let Some(face) = attachment_face {
+                    if face.kind != TopologyReferenceKind::Face || &face.source_feature != target
+                        || face.persistent_name.trim().is_empty() {
+                        return Err("Hole attachment must be a persistent Face reference from its target feature.".into());
+                    }
+                }
                 if center.iter().any(|value| !value.is_finite()) {
                     return Err("Hole center coordinates must be finite.".into());
                 }
