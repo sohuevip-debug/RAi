@@ -271,3 +271,19 @@ transaction, then recomputes downstream features through the native evaluator
 and OCCT. Rejected, stale, invalid, or unsolved proposals do not mutate the
 document. This is a constraint proposal tool, not a free-form sketch editor;
 the model cannot invent entity IDs or directly alter geometry.
+
+
+## AI-assisted native sketch geometry
+
+The provider tool catalog also includes `propose_sketch_geometry`. It adds bounded
+batches of points, lines, circles, or arcs to an existing native Sketch. The model
+must inspect the document first and use a real Sketch feature ID. Coordinates and
+radii are interpreted in millimetres; each entity has a stable caller-supplied ID.
+
+RAi rejects malformed geometry, duplicate IDs, non-finite coordinates, invalid
+radii/arc ranges, and batches outside the 1–128 entity limit. It validates and
+solves the candidate Sketch on a copy. The resulting proposal is revision-bound
+and inert until explicit user approval. Approval replaces the native Sketch via
+the existing document transaction and invokes downstream recompute through the
+existing evaluator/OCCT path. This does not introduce a separate sketch engine,
+and it does not yet create new Sketch features or infer constraints automatically.
