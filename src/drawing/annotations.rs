@@ -31,18 +31,27 @@ pub struct DrawingAnnotationPlan {
 }
 
 fn note_lines(note: &DrawingNote, max_chars: usize) -> Vec<String> {
+    let width = max_chars.max(1);
     let mut lines = Vec::new();
     for paragraph in note.text.lines() {
         let mut line = String::new();
         for word in paragraph.split_whitespace() {
-            let extra = if line.is_empty() { word.chars().count() } else { word.chars().count() + 1 };
-            if !line.is_empty() && line.chars().count() + extra > max_chars {
-                lines.push(std::mem::take(&mut line));
-            }
-            if !line.is_empty() { line.push(' '); }
-            line.push_str(word);
-            if line.chars().count() > max_chars {
-                lines.push(std::mem::take(&mut line));
+            let mut remaining = word;
+            while !remaining.is_empty() {
+                let available = width.saturating_sub(line.chars().count()
+                    + usize::from(!line.is_empty()));
+                if available == 0 {
+                    lines.push(std::mem::take(&mut line));
+                    continue;
+                }
+                let take = remaining.chars().count().min(available);
+                let chunk = remaining.chars().take(take).collect::<String>();
+                remaining = &remaining[chunk.len()..];
+                if !line.is_empty() { line.push(' '); }
+                line.push_str(&chunk);
+                if !remaining.is_empty() {
+                    lines.push(std::mem::take(&mut line));
+                }
             }
         }
         if !line.is_empty() { lines.push(line); }
@@ -51,7 +60,6 @@ fn note_lines(note: &DrawingNote, max_chars: usize) -> Vec<String> {
     if lines.is_empty() { lines.push(String::new()); }
     lines
 }
-
 fn rect_overlap(a: [f64; 4], b: [f64; 4]) -> bool {
     a[0] < b[2] - 1.0e-6 && b[0] < a[2] - 1.0e-6
         && a[1] < b[3] - 1.0e-6 && b[1] < a[3] - 1.0e-6
@@ -142,6 +150,16 @@ pub fn audit_drawing_annotations(
             "unified annotation dimensions differ from the audited DrawingPlan"));
     }
     let mut note_ids = BTreeSet::new();
+    let mut all_annotation_ids = annotations.dimensions.iter().map(|d| d.dimension_id.as_str())
+        .chain(annotations.gdt.datums.iter().map(|d| d.datum_id.as_str()))
+        .chain(annotations.gdt.frames.iter().map(|f| f.frame_id.as_str()))
+        .collect::<BTreeSet<_>>();
+    for note in &annotations.notes {
+        if !all_annotation_ids.insert(note.note_id.as_str()) {
+            out.push(DrawingProblem::error(DrawingProblemCode::DuplicateIdentifier, Some(&note.note_id),
+                "annotation identifier conflicts with a dimension or GD&T item"));
+        }
+    }
     let mut occupied: BTreeMap<u8, Vec<(String, [f64; 4])>> = BTreeMap::new();
     for note in &annotations.notes {
         if !note_ids.insert(note.note_id.as_str()) {
@@ -157,6 +175,18 @@ pub fn audit_drawing_annotations(
             || note.view_id != intent.view_id {
             out.push(DrawingProblem::error(DrawingProblemCode::MissingNoteText, Some(&note.note_id),
                 "planned note text or view binding is invalid"));
+        }
+        let actual_lines = note.text.lines().count().max(1);
+        let expected_width = note.text.lines().map(|line| line.chars().count() as f64 * 1.8)
+            .fold(24.0_f64, f64::max).min(132.0);
+        let expected_height = actual_lines as f64 * 4.0 + 1.5;
+        let expected_bounds = [note.origin_mm[0]-2.0, note.origin_mm[1]-1.0,
+            note.origin_mm[0]+expected_width, note.origin_mm[1]+expected_height];
+        if note.line_count != actual_lines
+            || note.origin_mm.iter().any(|v| !v.is_finite())
+            || note.bounds_mm.iter().zip(expected_bounds).any(|(a,b)| !a.is_finite() || (*a-b).abs()>1.0e-6) {
+            out.push(DrawingProblem::error(DrawingProblemCode::LayoutOverflow, Some(&note.note_id),
+                "planned note bounds do not match its wrapped text geometry"));
         }
         let Some(sheet) = plan.sheets.iter().find(|s| s.number == note.sheet_number) else {
             out.push(DrawingProblem::error(DrawingProblemCode::MissingView, Some(&note.note_id),
