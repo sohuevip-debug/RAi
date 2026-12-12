@@ -113,6 +113,10 @@ impl NativeAgentBrief {
                 body_topology.body_id, body_topology.source_feature_id,
                 body_topology.face_references.len(), body_topology.edge_references.len()
             ));
+            if body_topology.omitted_face_count > 0 || body_topology.omitted_edge_count > 0 {
+                lines.push(format!("TOPOLOGY_TRUNCATED body={} omitted_faces={} omitted_edges={} request a narrower topology inspection before selecting unseen topology.",
+                    body_topology.body_id, body_topology.omitted_face_count, body_topology.omitted_edge_count));
+            }
             for (index, reference) in body_topology.face_references.iter().enumerate() {
                 lines.push(format!("FACE_REF body={} index={} source={} token={}",
                     body_topology.body_id, index, reference.source_feature.0, reference.persistent_name));
@@ -198,11 +202,14 @@ mod tests {
                 kind: crate::cad::TopologyReferenceKind::Edge,
                 persistent_name: "edge:v1:opaque-token".into(),
             }],
+            omitted_face_count: 3,
+            omitted_edge_count: 4,
         });
         let brief = NativeAgentBrief::from_snapshot(&snapshot);
         assert!(brief.prompt_context.contains("TOPOLOGY body=body-a source_feature=pad-1 faces=1 edges=1"));
         assert!(brief.prompt_context.contains("FACE_REF body=body-a index=0 source=pad-1 token=face:v1:opaque-token"));
         assert!(brief.prompt_context.contains("EDGE_REF body=body-a index=0 source=pad-1 token=edge:v1:opaque-token"));
+        assert!(brief.prompt_context.contains("TOPOLOGY_TRUNCATED body=body-a omitted_faces=3 omitted_edges=4"));
     }
 
     #[test]
