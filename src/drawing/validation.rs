@@ -224,12 +224,29 @@ pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proj
     #[test]fn detects_overlapping_rectangles(){assert!(overlap([0.0,0.0,10.0,4.0],[9.0,2.0,12.0,6.0]));}
     #[test]fn allows_touching_rectangles(){assert!(!overlap([0.0,0.0,10.0,4.0],[10.0,0.0,12.0,4.0]));}
     #[test]fn audits_rendered_dimension_lines_and_extensions(){
-        let d=super::super::PlannedDimension{dimension_id:"a".into(),view_id:"v".into(),sheet_number:1,value_mm:1.0,formatted_text:"1".into(),anchor_mm:[5.0,10.0],witness_points_mm:[[0.0,0.0],[10.0,0.0]],kind:super::super::DimensionKind::Linear,basis:"test".into()};
+        let d=super::super::PlannedDimension{dimension_id:"a".into(),view_id:"v".into(),sheet_number:1,value_mm:1.0,formatted_text:"1".into(),anchor_mm:[5.0,10.0],witness_points_mm:[[0.0,0.0],[10.0,0.0]],angle_geometry:None,kind:super::super::DimensionKind::Linear,basis:"test".into()};
         let segments=dimension_segments(&d);
         assert_eq!(segments[0],[[0.0,0.0],[0.0,10.0]]);
         assert_eq!(segments[1],[[10.0,0.0],[10.0,10.0]]);
         assert_eq!(segments[2],[[0.0,10.0],[10.0,10.0]]);
         assert!(segment_hits_rect([0.0,5.0],[20.0,5.0],[8.0,0.0,12.0,10.0]));
+    }
+    #[test]fn angular_arc_audit_geometry_is_segmented_for_collision_checks(){
+        let d=super::super::PlannedDimension{
+            dimension_id:"angle".into(),view_id:"front".into(),sheet_number:1,value_mm:90.0,
+            formatted_text:"90.00°".into(),anchor_mm:[50.0,63.0],
+            witness_points_mm:[[58.0,50.0],[50.0,58.0]],
+            angle_geometry:Some(super::super::PlannedAngleGeometry{
+                center_mm:[50.0,50.0],start_angle_rad:0.0,
+                sweep_rad:std::f64::consts::FRAC_PI_2,radius_mm:8.0,
+            }),
+            kind:super::super::DimensionKind::Angle,basis:"exact OCCT edges".into(),
+        };
+        let segments=dimension_segments(&d);
+        assert_eq!(segments.len(),24);
+        assert!((segments[0][0][0]-58.0).abs()<1.0e-9);
+        assert!((segments[23][1][1]-58.0).abs()<1.0e-9);
+        assert!(segments.iter().any(|segment|segment_hits_rect(segment[0],segment[1],[55.0,55.0,57.0,57.0])));
     }
     #[test]fn note_label_bounds_match_reserved_note_band(){
         let note=note_label_rect(14.0,40.0);
