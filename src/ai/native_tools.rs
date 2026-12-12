@@ -722,3 +722,31 @@ impl NativeSketchSolidProposal {
         NativeCadContextSnapshot::capture(session)
     }
 }
+
+
+#[cfg(test)]
+mod sketch_solid_proposal_tests {
+    use super::*;
+
+    #[test]
+    fn sketch_solid_proposal_is_revision_bound_and_requires_approval() {
+        let mut session = NativeModelingSession::new();
+        let body = session.create_body("agent-solid-body", "Agent Body").unwrap();
+        let sketch_id = FeatureId::new("agent-solid-sketch");
+        let sketch = crate::cad::parse_profile_text(
+            "L,0,0,20,0\\nL,20,0,20,10\\nL,20,10,0,10\\nL,0,10,0,0"
+        ).unwrap();
+        session.create_sketch_on_body(&body, sketch_id.clone(), "Profile", sketch).unwrap();
+        let mut proposal = NativeSketchSolidProposal::new(
+            &session, body.0.clone(), sketch_id.0.clone(), "extrude",
+            12.0, false, None, None,
+        ).unwrap();
+        assert!(!proposal.is_approved());
+        assert!(proposal.apply(&mut session).is_err());
+        proposal.approve();
+        session.create_body("revision-change", "Revision Change").unwrap();
+        let error = proposal.apply(&mut session).unwrap_err();
+        assert!(error.contains("已变化"));
+        assert!(session.document.bodies[&body].tip.is_none());
+    }
+}
