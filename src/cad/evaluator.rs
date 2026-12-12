@@ -604,6 +604,19 @@ impl FeatureOutputCache {
         }
     }
 
+    /// Borrow a retained output by native Feature ID without forcing recompute.
+    pub fn get(&self, feature_id: &FeatureId) -> Option<&FeatureOutput> {
+        self.entries.get(feature_id).map(|entry| &entry.output)
+    }
+
+    /// Borrow a cached OCCT solid output; sketch outputs intentionally return None.
+    pub fn get_solid(&self, feature_id: &FeatureId) -> Option<&Solid> {
+        match self.get(feature_id)? {
+            FeatureOutput::Solid(solid) => Some(solid),
+            FeatureOutput::Sketch(_) => None,
+        }
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
         self.last_hits = 0;
