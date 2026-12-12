@@ -1322,6 +1322,7 @@ impl NativeModelingSession {
             FeatureDefinition::Hole {
                 target,
                 plane,
+                attachment_face: None,
                 center,
                 diameter: ParameterValue::Scalar { value: diameter_mm, unit: ParameterUnit::Millimeter },
                 depth: ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter },
