@@ -422,6 +422,7 @@ pub struct PlannedDimension {
     pub dimension_id: String,
     pub view_id: String,
     pub sheet_number: u8,
+    /// Linear/ordinate/radial values are millimeters; Angle values are degrees.
     pub value_mm: f64,
     pub formatted_text: String,
     pub anchor_mm: [f64; 2],
