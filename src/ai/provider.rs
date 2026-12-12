@@ -137,7 +137,7 @@ impl OpenAiCompatibleClient {
                 "messages": messages,
                 "tools": tools,
                 "tool_choice": "auto",
-                "parallel_tool_calls": true,
+                "parallel_tool_calls": false,
                 "temperature": 0.2
             }))
             .send()
