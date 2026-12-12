@@ -289,8 +289,8 @@ fn choose_angle_anchor(
 
 /// Resolve dimensions using the live OCCT outputs retained by the native evaluator.
 /// Linear dimensions require two unique vertices; coordinate dimensions require one.
-/// Unsupported analytic dimension kinds remain explicit errors until their OCCT
-/// analytic-curve/surface descriptors are available.
+/// Radius, diameter, Hole callouts, and shared-vertex angular dimensions resolve
+/// only from exact OCCT topology; unsupported or ambiguous cases fail closed.
 pub fn plan_projection_layout_with_cache(
     spec: &DrawingSpec,
     projections: &[ProjectionResult],
