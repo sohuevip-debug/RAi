@@ -35,6 +35,19 @@ Draft
 - The UI observes the native document revision and marks an applied/validated session stale when that revision changes.
 - The revision observer is lightweight: it relies on every committed native edit advancing the revision counter. It does not independently hash the document on every UI frame.
 
+## Typed native plan graph
+
+The AI Apply path now validates a typed dependency graph before committing a preview. The graph is derived from `ModelingIntent`; it does not generate geometry or replace `CadPlan`/OCCT.
+
+- Base sketch precedes extrusion; cut sketches and pocket features are ordered after the body they consume.
+- Multi-pocket requests become a serial feature history, preserving the dependency of each subsequent cut on the preceding feature.
+- Loft requires at least two sections; each section sketch is an explicit dependency of the Loft feature, and Z coordinates must be strictly increasing.
+- Boolean plans explicitly model the base solid and tool solid as separate inputs to the Boolean result.
+- Fillet/chamfer require explicit selected native edge references; the planner does not infer edges from transient indices.
+- Numeric inputs are checked for finite positive dimensions, pocket depth limits, profile containment, and rotated cut-profile bounds before native Apply.
+
+The graph builder is a preflight contract, not a second executor. The existing native command plan remains authoritative for feature creation, dependency resolution, recomputation, transactions, and OCCT shape validity. The current graph models the supported typed intent set; it is not yet a general-purpose arbitrary feature DAG editor.
+
 ## OCCT geometry evidence
 
 The AI apply path uses `NativeModelingSession::current_body_solids()`, which routes through RAi's existing document-body evaluator and OCCT-backed feature outputs. It does not create a parallel kernel.
@@ -78,10 +91,10 @@ Supported parsed modeling intents can create a design session and record only di
 
 ## Explicitly not complete
 
-- Build, unit-test, GUI runtime, and end-to-end verification have not been run.
+- Build, unit-test, GUI runtime, and end-to-end verification have not been run. The new dependency-graph tests are source additions only until explicitly executed.
 - A real LLM/provider integration and robust natural-language requirement extraction are not implemented by these lifecycle contracts.
 - The current parser is deterministic and limited to its supported command grammar; it is not a general mechanical-design reasoning engine.
-- Requirement envelopes are not yet universally compared against measured OCCT bounds with tolerance-aware acceptance rules.
+- Requirement envelopes are not yet universally compared against measured OCCT bounds with tolerance-aware acceptance rules. The current graph performs preflight geometric plausibility checks, not final dimensional acceptance against the recomputed solid.
 - Structural/thermal/kinematic analysis, standards checking, manufacturing validation, and certified engineering sign-off are not implemented by the OCCT geometry validator.
 - Design lesson candidates do not yet have an approved persistent knowledge repository or retrieval/ranking pipeline.
 - Detailed per-Body validation metrics are returned in memory but are not yet stored as durable report artifacts.
