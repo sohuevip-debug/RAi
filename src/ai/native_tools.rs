@@ -804,17 +804,44 @@ impl NativeSketchSolidProposal {
                 if session.document.bodies.get(&body).and_then(|item| item.tip.as_ref()).is_none() {
                     return Err("Counterbore 要求目标 Body 已有实体 Tip。".into());
                 }
+                let hole_id = session.document.bodies.get(&body)
+                    .and_then(|item| item.tip.as_ref())
+                    .ok_or("Counterbore 要求当前 Body Tip 是一个 Blind Hole。")?;
+                let hole = session.document.features.get(hole_id)
+                    .ok_or("Counterbore 当前 Hole Tip 不存在。")?;
+                let (hole_plane, hole_center, hole_diameter, hole_depth) = match &hole.definition {
+                    FeatureDefinition::Hole {
+                        plane, center,
+                        diameter: crate::cad::ParameterValue::Scalar { value: diameter, unit: crate::cad::ParameterUnit::Millimeter },
+                        depth: crate::cad::ParameterValue::Scalar { value: depth, unit: crate::cad::ParameterUnit::Millimeter },
+                        extent: crate::cad::PocketExtent::Blind,
+                        ..
+                    } => (plane, center, *diameter, *depth),
+                    _ => return Err("Counterbore 必须直接关联当前 Body Tip 上的 Blind Hole。".into()),
+                };
                 let FeatureDefinition::Sketch { sketch } = &node.definition else { unreachable!() };
                 if sketch.entities.len() != 1 {
                     return Err("Counterbore 草图必须且只能包含一个圆。".into());
                 }
-                match &sketch.entities[0].geometry {
-                    crate::cad::SketchEntityGeometry::Circle { radius, .. } => match radius {
-                        crate::cad::ParameterValue::Scalar { value, unit: crate::cad::ParameterUnit::Millimeter }
-                            if value.is_finite() && *value > 0.0 => {},
-                        _ => return Err("Counterbore 圆半径必须是正毫米数值。".into()),
-                    },
+                let (center, radius_mm) = match &sketch.entities[0].geometry {
+                    crate::cad::SketchEntityGeometry::Circle {
+                        center,
+                        radius: crate::cad::ParameterValue::Scalar {
+                            value, unit: crate::cad::ParameterUnit::Millimeter
+                        },
+                    } if value.is_finite() && *value > 0.0 => (*center, *value),
+                    crate::cad::SketchEntityGeometry::Circle { .. } =>
+                        return Err("Counterbore 圆半径必须是正毫米数值。".into()),
                     _ => return Err("Counterbore 草图必须是单圆轮廓。".into()),
+                };
+                if sketch.plane != *hole_plane || center != *hole_center {
+                    return Err("Counterbore 圆必须与关联 Hole 使用完全相同的草图平面和中心。".into());
+                }
+                if radius_mm * 2.0 <= hole_diameter + 1.0e-9 {
+                    return Err("Counterbore 直径必须大于关联 Hole 的底孔直径。".into());
+                }
+                if value >= hole_depth - 1.0e-9 {
+                    return Err("Counterbore 深度必须小于关联 Blind Hole 的深度。".into());
                 }
             }
             _ => return Err(format!("不支持的 Sketch 实体特征：{operation}")),
@@ -848,20 +875,23 @@ impl NativeSketchSolidProposal {
             "revolve" => { session.create_revolve_from_sketch_feature(&body, &sketch, self.axis.clone().ok_or("Revolve 轴缺失。")?, self.distance_or_angle)?; }
             "pocket" => { session.create_pocket_from_sketch_feature(&body, &sketch, self.distance_or_angle, self.pocket_extent.ok_or("Pocket extent 缺失。")?, None)?; }
             "counterbore" => {
-                let (plane, center, diameter_mm) = {
+                let hole_id = session.document.bodies.get(&body)
+                    .and_then(|item| item.tip.clone())
+                    .ok_or("Counterbore 当前 Body Tip 缺失。")?;
+                let diameter_mm = {
                     let node = session.document.features.get(&sketch).ok_or("Counterbore 草图特征不存在。")?;
                     let FeatureDefinition::Sketch { sketch: definition } = &node.definition else {
                         return Err("Counterbore 输入必须是 Sketch 特征。".into());
                     };
-                    let crate::cad::SketchEntityGeometry::Circle { center, radius } = &definition.entities[0].geometry else {
+                    let crate::cad::SketchEntityGeometry::Circle { radius, .. } = &definition.entities[0].geometry else {
                         return Err("Counterbore 输入必须是单圆草图。".into());
                     };
                     let crate::cad::ParameterValue::Scalar { value: radius_mm, unit: crate::cad::ParameterUnit::Millimeter } = radius else {
                         return Err("Counterbore 圆半径必须是毫米数值。".into());
                     };
-                    (definition.plane.clone(), *center, *radius_mm * 2.0)
+                    *radius_mm * 2.0
                 };
-                session.create_counterbore_on_body(&body, plane, center, diameter_mm, self.distance_or_angle)?;
+                session.create_counterbore_for_hole(&body, &hole_id, diameter_mm, self.distance_or_angle)?;
             }
             _ => return Err("实体特征操作类型无效。".into()),
         }
