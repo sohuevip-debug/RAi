@@ -1167,6 +1167,59 @@ mod tests {
     }
 
     #[test]
+    fn suppress_restore_rebinds_mixed_topology_through_exact_builder_history() {
+        let predecessor = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
+        let feature_id = FeatureId::new("fillet-suppress-source");
+        let selected = predecessor.iter_edge().next().unwrap();
+        let active_output = predecessor.fillet_edges(1.0, std::iter::once(selected)).unwrap();
+        let history: Vec<[u64; 2]> = active_output.iter_history().collect();
+        let unique_ancestor = |id: u64| {
+            let ancestors: std::collections::BTreeSet<_> = history.iter()
+                .filter_map(|[post, source]| (*post == id).then_some(*source)).collect();
+            (ancestors.len() == 1).then(|| *ancestors.iter().next().unwrap())
+        };
+        let edge = active_output.iter_edge().find(|edge| unique_ancestor(edge.id())
+            .is_some_and(|id| predecessor.iter_edge().any(|item| item.id() == id)))
+            .expect("Fillet should preserve an edge with one predecessor");
+        let face = active_output.iter_face().find(|face| unique_ancestor(face.id())
+            .is_some_and(|id| predecessor.iter_face().any(|item| item.id() == id)))
+            .expect("Fillet should preserve a face with one predecessor");
+        let vertex = active_output.iter_vertex().find(|vertex| unique_ancestor(vertex.id())
+            .is_some_and(|id| predecessor.iter_vertex().any(|item| item.id() == id)))
+            .expect("Fillet should preserve a vertex with one predecessor");
+        let references = vec![
+            capture_edge_reference(feature_id.clone(), edge).unwrap(),
+            capture_face_reference(feature_id.clone(), face).unwrap(),
+            capture_vertex_reference(feature_id.clone(), vertex).unwrap(),
+        ];
+
+        let suppressed = transfer_topology_references_to_predecessor(
+            &feature_id, &active_output, &predecessor, &references,
+        ).unwrap();
+        assert_eq!(suppressed.len(), 3);
+        let predecessor_references: Vec<_> = suppressed.into_values().collect();
+        for reference in &predecessor_references {
+            match reference.kind {
+                TopologyReferenceKind::Edge => { resolve_edge_reference(&feature_id, &predecessor, reference).unwrap(); }
+                TopologyReferenceKind::Face => { resolve_face_reference(&feature_id, &predecessor, reference).unwrap(); }
+                TopologyReferenceKind::Vertex => { resolve_vertex_reference(&feature_id, &predecessor, reference).unwrap(); }
+            }
+        }
+
+        let restored = transfer_topology_references_from_predecessor(
+            &feature_id, &predecessor, &active_output, &predecessor_references,
+        ).unwrap();
+        assert_eq!(restored.len(), 3);
+        for reference in restored.values() {
+            match reference.kind {
+                TopologyReferenceKind::Edge => { resolve_edge_reference(&feature_id, &active_output, reference).unwrap(); }
+                TopologyReferenceKind::Face => { resolve_face_reference(&feature_id, &active_output, reference).unwrap(); }
+                TopologyReferenceKind::Vertex => { resolve_vertex_reference(&feature_id, &active_output, reference).unwrap(); }
+            }
+        }
+    }
+
+    #[test]
     fn mixed_edge_face_vertex_selection_transfers_through_boolean_history() {
         let source = Solid::cube(DVec3::ZERO, DVec3::splat(10.0));
         let tool = Solid::cube(DVec3::new(5.0, 0.0, 0.0), DVec3::splat(10.0));
