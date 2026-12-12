@@ -140,8 +140,8 @@ fn feature_parameter_expressions(definition: &FeatureDefinition) -> Vec<&str> {
 
 /// Dirty only features whose named inputs changed, plus their downstream consumers.
 fn mark_parameter_affected_features(document: &mut CadDocument, before: &CadDocument) -> Result<(), String> {
-    let old_values = before.resolved_parameters()?;
-    let new_values = document.resolved_parameters()?;
+    let old_values = before.resolved_parameter_quantities()?;
+    let new_values = document.resolved_parameter_quantities()?;
     let mut changed: BTreeSet<String> = old_values.keys().chain(new_values.keys())
         .filter(|name| old_values.get(*name) != new_values.get(*name))
         .cloned().collect();
@@ -6440,7 +6440,7 @@ mod tests {
     fn parameter_edits_undo_and_redo_as_document_transactions() {
         let mut session = NativeModelingSession::new();
         session.set_parameter_expression("wall", "20 mm").unwrap();
-        assert_eq!(session.document.resolved_parameters().unwrap()["wall"].value, 20.0);
+        assert_eq!(session.document.resolved_parameter_quantities().unwrap()["wall"].value, 20.0);
         assert!(session.undo_bodies().unwrap().is_none());
         assert!(!session.document.parameters.contains_key("wall"));
         assert!(session.redo_bodies().unwrap().is_none());
