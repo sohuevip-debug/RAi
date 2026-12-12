@@ -1158,11 +1158,22 @@ impl NativeModelingSession {
         let before = self.document.clone();
         let cache_before = self.output_cache.borrow().clone();
         let result = (|| {
+            let mut impacted_features = BTreeSet::new();
             for (feature_id, definition) in &changes {
                 self.document.features.get_mut(feature_id)
                     .ok_or_else(|| format!("找不到待编辑特征：{}", feature_id.0))?
                     .definition = definition.clone();
-                self.document.mark_dirty_from(feature_id).map_err(|error| error.to_string())?;
+                impacted_features.extend(self.document.mark_dirty_from(feature_id).map_err(|error| error.to_string())?);
+            }
+            let chained_history_features: Vec<_> = impacted_features.iter().filter(|id| {
+                self.document.topology_reference_bindings_for_source(id)
+                    .iter().any(|(owner, _)| owner != *id)
+            }).filter(|id| history_edits.first() != Some(*id)).map(|id| id.0.clone()).collect();
+            if !chained_history_features.is_empty() {
+                return Err(format!(
+                    "本次修改还会改变下游特征 {:?} 的拓扑输出；多级历史链尚未支持，已拒绝提交。",
+                    chained_history_features
+                ));
             }
             self.document.revision = self.document.revision.saturating_add(1);
             self.document.validate().map_err(|error| error.to_string())?;
