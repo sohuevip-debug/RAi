@@ -7,13 +7,14 @@ use crate::cad::NativeModelingSession;
 
 use super::{
     NativeAgentBrief, NativeCadContextSnapshot, NativeFeatureEditBatch,
-    NativeValidationReport, validate_native_document,
+    NativeSketchConstraintProposal, NativeValidationReport, validate_native_document,
 };
 
 /// Stable tool identifiers exposed to an LLM/provider adapter.
 pub const NATIVE_AGENT_TOOL_NAMES: &[&str] = &[
     "inspect_native_model",
     "propose_feature_parameter_batch",
+    "propose_sketch_constraint",
     "propose_native_modeling_plan",
     "validate_native_document",
 ];
@@ -24,6 +25,7 @@ pub fn native_agent_tool_schema(name: &str) -> Option<&'static str> {
     match name {
         "inspect_native_model" => Some(r#"{"type":"object","properties":{},"required":[],"additionalProperties":false}"#),
         "propose_feature_parameter_batch" => Some(r#"{"type":"object","properties":{"changes":{"type":"array","minItems":1,"items":{"type":"object","properties":{"feature_id":{"type":"string","minLength":1},"field":{"type":"string","enum":["distance","angle","depth","spacing","radius","thickness"]},"expression":{"type":"string","minLength":1}},"required":["feature_id","field","expression"],"additionalProperties":false}}},"required":["changes"],"additionalProperties":false}"#),
+        "propose_sketch_constraint" => Some(r#"{"type":"object","properties":{"feature_id":{"type":"string","minLength":1},"constraint_id":{"type":"string","minLength":1},"kind":{"type":"string","enum":["coincident","horizontal","vertical","distance","radius","diameter","angle","parallel","perpendicular","equal","tangent","concentric","fixed"]},"entities":{"type":"array","minItems":1,"maxItems":2,"items":{"type":"string","minLength":1}},"value":{"type":"number"},"unit":{"type":"string","enum":["mm","cm","m","deg","rad"]}},"required":["feature_id","constraint_id","kind","entities"],"additionalProperties":false}"#),
         "propose_native_modeling_plan" => Some(r#"{"type":"object","properties":{"request_text":{"type":"string","minLength":1}},"required":["request_text"],"additionalProperties":false}"#),
         "validate_native_document" => Some(r#"{"type":"object","properties":{},"additionalProperties":false}"#),
         _ => None,
@@ -36,6 +38,7 @@ pub enum NativeAgentToolRequest {
     InspectNativeModel,
     ProposeFeatureParameterBatch { changes: Vec<(String, String, String)> },
     ProposeNativeModelingPlan { request_text: String },
+    ProposeSketchConstraint { feature_id: String, constraint_id: String, kind: String, entities: Vec<String>, value: Option<f64>, unit: Option<String> },
     ValidateNativeDocument,
 }
 
@@ -48,6 +51,7 @@ pub enum NativeAgentToolResponse {
         snapshot: NativeCadContextSnapshot,
     },
     FeatureBatchProposal(NativeFeatureEditBatch),
+    SketchConstraintProposal(NativeSketchConstraintProposal),
     ModelingPlanProposal { plan: super::FeaturePlan, graph: super::NativePlanGraph },
     Validation(NativeValidationReport),
 }
@@ -90,6 +94,17 @@ impl NativeAgentToolResponse {
                 "requires_user_approval": true,
                 "approved": proposal.is_approved(),
                 "applied": false,
+            }),
+            Self::SketchConstraintProposal(proposal) => serde_json::json!({
+                "kind": "native_sketch_constraint_proposal",
+                "document_id": proposal.document_id,
+                "expected_revision": proposal.expected_revision,
+                "feature_id": proposal.feature_id,
+                "constraint_id": proposal.constraint_id,
+                "solver": format!("{:?}", proposal.solve_report),
+                "requires_user_approval": true,
+                "approved": proposal.is_approved(),
+                "applied": false
             }),
             Self::ModelingPlanProposal { plan, graph } => serde_json::json!({
                 "kind": "native_modeling_plan_proposal",
@@ -149,6 +164,50 @@ pub fn parse_native_agent_tool_call(
             } else {
                 Ok(NativeAgentToolRequest::ValidateNativeDocument)
             }
+        }
+        "propose_sketch_constraint" => {
+            let allowed = ["feature_id", "constraint_id", "kind", "entities", "value", "unit"];
+            if object.keys().any(|key| !allowed.contains(&key.as_str()))
+                || !["feature_id", "constraint_id", "kind", "entities"].iter().all(|key| object.contains_key(*key)) {
+                return Err("草图约束工具字段不合法；必须包含 feature_id、constraint_id、kind、entities。".into());
+            }
+            let string_field = |key: &str| -> Result<String, String> {
+                object.get(key).and_then(serde_json::Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
+                    .map(str::to_string)
+                    .ok_or_else(|| format!("{key} 必须是非空字符串。"))
+            };
+            let feature_id = string_field("feature_id")?;
+            let constraint_id = string_field("constraint_id")?;
+            let kind = string_field("kind")?;
+            let entities = object["entities"].as_array()
+                .ok_or_else(|| "entities 必须是字符串数组。".to_string())?
+                .iter().map(|item| item.as_str().filter(|value| !value.trim().is_empty())
+                    .map(str::to_string).ok_or_else(|| "entities 中的每项都必须是非空字符串。".to_string()))
+                .collect::<Result<Vec<_>, _>>()?;
+            if entities.is_empty() || entities.len() > 2 {
+                return Err("entities 必须包含 1 或 2 个实体 ID。".into());
+            }
+            if !matches!(kind.as_str(), "coincident"|"horizontal"|"vertical"|"distance"|"radius"|"diameter"|"angle"|"parallel"|"perpendicular"|"equal"|"tangent"|"concentric"|"fixed") {
+                return Err(format!("不支持的草图约束类型：{kind}"));
+            }
+            let value = object.get("value").map(|value| value.as_f64()
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| "value 必须是有限数值。".to_string())).transpose()?;
+            let unit = object.get("unit").map(|value| value.as_str()
+                .map(str::to_string).ok_or_else(|| "unit 必须是字符串。".to_string())).transpose()?;
+            let dimensional = matches!(kind.as_str(), "distance"|"radius"|"diameter"|"angle");
+            if dimensional != value.is_some() || dimensional != unit.is_some() {
+                return Err("Distance/Radius/Diameter/Angle 必须同时提供 value 和 unit；其他约束不得提供。".into());
+            }
+            if let Some(unit) = &unit {
+                let valid = if kind == "angle" { matches!(unit.as_str(), "deg"|"rad") }
+                    else { matches!(unit.as_str(), "mm"|"cm"|"m") };
+                if !valid { return Err(format!("约束类型 {kind} 不允许单位 {unit}。")); }
+            }
+            Ok(NativeAgentToolRequest::ProposeSketchConstraint {
+                feature_id, constraint_id, kind, entities, value, unit
+            })
         }
         "propose_native_modeling_plan" => {
             if object.len() != 1 || !object.contains_key("request_text") {
@@ -216,6 +275,41 @@ pub fn dispatch_native_agent_tool(
             let snapshot = NativeCadContextSnapshot::capture(session)?;
             let proposal = NativeFeatureEditBatch::new(&snapshot, changes)?;
             Ok(NativeAgentToolResponse::FeatureBatchProposal(proposal))
+        }
+        NativeAgentToolRequest::ProposeSketchConstraint { feature_id, constraint_id, kind, entities, value, unit } => {
+            use crate::cad::feature::{ParameterUnit, ParameterValue};
+            use crate::cad::sketch::{SketchConstraint, SketchConstraintKind};
+            let kind = match kind.as_str() {
+                "coincident" => SketchConstraintKind::Coincident,
+                "horizontal" => SketchConstraintKind::Horizontal,
+                "vertical" => SketchConstraintKind::Vertical,
+                "distance" => SketchConstraintKind::Distance,
+                "radius" => SketchConstraintKind::Radius,
+                "diameter" => SketchConstraintKind::Diameter,
+                "angle" => SketchConstraintKind::Angle,
+                "parallel" => SketchConstraintKind::Parallel,
+                "perpendicular" => SketchConstraintKind::Perpendicular,
+                "equal" => SketchConstraintKind::Equal,
+                "tangent" => SketchConstraintKind::Tangent,
+                "concentric" => SketchConstraintKind::Concentric,
+                "fixed" => SketchConstraintKind::Fixed,
+                _ => return Err(format!("不支持的草图约束类型：{kind}")),
+            };
+            let value = match (value, unit.as_deref()) {
+                (Some(value), Some("mm")) => Some(ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }),
+                (Some(value), Some("cm")) => Some(ParameterValue::Scalar { value, unit: ParameterUnit::Centimeter }),
+                (Some(value), Some("m")) => Some(ParameterValue::Scalar { value, unit: ParameterUnit::Meter }),
+                (Some(value), Some("deg")) => Some(ParameterValue::Scalar { value, unit: ParameterUnit::Degree }),
+                (Some(value), Some("rad")) => Some(ParameterValue::Scalar { value, unit: ParameterUnit::Radian }),
+                (None, None) => None,
+                _ => return Err("草图约束尺寸值与单位不匹配。".into()),
+            };
+            let proposal = NativeSketchConstraintProposal::new(
+                session,
+                feature_id,
+                SketchConstraint { id: constraint_id, kind, entities, value },
+            )?;
+            Ok(NativeAgentToolResponse::SketchConstraintProposal(proposal))
         }
         NativeAgentToolRequest::ProposeNativeModelingPlan { request_text } => {
             let plan = super::plan_from_text_with_selection(&request_text, &[])
@@ -379,7 +473,7 @@ mod tests {
 
     #[test]
     fn tool_catalog_is_closed_and_schemas_reject_unknown_fields() {
-        assert_eq!(NATIVE_AGENT_TOOL_NAMES.len(), 4);
+        assert_eq!(NATIVE_AGENT_TOOL_NAMES.len(), 5);
         for name in NATIVE_AGENT_TOOL_NAMES {
             assert!(native_agent_tool_schema(name).is_some());
         }
@@ -393,6 +487,11 @@ mod tests {
         ).unwrap();
         assert_eq!(plan_schema["required"], serde_json::json!(["request_text"]));
         assert_eq!(plan_schema["additionalProperties"], false);
+        let sketch_schema: serde_json::Value = serde_json::from_str(
+            native_agent_tool_schema("propose_sketch_constraint").unwrap()
+        ).unwrap();
+        assert_eq!(sketch_schema["additionalProperties"], false);
+        assert_eq!(sketch_schema["required"], serde_json::json!(["feature_id","constraint_id","kind","entities"]));
         let schema: serde_json::Value = serde_json::from_str(
             native_agent_tool_schema("propose_feature_parameter_batch").unwrap()
         ).unwrap();
