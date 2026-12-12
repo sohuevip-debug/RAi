@@ -1360,7 +1360,7 @@ impl NativeModelingSession {
             FeatureDefinition::Hole {
                 target, plane, center,
                 diameter: ParameterValue::Scalar { value: diameter_mm, unit: ParameterUnit::Millimeter },
-                depth: ParameterValue::Scalar { value: depth_mm.max(1.0), unit: ParameterUnit::Millimeter },
+                depth: ParameterValue::Scalar { value: if extent == PocketExtent::UpToFace { 1.0 } else { depth_mm }, unit: ParameterUnit::Millimeter },
                 extent, termination_face,
             },
         )
