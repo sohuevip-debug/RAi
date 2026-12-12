@@ -574,15 +574,16 @@ impl CadDocument {
     /// replacements or invalid resulting references leave the original untouched.
     /// Collect all persistent topology selections currently sourced from one feature.
     /// The result is deterministic and contains each stored selection exactly once.
-    pub fn topology_references_for_source(
+    pub fn topology_reference_bindings_for_source(
         &self,
         source_feature: &FeatureId,
-    ) -> Vec<super::feature::TopologyReference> {
-        let mut references = BTreeMap::new();
+    ) -> Vec<(FeatureId, super::feature::TopologyReference)> {
+        let mut bindings = BTreeMap::new();
         for node in self.features.values() {
             let mut collect = |reference: &super::feature::TopologyReference| {
                 if &reference.source_feature == source_feature {
-                    references.entry(reference.persistent_name.clone()).or_insert_with(|| reference.clone());
+                    bindings.entry((node.id.clone(), reference.persistent_name.clone()))
+                        .or_insert_with(|| reference.clone());
                 }
             };
             match &node.definition {
@@ -593,6 +594,18 @@ impl CadDocument {
                 FeatureDefinition::Shell { faces, .. } => faces.iter().for_each(&mut collect),
                 _ => {}
             }
+        }
+        bindings.into_iter().map(|((owner, _), reference)| (owner, reference)).collect()
+    }
+
+    /// Collect each distinct persistent selection once, without losing its owning feature.
+    pub fn topology_references_for_source(
+        &self,
+        source_feature: &FeatureId,
+    ) -> Vec<super::feature::TopologyReference> {
+        let mut references = BTreeMap::new();
+        for (_, reference) in self.topology_reference_bindings_for_source(source_feature) {
+            references.entry(reference.persistent_name.clone()).or_insert(reference);
         }
         references.into_values().collect()
     }
