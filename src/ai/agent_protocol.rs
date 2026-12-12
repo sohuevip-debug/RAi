@@ -1213,6 +1213,27 @@ mod tests {
     }
 
     #[test]
+    fn hole_tool_schema_and_parser_require_explicit_extent() {
+        let schema: serde_json::Value = serde_json::from_str(
+            native_agent_tool_schema("propose_sketch_solid_feature").unwrap()
+        ).unwrap();
+        assert!(schema["properties"]["operation"]["enum"].as_array().unwrap()
+            .iter().any(|value| value == "hole"));
+        let request = parse_native_agent_tool_call(
+            "propose_sketch_solid_feature",
+            r#"{"body_id":"body-main","sketch_feature_id":"hole-circle","operation":"hole","value":8.0,"symmetric":false,"axis_origin":null,"axis_direction":null,"local_axis_origin":null,"local_axis_direction":null,"pocket_extent":"blind"}"#,
+        ).unwrap();
+        assert!(matches!(request, NativeAgentToolRequest::ProposeSketchSolidFeature {
+            operation, value: 8.0, symmetric: false, axis: None,
+            pocket_extent: Some(crate::cad::PocketExtent::Blind), ..
+        } if operation == "hole"));
+        assert!(parse_native_agent_tool_call(
+            "propose_sketch_solid_feature",
+            r#"{"body_id":"body-main","sketch_feature_id":"hole-circle","operation":"hole","value":8.0,"symmetric":false,"axis_origin":null,"axis_direction":null,"local_axis_origin":null,"local_axis_direction":null,"pocket_extent":null}"#,
+        ).is_err());
+    }
+
+    #[test]
     fn countersink_tool_schema_and_parser_accept_conical_hole_parameters() {
         let schema: serde_json::Value = serde_json::from_str(
             native_agent_tool_schema("propose_sketch_solid_feature").unwrap()
