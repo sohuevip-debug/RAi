@@ -45,7 +45,7 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 sha2 = "0.10"
 
 [patch.crates-io]
-cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "852e936482ebdb5f4833ff0d6b67dce9cec9818a" }
+cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "69fe38242c85c2953a687e637a2c3784d09fcef0" }
 
 [profile.release]
 opt-level = 3
