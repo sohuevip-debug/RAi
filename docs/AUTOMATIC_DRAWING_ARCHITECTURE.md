@@ -178,3 +178,40 @@ parameter interval before returning poles and knots. This uses OCCT knot
 insertion/segmentation, not approximation. Periodic NURBS are currently rejected by the DXF writer until a standards-safe
 lossless periodic knot/control-net encoding is implemented; no silent polyline
 fallback is allowed.
+
+
+## Multi-sheet layout and topology-backed dimensions (landed)
+
+The drawing planner now has a deterministic sheet-layout stage in
+`src/drawing/layout.rs`. It places up to six views per sheet in a 3×2 grid,
+chooses a rational scale that respects the sheet cell and minimum scale,
+supports A4–A0 portrait/landscape policies, and rejects stale/missing
+projections, capacity overflow, and views that cannot fit. NURBS bounds use
+the conservative control-point hull; the planner does not tessellate curves.
+
+`src/drawing/dimensions.rs` adds a topology-backed planning entry point:
+`plan_projection_layout_with_cache` (or `plan_projection_layout_with_solids`).
+It requires the live native document ID/revision to match the drawing, requires
+the referenced feature to exist and be recomputed/not suppressed, and resolves
+vertex references through RAi's unique geometric fingerprints against the
+feature's current OCCT solid. Linear dimensions are measured from the exact
+3D vertex coordinates; ordinate dimensions use the signed coordinate along
+the selected view's horizontal axis. Values are formatted in drawing units,
+and exact projected witness points are retained in the plan.
+
+The first resolved dimension slice intentionally supports linear and ordinate
+dimensions with vertex references. Radius, diameter, angle, and hole-callout
+intents remain hard errors until cadrum exposes the required exact analytic
+curve/surface descriptors and the planner can prove their topology. Ambiguous
+or stale references never become guessed dimensions.
+
+`write_sheet_dxf` now exports multiple exact views, native aligned DIMENSION
+entities, a printable frame, a structured title block, and notes. It checks
+that every authored dimension has a matching resolved plan item, checks the
+dimension's view/sheet binding, and refuses to export notes that would exceed
+the reserved note area. It does not silently drop a requested annotation.
+
+This is a substantial first engineering-drawing delivery path, not yet the
+production release gate. Remaining work includes analytic radius/diameter and
+angle recognition, hole callouts, text/leader collision routing, ISO/ASME
+dimension-style tables, PDF/SVG renderers, and UI approval/regeneration.
