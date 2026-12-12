@@ -36,11 +36,21 @@ fn segment_hits_rect(a:[f64;2],b:[f64;2],r:[f64;4])->bool{
  let q=[[r[0],r[1]],[r[2],r[1]],[r[2],r[3]],[r[0],r[3]]];
  (0..4).any(|i|segments_intersect(a,b,q[i],q[(i+1)%4]))
 }
-fn dimension_segments(d:&super::PlannedDimension)->[[[f64;2];2];3]{
+fn dimension_segments(d:&super::PlannedDimension)->Vec<[[f64;2];2]>{
+ if let Some(arc)=&d.angle_geometry {
+  let mut segments=Vec::with_capacity(24);
+  let mut previous=[arc.center_mm[0]+arc.radius_mm*arc.start_angle_rad.cos(),arc.center_mm[1]+arc.radius_mm*arc.start_angle_rad.sin()];
+  for i in 1..=24 {
+   let angle=arc.start_angle_rad+arc.sweep_rad*i as f64/24.0;
+   let next=[arc.center_mm[0]+arc.radius_mm*angle.cos(),arc.center_mm[1]+arc.radius_mm*angle.sin()];
+   segments.push([previous,next]);previous=next;
+  }
+  return segments;
+ }
  let [a,b]=d.witness_points_mm;let mid=[(a[0]+b[0])*0.5,(a[1]+b[1])*0.5];
  let offset=[d.anchor_mm[0]-mid[0],d.anchor_mm[1]-mid[1]];
  let p0=[a[0]+offset[0],a[1]+offset[1]];let p1=[b[0]+offset[0],b[1]+offset[1]];
- [[a,p0],[b,p1],[p0,p1]]
+ vec![[a,p0],[b,p1],[p0,p1]]
 }
 fn note_label_rect(y:f64,width:f64)->[f64;4]{[12.0,y-1.25,12.0+width,y+1.25]}
 
@@ -97,9 +107,11 @@ pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proj
         if intent.view_id!=d.view_id||intent.kind!=d.kind||view.sheet_number!=d.sheet_number{
             out.push(issue(DrawingProblemCode::UnresolvedTopologyReference,Some(&d.dimension_id),"planned dimension does not match its authored intent or view placement"));
         }
-        if d.kind == super::DimensionKind::Angle {
-            out.push(issue(DrawingProblemCode::UnsupportedProjection,Some(&d.dimension_id),
-                "angle dimensions cannot pass release audit until exact angular geometry and renderer support are available"));
+        if d.kind == super::DimensionKind::Angle && d.angle_geometry.is_none() {
+            out.push(issue(DrawingProblemCode::UnsupportedProjection,Some(&d.dimension_id),"angle dimension has no exact resolved arc geometry"));
+        }
+        if d.kind != super::DimensionKind::Angle && d.angle_geometry.is_some() {
+            out.push(issue(DrawingProblemCode::UnsupportedProjection,Some(&d.dimension_id),"non-angular dimension unexpectedly contains angular arc geometry"));
         }
         if !d.value_mm.is_finite()||d.formatted_text.trim().is_empty()||d.basis.trim().is_empty(){
             out.push(issue(DrawingProblemCode::UnsupportedProjection,Some(&d.dimension_id),"dimension value, formatted text, or measurement basis is invalid"));
@@ -111,6 +123,16 @@ pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proj
             ||!finite_point(d.anchor_mm)
             ||d.anchor_mm[0]<10.0||d.anchor_mm[0]>s.width_mm-10.0||d.anchor_mm[1]<10.0||d.anchor_mm[1]>s.height_mm-10.0;
         if invalid{out.push(issue(DrawingProblemCode.LayoutOverflow,Some(&d.dimension_id),"dimension witness or anchor lies outside printable sheet"));continue;}
+        if let Some(arc)=&d.angle_geometry {
+            if !arc.center_mm.iter().all(|v|v.is_finite())||!arc.start_angle_rad.is_finite()
+                ||!arc.sweep_rad.is_finite()||arc.sweep_rad<=0.0||arc.sweep_rad>std::f64::consts::PI+EPS
+                ||!arc.radius_mm.is_finite()||arc.radius_mm<=0.0
+                ||arc.center_mm[0]-arc.radius_mm<10.0||arc.center_mm[0]+arc.radius_mm>s.width_mm-10.0
+                ||arc.center_mm[1]-arc.radius_mm<10.0||arc.center_mm[1]+arc.radius_mm>s.height_mm-10.0 {
+                out.push(issue(DrawingProblemCode::LayoutOverflow,Some(&d.dimension_id),"angular arc geometry is invalid or exceeds printable sheet bounds"));
+                continue;
+            }
+        }
         let width=(d.formatted_text.chars().count().max(1) as f64*1.5).max(4.0);
         let cx=d.anchor_mm[0];let cy=d.anchor_mm[1];
         let label=[cx-width/2.0,cy-1.5,cx+width/2.0,cy+1.5];labels.entry(d.sheet_number).or_default().push((d.dimension_id.clone(),label));
