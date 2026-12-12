@@ -323,3 +323,19 @@ ordering; it no longer reverses the full candidate list and accidentally prefers
 largest offsets. The renderer-independent audit still checks label overlap and sheet
 bounds; a future audit pass should independently verify leader crossings for plans
 loaded from external serialized sources.
+
+
+## Audit hardening (landed)
+
+The release audit now rejects non-finite dimension anchor coordinates explicitly.
+This matters because comparisons against NaN are false and a bounds-only check
+could otherwise let a malformed annotation through. The audit also checks the
+reserved note-band rectangle independently of the title block, matching the
+planner's placement constraints. Focused regression coverage verifies that
+NaN and infinity are not accepted as valid annotation points.
+
+The audit remains intentionally conservative: it validates serialized plans
+without claiming to reconstruct OCCT leader topology. Candidate leader crossing
+checks run during in-process planning; externally supplied plans still need an
+independent segment-level audit before they can be treated as fully release
+audited.
