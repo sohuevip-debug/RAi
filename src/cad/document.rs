@@ -572,6 +572,31 @@ impl CadDocument {
     /// Rebind every downstream persistent topology selection using one completed
     /// OCCT history transfer. The document update is atomic: missing/ambiguous
     /// replacements or invalid resulting references leave the original untouched.
+    /// Collect all persistent topology selections currently sourced from one feature.
+    /// The result is deterministic and contains each stored selection exactly once.
+    pub fn topology_references_for_source(
+        &self,
+        source_feature: &FeatureId,
+    ) -> Vec<super::feature::TopologyReference> {
+        let mut references = BTreeMap::new();
+        for node in self.features.values() {
+            let mut collect = |reference: &super::feature::TopologyReference| {
+                if &reference.source_feature == source_feature {
+                    references.entry(reference.persistent_name.clone()).or_insert_with(|| reference.clone());
+                }
+            };
+            match &node.definition {
+                FeatureDefinition::Hole { termination_face: Some(face), .. }
+                | FeatureDefinition::Pocket { termination_face: Some(face), .. } => collect(face),
+                FeatureDefinition::Fillet { edges, .. } | FeatureDefinition::Chamfer { edges, .. } =>
+                    edges.iter().for_each(&mut collect),
+                FeatureDefinition::Shell { faces, .. } => faces.iter().for_each(&mut collect),
+                _ => {}
+            }
+        }
+        references.into_values().collect()
+    }
+
     pub fn remap_topology_references(
         &mut self,
         source_feature: &FeatureId,
