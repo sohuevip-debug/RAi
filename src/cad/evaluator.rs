@@ -379,6 +379,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
         document: &CadDocument,
         cache: &mut FeatureOutputCache,
         changed_features: Option<&[FeatureId]>,
+        stop_after: Option<&FeatureId>,
     ) -> Result<BTreeMap<BodyId, Solid>, String> {
         let plan = document.recompute_plan().map_err(|error| error.to_string())?;
         // A changed-root scope identifies the only features that must be
@@ -389,6 +390,8 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                 .map(|scope| scope.ordered_features.into_iter().collect())
                 .map_err(|error| error.to_string()))
             .transpose()?;
+        let prior_entries = cache.entries.clone();
+        let mut stopped_early = false;
         let mut outputs = HashMap::with_capacity(plan.ordered_features.len());
         let mut dependency_fingerprints = HashMap::with_capacity(plan.ordered_features.len());
         let mut next_entries = HashMap::with_capacity(plan.ordered_features.len());
@@ -478,7 +481,21 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                     output: output.clone(),
                 });
             }
-            outputs.insert(feature_id, output);
+            outputs.insert(feature_id.clone(), output);
+            if stop_after == Some(&feature_id) {
+                stopped_early = true;
+                break;
+            }
+        }
+
+        if stopped_early {
+            for (id, entry) in prior_entries {
+                next_entries.entry(id).or_insert(entry);
+            }
+            cache.entries = next_entries;
+            cache.last_hits = cache_hits;
+            cache.last_misses = cache_misses;
+            return Ok(BTreeMap::new());
         }
 
         let mut body_solids = BTreeMap::new();
@@ -674,7 +691,7 @@ pub fn recompute_document_bodies_with_cache(
         resolve_feature_parameters(&mut feature.definition, &parameters)?;
     }
     let kernel = CadrumKernel;
-    FeatureEvaluatorRegistry::new(&kernel).evaluate_document_bodies(&resolved, cache, None)
+    FeatureEvaluatorRegistry::new(&kernel).evaluate_document_bodies(&resolved, cache, None, None)
 }
 
 /// Incrementally recompute the dependency closure of one or more changed
@@ -713,7 +730,32 @@ pub fn recompute_document_bodies_from_changes_with_cache(
     }
     let kernel = CadrumKernel;
     FeatureEvaluatorRegistry::new(&kernel)
-        .evaluate_document_bodies(&resolved, cache, Some(&scope.changed_features))
+        .evaluate_document_bodies(&resolved, cache, Some(&scope.changed_features), None)
+}
+
+/// Recompute prerequisites and one target feature only. Downstream cache entries
+/// are retained with their old fingerprints so a subsequent full pass will
+/// invalidate them against the target's new output. Used for OCCT history transfer.
+pub fn recompute_feature_output_with_cache(
+    document: &CadDocument,
+    feature_id: &FeatureId,
+    cache: &mut FeatureOutputCache,
+) -> Result<FeatureOutput, String> {
+    document.validate().map_err(|error| error.to_string())?;
+    if !document.features.contains_key(feature_id) {
+        return Err(format!("Feature '{}' does not exist.", feature_id.0));
+    }
+    let mut resolved = document.clone();
+    let parameters = document.resolved_parameter_quantities()?;
+    for feature in resolved.features.values_mut() {
+        resolve_feature_parameters(&mut feature.definition, &parameters)?;
+    }
+    let kernel = CadrumKernel;
+    FeatureEvaluatorRegistry::new(&kernel).evaluate_document_bodies(
+        &resolved, cache, Some(std::slice::from_ref(feature_id)), Some(feature_id),
+    )?;
+    cache.get(feature_id).cloned()
+        .ok_or_else(|| format!("Feature '{}' produced no cached output.", feature_id.0))
 }
 
 fn resolve_parameter(value: &mut ParameterValue, unit: ParameterUnit, expected: super::expression::Dimension, values: &BTreeMap<String, super::expression::ExpressionQuantity>, label: &str) -> Result<(), String> {
