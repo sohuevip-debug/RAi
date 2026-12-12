@@ -1,5 +1,10 @@
 //! Provider-neutral, deterministic AI-planning contracts for RAi.
 mod planner;
 mod request;
+pub mod design;
+pub use design::{
+    DesignLessonCandidate, DesignReview, DesignSession, DesignSessionStatus, EngineeringInterface,
+    EngineeringRequirements, Envelope, DesignLoad, LessonDecision, RequirementUnit, ValidationEvidence,
+};
 pub use planner::{FeaturePlan, PlanError, plan_from_text};
 pub use request::{LengthUnit, LoftSectionParameters, ModelingIntent, ModelingRequest};
