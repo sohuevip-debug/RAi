@@ -302,6 +302,103 @@ impl NativeModelingSession {
         }
     }
 
+    /// Apply multiple feature-dimension expressions as one native transaction and one OCCT recompute.
+    /// All edits share a single document revision and undo entry; any validation/recompute failure
+    /// restores the exact pre-edit document and leaves the redo history intact.
+    pub fn set_feature_parameter_expressions_batch_and_recompute(
+        &mut self,
+        changes: Vec<(FeatureId, String, String)>,
+    ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
+        if changes.is_empty() {
+            return Err("批量特征参数修改不能为空。".into());
+        }
+        let mut unique = BTreeSet::new();
+        for (feature_id, field, expression) in &changes {
+            if !unique.insert((feature_id.clone(), field.clone())) {
+                return Err(format!("批量事务重复修改特征参数：{} / {}", feature_id.0, field));
+            }
+            if expression.trim().is_empty() {
+                return Err(format!("特征 '{}' 的参数表达式不能为空。", feature_id.0));
+            }
+            let node = self.document.features.get(feature_id)
+                .ok_or_else(|| format!("特征 '{}' 不存在。", feature_id.0))?;
+            let supported = matches!(
+                (&node.definition, field.as_str()),
+                (FeatureDefinition::Extrude { .. }, "distance")
+                | (FeatureDefinition::Revolve { .. }, "angle")
+                | (FeatureDefinition::Pocket { .. }, "depth")
+                | (FeatureDefinition::LinearPocketPattern { .. }, "depth" | "spacing")
+                | (FeatureDefinition::CircularPocketPattern { .. }, "depth")
+                | (FeatureDefinition::Fillet { .. }, "radius")
+                | (FeatureDefinition::Chamfer { .. }, "distance")
+                | (FeatureDefinition::Shell { .. }, "thickness")
+            );
+            if !supported {
+                return Err(format!("特征 '{}' 不支持参数字段 '{}'.", feature_id.0, field));
+            }
+        }
+
+        let before = self.document.clone();
+        let redo_before = self.redo.clone();
+        let result = (|| {
+            let mut affected = BTreeSet::new();
+            for (feature_id, field, expression) in &changes {
+                let node = self.document.features.get_mut(feature_id)
+                    .ok_or_else(|| format!("特征 '{}' 不存在。", feature_id.0))?;
+                let value = match (&mut node.definition, field.as_str()) {
+                    (FeatureDefinition::Extrude { distance, .. }, "distance") => distance,
+                    (FeatureDefinition::Revolve { angle, .. }, "angle") => angle,
+                    (FeatureDefinition::Pocket { depth, .. }, "depth")
+                    | (FeatureDefinition::LinearPocketPattern { depth, .. }, "depth")
+                    | (FeatureDefinition::CircularPocketPattern { depth, .. }, "depth") => depth,
+                    (FeatureDefinition::LinearPocketPattern { spacing, .. }, "spacing") => spacing,
+                    (FeatureDefinition::Fillet { radius, .. }, "radius") => radius,
+                    (FeatureDefinition::Chamfer { distance, .. }, "distance") => distance,
+                    (FeatureDefinition::Shell { thickness, .. }, "thickness") => thickness,
+                    _ => unreachable!("validated feature parameter target"),
+                };
+                *value = ParameterValue::Expression(expression.trim().to_string());
+                node.state = FeatureState::Dirty;
+                node.last_error = None;
+                affected.insert(feature_id.clone());
+            }
+            loop {
+                let previous = affected.len();
+                for (id, candidate) in &self.document.features {
+                    if !affected.contains(id)
+                        && candidate.definition.dependencies().iter().any(|dependency| affected.contains(dependency)) {
+                        affected.insert(id.clone());
+                    }
+                }
+                if previous == affected.len() { break; }
+            }
+            for id in affected {
+                if let Some(node) = self.document.features.get_mut(&id) {
+                    if !node.suppressed { node.state = FeatureState::Dirty; }
+                }
+            }
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            let solids = self.rebuild_current_body_solids()?;
+            self.mark_recomputed_features()?;
+            Ok(solids)
+        })();
+
+        match result {
+            Ok(solids) => {
+                self.undo.push(before);
+                self.redo.clear();
+                Ok(solids)
+            }
+            Err(error) => {
+                self.document = before;
+                self.redo = redo_before;
+                self.output_cache.borrow_mut().clear();
+                Err(format!("批量特征参数事务失败，全部修改已回滚：{error}"))
+            }
+        }
+    }
+
     /// Remove a named parameter only when no remaining expression depends on it.
     /// Remove a named parameter and atomically rebuild all dependent Bodies.
     pub fn remove_parameter_and_recompute(
