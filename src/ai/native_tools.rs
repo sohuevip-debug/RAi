@@ -2,6 +2,7 @@
 //! This is an adapter over the existing Feature Tree and NativeModelingSession APIs;
 //! it never creates geometry outside the native OCCT-backed evaluator.
 use crate::cad::{FeatureDefinition, FeatureId, NativeModelingSession, SketchConstraint, SketchDefinition};
+use crate::cad::solver::SketchSolveReport;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeBodyContext {
@@ -23,7 +24,18 @@ pub struct NativeFeatureContext {
     pub suppressed: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Full RAi-owned sketch definition plus non-mutating solver diagnostics.
+/// This lets an AI planner inspect real entities and constraints instead of
+/// inferring sketch geometry from feature names or viewport text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativeSketchContext {
+    pub feature_id: String,
+    pub sketch: SketchDefinition,
+    pub solve_report: Option<SketchSolveReport>,
+    pub solve_error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct NativeCadContextSnapshot {
     pub document_id: String,
     pub document_name: String,
@@ -31,6 +43,7 @@ pub struct NativeCadContextSnapshot {
     pub length_unit: String,
     pub bodies: Vec<NativeBodyContext>,
     pub features: Vec<NativeFeatureContext>,
+    pub sketches: Vec<NativeSketchContext>,
     pub named_parameters: Vec<(String, String)>,
 }
 
@@ -60,6 +73,19 @@ impl NativeCadContextSnapshot {
                 suppressed: feature.is_suppressed,
             }));
         }
+        let sketches = document.features.iter().filter_map(|(id, node)| {
+            let FeatureDefinition::Sketch { sketch } = &node.definition else { return None; };
+            let (solve_report, solve_error) = match crate::cad::solver::solve_sketch(sketch) {
+                Ok((_, report)) => (Some(report), None),
+                Err(error) => (None, Some(error)),
+            };
+            Some(NativeSketchContext {
+                feature_id: id.0.clone(),
+                sketch: sketch.clone(),
+                solve_report,
+                solve_error,
+            })
+        }).collect();
         Ok(Self {
             document_id: document.id.clone(),
             document_name: document.name.clone(),
@@ -67,6 +93,7 @@ impl NativeCadContextSnapshot {
             length_unit: format!("{:?}", document.length_unit),
             bodies,
             features,
+            sketches,
             named_parameters: document.parameters.iter().map(|(name, expression)| {
                 (name.clone(), expression.clone())
             }).collect(),
@@ -333,6 +360,7 @@ mod tests {
             length_unit: "Millimeter".into(),
             bodies: vec![],
             features: vec![],
+            sketches: vec![],
             named_parameters: vec![],
         };
         assert!(NativeEditProposal::new(
