@@ -834,6 +834,107 @@ impl NativeSketchSolidProposal {
 }
 
 
+/// Approval-gated native topology modifier. References must belong to the
+/// Body's current Tip and are revalidated by the OCCT-backed modeling path.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativeTopologyModifierProposal {
+    pub document_id: String,
+    pub expected_revision: u64,
+    pub body_id: String,
+    pub source_feature_id: String,
+    pub operation: String,
+    pub references: Vec<crate::cad::TopologyReference>,
+    pub value_mm: f64,
+    approved: bool,
+}
+
+impl NativeTopologyModifierProposal {
+    pub fn new(
+        session: &NativeModelingSession,
+        body_id: impl Into<String>,
+        source_feature_id: impl Into<String>,
+        operation: impl Into<String>,
+        references: Vec<crate::cad::TopologyReference>,
+        value_mm: f64,
+    ) -> Result<Self, String> {
+        let body_id = body_id.into();
+        let source_feature_id = source_feature_id.into();
+        let operation = operation.into();
+        if !value_mm.is_finite() || value_mm <= 0.0 || value_mm > 1.0e6 {
+            return Err("Fillet 半径、Chamfer 距离或 Shell 壁厚必须是有限正毫米数值，且不超过 1,000,000。".into());
+        }
+        if references.is_empty() || references.len() > 64 {
+            return Err("拓扑选择必须包含 1 至 64 个持久引用。".into());
+        }
+        let body = crate::cad::BodyId::new(body_id.clone());
+        let source = FeatureId::new(source_feature_id.clone());
+        let tip = session.document.bodies.get(&body)
+            .and_then(|item| item.tip.as_ref())
+            .ok_or_else(|| format!("Body '{}' 没有实体 Tip。", body_id))?;
+        if tip != &source {
+            return Err("拓扑引用的 source_feature 必须是目标 Body 当前 Tip。请重新 inspect。".into());
+        }
+        let expected_kind = match operation.as_str() {
+            "fillet" | "chamfer" => crate::cad::TopologyReferenceKind::Edge,
+            "shell" => crate::cad::TopologyReferenceKind::Face,
+            _ => return Err("拓扑修改操作仅支持 fillet/chamfer/shell。".into()),
+        };
+        if references.iter().any(|reference|
+            reference.source_feature != source || reference.kind != expected_kind
+                || reference.persistent_name.trim().is_empty()
+        ) {
+            return Err("拓扑引用类型或来源 Feature 与操作不匹配。".into());
+        }
+        let unique: std::collections::HashSet<_> =
+            references.iter().map(|reference| reference.persistent_name.as_str()).collect();
+        if unique.len() != references.len() {
+            return Err("拓扑引用包含重复 Token。".into());
+        }
+        // Resolve the entire selection now. Ambiguous/stale references are
+        // rejected before a proposal can be presented for approval.
+        let solid = session.current_body_solid(&body)?;
+        match expected_kind {
+            crate::cad::TopologyReferenceKind::Edge =>
+                crate::cad::resolve_edge_references(&source, &solid, &references).map_err(|e| format!("Edge 引用无法完整解析：{e}"))?,
+            crate::cad::TopologyReferenceKind::Face =>
+                crate::cad::resolve_face_references(&source, &solid, &references).map_err(|e| format!("Face 引用无法完整解析：{e}"))?,
+        };
+        Ok(Self {
+            document_id: session.document.id.clone(),
+            expected_revision: session.document.revision,
+            body_id,
+            source_feature_id,
+            operation,
+            references,
+            value_mm,
+            approved: false,
+        })
+    }
+
+    pub fn approve(&mut self) { self.approved = true; }
+    pub fn is_approved(&self) -> bool { self.approved }
+
+    pub fn apply(&self, session: &mut NativeModelingSession) -> Result<NativeCadContextSnapshot, String> {
+        if !self.approved { return Err("原生拓扑修改提案尚未获得用户批准。".into()); }
+        if session.document.id != self.document_id || session.document.revision != self.expected_revision {
+            return Err("原生文档已变化，拓扑修改提案已过期；请重新 inspect 并生成提案。".into());
+        }
+        let body = crate::cad::BodyId::new(self.body_id.clone());
+        let source = FeatureId::new(self.source_feature_id.clone());
+        if session.document.bodies.get(&body).and_then(|item| item.tip.as_ref()) != Some(&source) {
+            return Err("目标 Body Tip 已变化，拒绝应用旧拓扑引用。".into());
+        }
+        match self.operation.as_str() {
+            "fillet" => { session.create_fillet_on_body(&body, &self.references, self.value_mm)?; }
+            "chamfer" => { session.create_chamfer_on_body(&body, &self.references, self.value_mm)?; }
+            "shell" => { session.create_shell_on_body(&body, &self.references, self.value_mm)?; }
+            _ => return Err("拓扑修改操作类型无效。".into()),
+        }
+        NativeCadContextSnapshot::capture(session)
+    }
+}
+
+
 #[cfg(test)]
 mod sketch_solid_proposal_tests {
     use super::*;
