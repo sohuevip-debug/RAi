@@ -633,7 +633,7 @@ fn resolve_feature_parameters(definition: &mut FeatureDefinition, values: &BTree
         Shell { thickness, .. } => resolve_parameter(thickness, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "抽壳壁厚")?,
         Sketch { sketch } => {
             for constraint in &mut sketch.constraints {
-                if let Some(ParameterValue::Expression(_)) = constraint.value {
+                if matches!(constraint.value.as_ref(), Some(ParameterValue::Expression(_))) {
                     let (unit, dimension, label) = match constraint.kind {
                         SketchConstraintKind::Angle => (ParameterUnit::Radian, super::expression::Dimension::Angle, "草图角度约束"),
                         SketchConstraintKind::Distance | SketchConstraintKind::Radius | SketchConstraintKind::Diameter =>
@@ -1049,9 +1049,9 @@ mod tests {
         };
         resolve_feature_parameters(&mut definition, &values).unwrap();
         let FeatureDefinition::Sketch { sketch } = definition else { panic!("expected sketch"); };
-        assert!(matches!(sketch.constraints[0].value,
-            Some(ParameterValue::Scalar { value: 12.0, unit: ParameterUnit::Millimeter })));
-        assert!(matches!(sketch.constraints[1].value,
+        assert!(matches!(sketch.constraints[0].value.as_ref(),
+            Some(ParameterValue::Scalar { value: 12.0, unit: ParameterUnit::Millimeter }))));
+        assert!(matches!(sketch.constraints[1].value.as_ref(),
             Some(ParameterValue::Scalar { value, unit: ParameterUnit::Radian }) if (value - std::f64::consts::FRAC_PI_2).abs() < 1.0e-9));
     }
 
