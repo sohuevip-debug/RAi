@@ -419,33 +419,50 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                     "Feature '{}' has no registered native evaluator yet.", feature.id.0
                 )),
             };
-            let mut output = match cache.entries.get(&feature_id) {
-                Some(entry)
-                    if entry.fingerprint == fingerprint
-                        && affected.as_ref().map_or(true, |scope| !scope.contains(&feature_id)) =>
-                {
-                    cache_hits += 1;
-                    entry.output.clone()
+            let mut output = if feature.suppressed {
+                let predecessor = feature.definition.suppressed_solid_predecessor()
+                    .ok_or_else(|| format!(
+                        "Suppressed feature '{}' has no pass-through solid input.", feature.id.0
+                    ))?;
+                match outputs.get(predecessor) {
+                    Some(FeatureOutput::Solid(solid)) => FeatureOutput::Solid(solid.clone()),
+                    Some(FeatureOutput::Sketch(_)) => return Err(format!(
+                        "Suppressed feature '{}' resolves to a sketch, not a solid.", feature.id.0
+                    )),
+                    None => return Err(format!(
+                        "Suppressed feature '{}' has no evaluated predecessor '{}'.",
+                        feature.id.0, predecessor.0
+                    )),
                 }
-                _ => {
-                    cache_misses += 1;
-                    let evaluator = self.evaluators.get(&kind)
-                        .ok_or_else(|| format!("No evaluator registered for feature '{}'.", feature.id.0))?;
-                    // Resolve document-owned datum references at evaluation time while
-                    // preserving the stable Datum ID in the persisted FeatureDefinition.
-                    let mut resolved_feature = feature.clone();
-                    let plane = match &mut resolved_feature.definition {
-                        FeatureDefinition::Hole { plane, .. }
-                        | FeatureDefinition::Counterbore { plane, .. }
-                        | FeatureDefinition::Countersink { plane, .. } => Some(plane),
-                        _ => None,
-                    };
-                    if let Some(plane_ref) = plane {
-                        if let SketchPlane::Datum(datum_id) = plane_ref {
-                            *plane_ref = document.resolved_datum_plane(datum_id)?.sketch_plane();
-                        }
+            } else {
+                match cache.entries.get(&feature_id) {
+                    Some(entry)
+                        if entry.fingerprint == fingerprint
+                            && affected.as_ref().map_or(true, |scope| !scope.contains(&feature_id)) =>
+                    {
+                        cache_hits += 1;
+                        entry.output.clone()
                     }
-                    evaluator(&resolved_feature, &outputs, self.kernel)?
+                    _ => {
+                        cache_misses += 1;
+                        let evaluator = self.evaluators.get(&kind)
+                            .ok_or_else(|| format!("No evaluator registered for feature '{}'.", feature.id.0))?;
+                        // Resolve document-owned datum references at evaluation time while
+                        // preserving the stable Datum ID in the persisted FeatureDefinition.
+                        let mut resolved_feature = feature.clone();
+                        let plane = match &mut resolved_feature.definition {
+                            FeatureDefinition::Hole { plane, .. }
+                            | FeatureDefinition::Counterbore { plane, .. }
+                            | FeatureDefinition::Countersink { plane, .. } => Some(plane),
+                            _ => None,
+                        };
+                        if let Some(plane_ref) = plane {
+                            if let SketchPlane::Datum(datum_id) = plane_ref {
+                                *plane_ref = document.resolved_datum_plane(datum_id)?.sketch_plane();
+                            }
+                        }
+                        evaluator(&resolved_feature, &outputs, self.kernel)?
+                    }
                 }
             };
             if let FeatureOutput::Sketch(sketch) = &mut output {
@@ -455,10 +472,12 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                 }
             }
             dependency_fingerprints.insert(feature_id.clone(), fingerprint);
-            next_entries.insert(feature_id.clone(), CachedFeatureOutput {
-                fingerprint,
-                output: output.clone(),
-            });
+            if !feature.suppressed {
+                next_entries.insert(feature_id.clone(), CachedFeatureOutput {
+                    fingerprint,
+                    output: output.clone(),
+                });
+            }
             outputs.insert(feature_id, output);
         }
 
