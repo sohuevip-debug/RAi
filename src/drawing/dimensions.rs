@@ -62,7 +62,7 @@ fn format_length(value_mm: f64, spec: &DrawingSpec, prefix: Option<&str>, suffix
         super::DrawingUnits::Inch => (value_mm / 25.4, " in"),
     };
     format!("{}{}{:.2}{}{}", prefix.unwrap_or(""), if value < 0.0 { "−" } else { "" },
-        value.abs(), suffix.unwrap_or(unit), "")
+        value.abs(), unit, suffix.unwrap_or(""))
 }
 
 fn outward_anchor(a: [f64;2], b: [f64;2], view: &super::PlannedView) -> [f64;2] {
@@ -158,8 +158,18 @@ fn plan_projection_layout_with_lookup<'a>(
 
         let (value_mm, witness_model, basis) = match intent.kind {
             DimensionKind::Linear if points.len() == 2 => {
-                let value = points[0].distance(points[1]);
-                (value, [points[0], points[1]], "OCCT unique vertex references; 3D Euclidean distance")
+                let delta = points[1] - points[0];
+                let direction = cadrum::DVec3::new(
+                    projection.frame.direction.x, projection.frame.direction.y, projection.frame.direction.z,
+                );
+                let depth_delta = delta.dot(direction);
+                if !depth_delta.is_finite() || depth_delta.abs() > projection.tolerance {
+                    plan.problems.push(issue(DrawingProblemCode::UnsupportedProjection, &intent.id,
+                        "Linear dimension vertices do not lie in the selected view plane; choose a compatible view."));
+                    continue;
+                }
+                let value = delta.length();
+                (value, [points[0], points[1]], "OCCT unique vertex references; exact in-plane 3D distance")
             }
             DimensionKind::Coordinate if points.len() == 1 => {
                 let local = projection.frame.project(Point3 { x: points[0].x, y: points[0].y, z: points[0].z });
@@ -214,6 +224,12 @@ fn plan_projection_layout_with_lookup<'a>(
             map_to_sheet(view_points[0], projection, view),
             map_to_sheet(view_points[1], projection, view),
         ];
+        let projected_length = (sheet_points[0][0]-sheet_points[1][0]).hypot(sheet_points[0][1]-sheet_points[1][1]);
+        if !projected_length.is_finite() || projected_length <= 1.0e-9 {
+            plan.problems.push(issue(DrawingProblemCode::UnsupportedProjection, &intent.id,
+                "Dimension witness points collapse in the selected projection."));
+            continue;
+        }
         let anchor = outward_anchor(sheet_points[0], sheet_points[1], view);
         plan.dimensions.push(PlannedDimension {
             dimension_id: intent.id.clone(),
