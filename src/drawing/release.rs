@@ -209,12 +209,16 @@ impl DrawingReleaseLedger {
     /// hash link. This detects tampering but does not authenticate identities.
     pub fn verify_integrity(&self) -> Result<(), String> {
         if self.schema_version != SCHEMA_VERSION
+            || self.drawing_id.trim().is_empty()
+            || self.model_document_id.trim().is_empty()
             || !valid_digest(&self.spec_sha256)
             || !valid_digest(&self.plan_sha256)
             || !valid_digest(&self.audit_sha256)
             || !valid_digest(&self.artifact_sha256)
+            || self.events.is_empty()
+            || self.events.len() > 3
         {
-            return Err("release package schema or committed digest is invalid".into());
+            return Err("release package schema, identity, event count, or committed digest is invalid".into());
         }
         let mut previous: Option<String> = None;
         let mut stage: Option<ReleaseStage> = None;
@@ -241,6 +245,14 @@ impl DrawingReleaseLedger {
             };
             if !legal {
                 return Err(format!("release event {} violates the approval state machine", index));
+            }
+            let evidence_matches_package = match event.action {
+                ReleaseAction::Check => event.evidence_sha256 == self.audit_sha256,
+                ReleaseAction::Approve => event.evidence_sha256 == self.plan_sha256,
+                ReleaseAction::Release => event.evidence_sha256 == self.artifact_sha256,
+            };
+            if !evidence_matches_package {
+                return Err(format!("release event {} does not reference its committed package evidence", index));
             }
             let expected = event_hash(
                 event.sequence, event.action, &event.actor, &event.timestamp,
