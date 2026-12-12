@@ -187,6 +187,7 @@ fn native_tool_description(name: &str) -> &'static str {
         "propose_feature_parameter_batch" => "提出一组原生特征参数表达式修改；只生成待审批提案，不应用修改。",
         "propose_sketch_constraint" => "对 inspect_native_model 返回的现有 Sketch feature_id 和实体 ID 提出一个带类型与尺寸单位的约束；RAi 在草图副本上运行现有求解器，返回待审批提案，不修改文档。",
         "propose_sketch_geometry" => "向现有 Sketch 添加点、线、圆或圆弧；坐标和半径单位为 mm，必须先 inspect_native_model 并使用真实 Sketch feature_id。RAi 校验完整几何并运行求解器，只返回待审批提案。",
+        "propose_create_sketch" => "在 inspect_native_model 返回的真实 Body 上新建原生 Sketch Feature；指定唯一 feature_id、名称、global_xy/global_yz/global_zx 基准面及 1–128 个点/线/圆/圆弧。RAi 运行原生求解器并返回待审批提案，不自动创建实体。",
         "propose_native_modeling_plan" => "根据 RAi 支持的严格中文建模语法提出新建原生特征计划；必须给所有尺寸标注 mm/cm/m，工具只解析并校验计划，不创建或提交几何。",
         "validate_native_document" => "使用 RAi 当前 OCCT 几何求值器验证原生文档实体并返回几何证据。",
         _ => "Unavailable native CAD tool.",
