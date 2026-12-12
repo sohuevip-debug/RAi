@@ -232,9 +232,7 @@ impl NativeModelingSession {
             return Err(error.to_string());
         }
         self.document.revision = self.document.revision.saturating_add(1);
-        for feature in self.document.features.values_mut() {
-            if !feature.suppressed { feature.state = FeatureState::Dirty; }
-        }
+        mark_parameter_affected_features(&mut self.document, &before)?;
         self.undo.push(before);
         self.redo.clear();
         Ok(())
