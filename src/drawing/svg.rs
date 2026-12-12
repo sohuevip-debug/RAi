@@ -136,7 +136,7 @@ fn write_svg_curve(out:&mut String,curve:&ProjectedCurve,tolerance:f64)->Result<
     let id=xml_escape(&curve.id);
     let common=format!("fill=\"none\" stroke=\"{color}\" stroke-width=\"0.25\" {dash} data-curve-id=\"{id}\"");
     match &curve.geometry{
-        Curve2::Line{start,end}=>{let _=writeln!(out,"<line x1=\\"{:.9}\\" y1=\\"{:.9}\\" x2=\\"{:.9}\\" y2=\\"{:.9}\\" {common}/>",start.x,start.y,end.x,end.y);}
+        Curve2::Line{start,end}=>{let _=writeln!(out,"<line x1=\"{:.9}\" y1=\"{:.9}\" x2=\"{:.9}\" y2=\"{:.9}\" {common}/>",start.x,start.y,end.x,end.y);}
         Curve2::Circle{center,radius}=>{let _=writeln!(out,"<circle cx=\"{:.9}\" cy=\"{:.9}\" r=\"{:.9}\" {common}/>",center.x,center.y,radius);}
         Curve2::Ellipse{center,major_axis,major_radius,minor_radius}=>{
             let angle=-major_axis.y.atan2(major_axis.x).to_degrees();
