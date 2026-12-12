@@ -132,6 +132,17 @@ pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proj
                 out.push(issue(DrawingProblemCode::LayoutOverflow,Some(&d.dimension_id),"angular arc geometry is invalid or exceeds printable sheet bounds"));
                 continue;
             }
+            let point_at=|angle:f64|[arc.center_mm[0]+arc.radius_mm*angle.cos(),arc.center_mm[1]+arc.radius_mm*angle.sin()];
+            let start=point_at(arc.start_angle_rad);
+            let end=point_at(arc.start_angle_rad+arc.sweep_rad);
+            let close=|a:[f64;2],b:[f64;2]|(a[0]-b[0]).hypot(a[1]-b[1])<=1.0e-4;
+            let witnesses_match=(close(start,pts[0])&&close(end,pts[1]))||(close(start,pts[1])&&close(end,pts[0]));
+            let value_matches=(d.value_mm.to_radians()-arc.sweep_rad).abs()<=1.0e-5;
+            if !witnesses_match||!value_matches {
+                out.push(issue(DrawingProblemCode::UnsupportedProjection,Some(&d.dimension_id),
+                    "angular arc endpoints or sweep disagree with the serialized witness points/degree value"));
+                continue;
+            }
         }
         let width=(d.formatted_text.chars().count().max(1) as f64*1.5).max(4.0);
         let cx=d.anchor_mm[0];let cy=d.anchor_mm[1];
