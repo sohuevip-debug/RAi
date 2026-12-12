@@ -943,6 +943,9 @@ struct RaiApp {
     ai_plan: Option<ai::FeaturePlan>,
     ai_plan_error: Option<String>,
     ai_preview: Option<cad::command::CadPlanPreview>,
+    design_session: Option<ai::DesignSession>,
+    design_session_store: ai::DesignSessionStore,
+    design_session_error: Option<String>,
     show_native_modeler: bool,
     native_modeling: NativeModelingSession,
     native_parameters: RectExtrudeParameters,
@@ -1068,6 +1071,15 @@ impl RaiApp {
             ai_plan: None,
             ai_plan_error: None,
             ai_preview: None,
+            design_session: None,
+            design_session_store: ai::DesignSessionStore::new(
+                std::env::var_os("APPDATA")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| std::env::var_os("HOME").map(PathBuf::from)
+                        .unwrap_or_else(std::env::temp_dir))
+                    .join("RAi").join("design-sessions"),
+            ),
+            design_session_error: None,
             show_native_modeler: false,
             native_modeling: NativeModelingSession::new(),
             native_parameters: RectExtrudeParameters::default(),
@@ -4751,6 +4763,65 @@ impl eframe::App for RaiApp {
                 .default_size([700.0, 650.0])
                 .resizable(true)
                 .show(ui.ctx(), |ui| {
+                    ui.heading("机械设计会话 · 工程要求与审批");
+                    ui.horizontal(|ui| {
+                        if ui.button("从当前需求创建设计会话").clicked() {
+                            let purpose = self.ai_prompt.trim().to_string();
+                            if purpose.is_empty() {
+                                self.design_session_error = Some("先填写设计需求，再创建工程设计会话。".into());
+                            } else {
+                                let id = format!("design-{}", std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
+                                let requirements = ai::EngineeringRequirements {
+                                    purpose,
+                                    ..Default::default()
+                                };
+                                self.design_session = Some(ai::DesignSession::new(id, "新机械设计".into(), requirements));
+                                self.design_session_error = None;
+                            }
+                        }
+                        if let Some(session) = &mut self.design_session {
+                            if ui.button("保存会话快照").clicked() {
+                                match self.design_session_store.save_snapshot(session) {
+                                    Ok(path) => self.design_session_error = Some(format!("会话快照已保存：{}", path.display())),
+                                    Err(error) => self.design_session_error = Some(error),
+                                }
+                            }
+                        }
+                    });
+                    if let Some(session) = &mut self.design_session {
+                        ui.group(|ui| {
+                            ui.label(format!("会话：{} · 状态：{:?} · 需求修订：{}", session.id, session.status, session.requirements_revision));
+                            ui.label(format!("设计目的：{}", session.requirements.purpose));
+                            ui.horizontal(|ui| {
+                                if ui.add_enabled(session.status == ai::DesignSessionStatus::Draft, egui::Button::new("提交工程评审")).clicked() {
+                                    if let Err(errors) = session.submit_for_review() {
+                                        self.design_session_error = Some(errors.join("；"));
+                                    } else {
+                                        self.design_session_error = Some("已提交评审；等待明确批准。".into());
+                                    }
+                                }
+                                if ui.add_enabled(session.status == ai::DesignSessionStatus::AwaitingReview, egui::Button::new("批准设计要求")).clicked() {
+                                    if let Err(error) = session.record_review("local_user", true, "用户在 RAi 工作台明确批准") {
+                                        self.design_session_error = Some(error);
+                                    } else {
+                                        self.design_session_error = Some("设计要求已批准；尚未应用到 CAD 模型。".into());
+                                    }
+                                }
+                                if ui.add_enabled(session.status == ai::DesignSessionStatus::AwaitingReview, egui::Button::new("退回修改")).clicked() {
+                                    if let Err(error) = session.record_review("local_user", false, "用户要求修改设计要求") {
+                                        self.design_session_error = Some(error);
+                                    } else {
+                                        self.design_session_error = Some("设计要求已退回。".into());
+                                    }
+                                }
+                            });
+                        });
+                    }
+                    if let Some(error) = &self.design_session_error {
+                        ui.label(egui::RichText::new(error).color(Color32::from_rgb(120, 190, 230)));
+                    }
+                    ui.separator();
                     ui.heading("自然语言需求 → 类型化 CAD 命令 → 隔离 B-Rep 预览");
                     ui.label(egui::RichText::new("本地确定性解析器；尚未连接大模型。预览在独立 NativeModelingSession 副本中执行，不修改当前文档。").weak());
                     ui.label("当前支持：多 Body、OCCT Boolean、Extrude / Revolve / Sweep / Loft / Pocket、孔阵列、Fillet / Chamfer / Shell；特征历史按 Body 管理。长度单位必须明确声明 mm、cm 或 m。");
