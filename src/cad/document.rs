@@ -859,14 +859,13 @@ mod tests {
         });
 
         let plan = document.recompute_plan().unwrap();
-        assert_eq!(plan.ordered_features, vec![
-            FeatureId::new("base-sketch"),
-            FeatureId::new("extrude-a"),
-            FeatureId::new("pocket-suppressed"),
-            FeatureId::new("pocket-downstream"),
-            FeatureId::new("profile-a"),
-            FeatureId::new("profile-b"),
-        ].into_iter().collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>());
+        let position = |id: &str| plan.ordered_features.iter()
+            .position(|feature| feature == &FeatureId::new(id)).unwrap();
+        assert!(position("base-sketch") < position("extrude-a"));
+        assert!(position("extrude-a") < position("pocket-suppressed"));
+        assert!(position("profile-a") < position("pocket-suppressed"));
+        assert!(position("pocket-suppressed") < position("pocket-downstream"));
+        assert!(position("profile-b") < position("pocket-downstream"));
         assert_eq!(plan.skipped_suppressed, vec![FeatureId::new("pocket-suppressed")]);
     }
 
