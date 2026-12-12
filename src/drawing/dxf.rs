@@ -369,7 +369,12 @@ pub fn write_sheet_dxf(
         pair(&mut annotations, 100, "AcDbText");
         point(&mut annotations, 10, 20, 30, bounds[0], bounds[3] + 3.0);
         pair(&mut annotations, 40, "2.5");
-        pair(&mut annotations, 1, format!("{view_id}  1:{}", scale.denominator / scale.numerator.max(1)));
+        let scale_label = if scale.numerator == 1 {
+            format!("1:{}", scale.denominator)
+        } else {
+            format!("{}:{}", scale.numerator, scale.denominator)
+        };
+        pair(&mut annotations, 1, format!("{view_id}  {scale_label}"));
         pair(&mut annotations, 50, "0.0");
     }
     let title_x = (sheet.width_mm - 150.0).max(12.0);
