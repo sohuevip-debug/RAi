@@ -444,11 +444,16 @@ mod tests {
             &spec,&plan,&projections,crate::drawing::pdf::PdfExportOptions::default(),&gdt,&placed
         ).unwrap();
         let pdf_text=String::from_utf8_lossy(&pdf);
-        assert!(pdf_text.contains("STR") || pdf_text.contains("POS"));
+        assert!(pdf_text.contains("POS"));
+        assert!(pdf_text.contains("DIA0.100"));
         assert!(pdf_text.contains("BT /F1"));
         let dxf=crate::drawing::dxf::write_sheet_dxf_with_gdt(&spec,&plan,&projections,1,&gdt,&placed).unwrap();
         assert!(dxf.contains("GDT"));
         assert!(dxf.contains("POS"));
+        assert!(dxf.contains("DIA0.100"));
+        let batch=crate::drawing::dxf::write_drawing_dxf_sheets_with_gdt(&spec,&plan,&projections,&gdt,&placed).unwrap();
+        assert_eq!(batch.len(),1);
+        assert_eq!(batch[0].0,1);
         assert!(dxf.contains("0\\nCIRCLE\\n"));
         assert!(dxf.ends_with("0\\nEOF\\n"));
     }
