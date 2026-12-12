@@ -5,14 +5,25 @@
 use reqwest::blocking::Client;
 use serde_json::{json, Value};
 use std::time::Duration;
+use std::fmt;
 
 use super::{native_agent_tool_schema, NativeAgentToolCall, NATIVE_AGENT_TOOL_NAMES};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct OpenAiCompatibleConfig {
     pub base_url: String,
     pub api_key: String,
     pub model: String,
+}
+
+impl fmt::Debug for OpenAiCompatibleConfig {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("OpenAiCompatibleConfig")
+            .field("base_url", &self.base_url)
+            .field("api_key", &"[REDACTED]")
+            .field("model", &self.model)
+            .finish()
+    }
 }
 
 impl OpenAiCompatibleConfig {
@@ -28,10 +39,16 @@ impl OpenAiCompatibleConfig {
 
     pub fn new(base_url: String, api_key: String, model: String) -> Result<Self, String> {
         let base_url = base_url.trim().trim_end_matches('/').to_string();
-        if !(base_url.starts_with("https://")
-            || base_url.starts_with("http://localhost")
-            || base_url.starts_with("http://127.0.0.1")) {
+        let parsed = reqwest::Url::parse(&base_url)
+            .map_err(|_| "模型服务地址不是有效 URL。".to_string())?;
+        let local_http = parsed.scheme() == "http"
+            && matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+        if parsed.scheme() != "https" && !local_http {
             return Err("模型服务地址必须使用 HTTPS；仅 localhost 可使用 HTTP。".into());
+        }
+        if !parsed.username().is_empty() || parsed.password().is_some()
+            || parsed.query().is_some() || parsed.fragment().is_some() {
+            return Err("模型服务地址不得包含用户凭据、查询参数或片段。".into());
         }
         if api_key.trim().is_empty() {
             return Err("模型 API 密钥不能为空。".into());
@@ -183,6 +200,24 @@ mod tests {
             "http://example.com/v1".into(), "secret".into(), "model".into()
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn config_rejects_localhost_prefix_spoofing() {
+        let result = OpenAiCompatibleConfig::new(
+            "http://localhost.attacker.example/v1".into(), "secret".into(), "model".into()
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn debug_output_redacts_api_key() {
+        let config = OpenAiCompatibleConfig::new(
+            "https://api.example.com/v1".into(), "top-secret-token".into(), "model".into()
+        ).unwrap();
+        let debug = format!("{:?}", config);
+        assert!(!debug.contains("top-secret-token"));
+        assert!(debug.contains("REDACTED"));
     }
 
     #[test]
