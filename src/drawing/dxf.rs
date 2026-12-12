@@ -401,7 +401,7 @@ pub fn write_sheet_dxf(
             _ => unreachable!("dimension kinds were filtered above"),
         };
         pair(&mut annotations, 70, dimension_type | 32);
-        let dxf_label = dimension.formatted_text.replace("⌀", "%%c").replace("−", "-").replace("×", "x");
+        let dxf_label = dimension.formatted_text.replace("⌀", "%%c").replace("°", "%%d").replace("−", "-").replace("×", "x");
         pair(&mut annotations, 1, dxf_label);
         pair(&mut annotations, 3, "STANDARD");
         point(&mut annotations, 11, 21, 31, dimension.anchor_mm[0], dimension.anchor_mm[1]);
