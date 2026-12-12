@@ -643,20 +643,19 @@ mod tests {
             .take(2)
             .map(|face| capture_face_reference(source_id.clone(), face).unwrap())
             .collect::<Vec<_>>();
-        if references.len() == 2 {
-            let transferred = transfer_face_references_through_history(
-                &source_id, result_id.clone(), &source, &result, &references,
-            ).unwrap();
-            assert_eq!(transferred.len(), 2);
-            assert!(transferred.iter().all(|reference| reference.source_feature == result_id));
-            assert!(matches!(
-                transfer_face_references_through_history(
-                    &source_id, result_id, &source, &result,
-                    &[references[0].clone(), references[0].clone()],
-                ),
-                Err(TopologyResolutionError::InvalidReference(_))
-            ));
-        }
+        assert_eq!(references.len(), 2, "fixture must expose two history-preserved faces");
+        let transferred = transfer_face_references_through_history(
+            &source_id, result_id.clone(), &source, &result, &references,
+        ).unwrap();
+        assert_eq!(transferred.len(), 2);
+        assert!(transferred.iter().all(|reference| reference.source_feature == result_id));
+        assert!(matches!(
+            transfer_face_references_through_history(
+                &source_id, result_id, &source, &result,
+                &[references[0].clone(), references[0].clone()],
+            ),
+            Err(TopologyResolutionError::InvalidReference(_))
+        ));
     }
 
     #[test]
@@ -676,6 +675,28 @@ mod tests {
         assert_eq!(transferred.source_feature, result_id);
         assert_eq!(transferred.kind, TopologyReferenceKind::Face);
         assert!(resolve_face_reference(&transferred.source_feature, &result, &transferred).is_ok());
+    }
+
+    #[test]
+    fn edge_selection_transfer_rebinds_every_history_descendant() {
+        let source = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
+        let result = source.fillet_edges(1.0, std::iter::once(source.iter_edge().next().unwrap())).unwrap();
+        let history = result.iter_history().collect::<Vec<_>>();
+        let source_id = FeatureId::new("extrude-base");
+        let result_id = FeatureId::new("fillet-1");
+        let references = source.iter_edge()
+            .filter(|edge| history.iter().any(|[_, source_id]| *source_id == edge.id()))
+            .take(2)
+            .map(|edge| capture_edge_reference(source_id.clone(), edge).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(references.len(), 2, "fixture must expose two history-preserved edges");
+        let transferred = transfer_edge_references_through_history(
+            &source_id, result_id.clone(), &source, &result, &references,
+        ).unwrap();
+        assert_eq!(transferred.len(), 2);
+        assert!(transferred.iter().all(|reference| {
+            reference.source_feature == result_id && reference.kind == TopologyReferenceKind::Edge
+        }));
     }
 
     #[test]
