@@ -215,3 +215,23 @@ This is a substantial first engineering-drawing delivery path, not yet the
 production release gate. Remaining work includes analytic radius/diameter and
 angle recognition, hole callouts, text/leader collision routing, ISO/ASME
 dimension-style tables, PDF/SVG renderers, and UI approval/regeneration.
+
+
+## SVG projection renderer (landed)
+
+`drawing::svg::write_projection_svg` now emits a standalone SVG for a validated,
+revision-bound projection. Lines, circles, circular arcs, and ellipses remain
+native SVG primitives. General non-periodic NURBS are adaptively subdivided
+using the caller's explicit chord-deviation target; the target and approximation
+method are recorded in SVG metadata/attributes. This is a vector interchange
+renderer, not an exact editable CAD curve format: SVG has no general NURBS
+entity, so the DXF writer remains the lossless NURBS delivery path. Periodic
+NURBS are rejected rather than silently closed or approximated. The renderer
+also preserves visible/hidden/section styling, model/revision/view metadata,
+and computes a padded viewBox from the projected geometry.
+
+The current SVG slice exports one projection/view at a time. It does not yet
+compose a complete multi-view sheet, render dimensions/title blocks, or emit
+PDF. The NURBS subdivision uses adaptive sampled deviation checks rather than
+a mathematically certified global error bound; downstream manufacturing
+exchange must continue to use exact OCCT/DXF geometry.
