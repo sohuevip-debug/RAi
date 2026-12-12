@@ -67,9 +67,10 @@ pub fn write_sheet_svg(
             return Err(format!("dimension '{}' has not been resolved from OCCT topology",intent.id));
         }
     }
-    for d in plan.dimensions.iter().filter(|d|d.sheet_number==sheet_number){
+    for d in &plan.dimensions{
         let intent=spec.dimensions.iter().find(|i|i.id==d.dimension_id).ok_or_else(||format!("planned dimension '{}' has no intent",d.dimension_id))?;
-        if intent.view_id!=d.view_id||intent.kind!=d.kind||!placed.iter().any(|v|v.view_id==d.view_id){
+        let view=plan.views.iter().find(|v|v.view_id==d.view_id).ok_or_else(||format!("dimension '{}' references an unplaced view",d.dimension_id))?;
+        if intent.view_id!=d.view_id||intent.kind!=d.kind||view.sheet_number!=d.sheet_number{
             return Err(format!("dimension '{}' is inconsistent with its intent or sheet placement",d.dimension_id));
         }
         if !matches!(d.kind,DimensionKind::Linear|DimensionKind::Coordinate){
@@ -148,6 +149,19 @@ pub fn write_sheet_svg(
     }
     let _=writeln!(out,"</svg>");
     Ok(out)
+}
+
+/// Export every planned sheet in sheet-number order. A failure aborts the
+/// batch rather than returning a misleading partial deliverable.
+pub fn write_drawing_svg_sheets(
+    spec:&DrawingSpec,plan:&DrawingPlan,projections:&[ProjectionResult],options:super::svg::SvgExportOptions,
+)->Result<Vec<(u8,String)>,String>{
+    let mut outputs=Vec::with_capacity(plan.sheets.len());
+    for sheet in &plan.sheets{
+        outputs.push((sheet.number,write_sheet_svg(spec,plan,projections,sheet.number,options)?));
+    }
+    if outputs.is_empty(){return Err("drawing plan contains no sheets".into());}
+    Ok(outputs)
 }
 
 #[cfg(test)]
