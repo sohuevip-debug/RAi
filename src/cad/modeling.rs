@@ -521,7 +521,13 @@ impl NativeModelingSession {
         if self.document.features.contains_key(&feature_id) {
             return Err(format!("Feature ID '{}' 已存在。", feature_id.0));
         }
-        sketch.validate()?;
+        // Datum-backed Sketches validate against their resolved document frame,
+        // while the native definition keeps the stable Datum Plane reference.
+        let mut resolved_sketch = sketch.clone();
+        if let SketchPlane::Datum(id) = &sketch.plane {
+            resolved_sketch.plane = self.document.resolved_datum_plane(id)?.sketch_plane();
+        }
+        resolved_sketch.validate()?;
         let before = self.document.clone();
         self.document.features.insert(feature_id.clone(), FeatureNode {
             id: feature_id,
