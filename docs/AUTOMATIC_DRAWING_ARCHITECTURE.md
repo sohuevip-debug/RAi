@@ -112,3 +112,23 @@ Current boundary: this integration is a real HLR geometry producer and
 revision-bound edge result, but not yet a serialized `ProjectionResult`.
 Exact curve extraction (line/conic/NURBS) and source-topology lineage transfer
 remain the next adapter step. No mesh fallback is permitted.
+
+
+## Exact HLR curve transfer
+
+The RAi adapter now converts revision-bound OCCT HLR edge handles into the
+serializable `ProjectionResult` contract. cadrum preserves native B-splines
+and uses OCCT `GeomConvert::CurveToBSplineCurve` to represent supported
+analytic edge curves (including lines and conics) as exact rational or
+non-rational B-spline bases. This is basis conversion, not tessellation.
+
+Projected control poles are transformed into the drawing frame while knots,
+multiplicities, degree, rational weights, periodicity, trim interval, and edge
+orientation are retained. HLR visibility is retained; outline edges are marked
+as silhouettes. Generated HLR edges currently have no proven source-topology
+lineage, so `source_edges` remains empty. Unsupported OCCT curve families
+cause an explicit conversion error; they are never silently approximated.
+
+The current adapter does not yet split the HLR visible/hidden buckets into
+sharp, smooth, seam, and isoparametric semantic roles. Those remain
+`unknown` until OCCT classification is wired through.
