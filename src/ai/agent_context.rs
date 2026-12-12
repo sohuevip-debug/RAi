@@ -78,6 +78,10 @@ impl NativeAgentBrief {
                 snapshot.features.len(), snapshot.sketches.len(), snapshot.named_parameters.len()),
             "Authority: native CadDocument + Feature Tree + RAi evaluator + OCCT.".into(),
             "Policy: inspect first; propose typed edits; require explicit approval; reject stale revisions.".into(),
+            "Hole: use propose_sketch_solid_feature(operation=hole) with a single-circle Sketch; value is bore depth and pocket_extent is blind or through_all.".into(),
+            "Counterbore: use a single-circle diameter Sketch on the current Blind Hole's exact plane and center; value is the seat depth.".into(),
+            "Countersink: use a single-circle outer-diameter Sketch on the current Blind Hole's exact plane and center; value is the full included angle in degrees (60°–120°).".into(),
+            "Counterbore/Countersink are hole-derived terminal features; inspect the current Body Tip and never invent or offset the pilot-hole center.".into(),
         ];
         for body in &snapshot.bodies {
             lines.push(format!("BODY {} name={:?} tip={} features={} active={}",
