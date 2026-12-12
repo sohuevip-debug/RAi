@@ -3414,11 +3414,7 @@ impl NativeModelingSession {
         bindings.into_iter()
             .map(|(owner_feature, reference)| {
                 let (health, detail) = match reference.kind {
-                    TopologyReferenceKind::Vertex => (
-                        TopologyReferenceHealth::UnsupportedVertex,
-                        Some("Vertex lineage is not exposed by the current OCCT adapter; no replacement was guessed.".into()),
-                    ),
-                    TopologyReferenceKind::Edge | TopologyReferenceKind::Face if source_solid.is_none() => (
+                    TopologyReferenceKind::Edge | TopologyReferenceKind::Face | TopologyReferenceKind::Vertex if source_solid.is_none() => (
                         TopologyReferenceHealth::MissingSourceOutput,
                         Some("Source feature has no cached OCCT solid; recompute is required before validation.".into()),
                     ),
@@ -3430,6 +3426,10 @@ impl NativeModelingSession {
                         source_feature, source_solid.as_ref().expect("checked above"), &reference,
                     ).map(|_| (TopologyReferenceHealth::Valid, None))
                      .unwrap_or_else(|error| (TopologyReferenceHealth::StaleOrAmbiguous, Some(format!("Face reference is stale or ambiguous: {error:?}")))),
+                    TopologyReferenceKind::Vertex => super::topology::resolve_vertex_reference(
+                        source_feature, source_solid.as_ref().expect("checked above"), &reference,
+                    ).map(|_| (TopologyReferenceHealth::Valid, None))
+                     .unwrap_or_else(|error| (TopologyReferenceHealth::StaleOrAmbiguous, Some(format!("Vertex reference is stale or ambiguous: {error:?}")))),
                 };
                 TopologyReferenceImpactEntry { owner_feature, reference, health, detail }
             })
@@ -3476,9 +3476,9 @@ impl NativeModelingSession {
             TopologyReferenceKind::Face => super::topology::resolve_face_reference(
                 &reference.source_feature, &source, reference,
             ).map(|_| ()).map_err(|error| format!("Face reference is stale or ambiguous: {error:?}")),
-            TopologyReferenceKind::Vertex => Err(
-                "Vertex references are not yet resolvable: OCCT vertex naming/history support is required.".into()
-            ),
+            TopologyReferenceKind::Vertex => super::topology::resolve_vertex_reference(
+                &reference.source_feature, &source, reference,
+            ).map(|_| ()).map_err(|error| format!("Vertex reference is stale or ambiguous: {error:?}")),
         }
     }
 
