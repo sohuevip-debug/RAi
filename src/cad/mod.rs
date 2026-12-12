@@ -24,7 +24,8 @@ pub use topology::{
     resolve_face_references_through_history, resolve_edge_reference_through_history,
     resolve_edge_references_through_history, transfer_face_reference_through_history,
     transfer_edge_reference_through_history, transfer_face_references_through_history,
-    transfer_edge_references_through_history, TopologyResolutionError,
+    transfer_edge_references_through_history, transfer_topology_references_through_history,
+    TopologyResolutionError,
 };
 
 pub use document::{
