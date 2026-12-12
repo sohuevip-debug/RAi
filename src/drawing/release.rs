@@ -64,6 +64,8 @@ pub struct DrawingReleaseLedger {
     plan_sha256: String,
     audit_sha256: String,
     artifact_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gdt_sha256: Option<String>,
     events: Vec<ReleaseEvent>,
 }
 
@@ -143,6 +145,7 @@ impl DrawingReleaseLedger {
             plan_sha256,
             audit_sha256: audit_sha256.clone(),
             artifact_sha256,
+            gdt_sha256: None,
             events: Vec::new(),
         };
         ledger.append(ReleaseAction::Check, checker, timestamp, audit_sha256)?;
@@ -261,9 +264,84 @@ impl DrawingReleaseLedger {
         Ok(())
     }
 
+
+    /// Create a checked package that commits to authored GD&T, its exact
+    /// OCCT-projected placements, and the combined drawing/GD&T audit.
+    pub fn create_checked_with_gdt(
+        spec: &DrawingSpec,
+        plan: &DrawingPlan,
+        artifact: &[u8],
+        projections: &[ProjectionResult],
+        gdt: &super::gdt::GdtIntent,
+        placed: &super::gdt_layout::PlannedGdtAnnotations,
+        checker: &str,
+        timestamp: &str,
+    ) -> Result<Self, String> {
+        let mut ledger = Self::create_checked(spec, plan, artifact, projections, checker, timestamp)?;
+        let gdt_findings = super::gdt_layout::audit_gdt_annotations(spec, plan, gdt, placed);
+        if gdt_findings.iter().any(|finding| finding.severity == super::ProblemSeverity::Error) {
+            return Err("GD&T pre-release audit contains error-severity findings".into());
+        }
+        let drawing_findings = super::validation::audit_drawing_plan(spec, plan, projections);
+        let audit_bytes = serde_json::to_vec(&(drawing_findings, gdt_findings))
+            .map_err(|error| format!("cannot serialize combined drawing/GD&T audit: {error}"))?;
+        let gdt_bytes = serde_json::to_vec(&(gdt, placed))
+            .map_err(|error| format!("cannot serialize GD&T release evidence: {error}"))?;
+        ledger.audit_sha256 = sha256(&audit_bytes);
+        ledger.gdt_sha256 = Some(sha256(&gdt_bytes));
+        let check = ledger.events.first_mut().ok_or_else(|| "checked ledger has no check event".to_owned())?;
+        check.evidence_sha256 = ledger.audit_sha256.clone();
+        check.event_sha256 = event_hash(
+            check.sequence, check.action, &check.actor, &check.timestamp,
+            &check.evidence_sha256, &check.previous_event_sha256,
+        )?;
+        Ok(ledger)
+    }
+
+    /// Verify a GD&T-aware package. Plain verify_package intentionally rejects
+    /// ledgers that require this richer evidence set.
+    pub fn verify_package_with_gdt(
+        &self,
+        spec: &DrawingSpec,
+        plan: &DrawingPlan,
+        artifact: &[u8],
+        projections: &[ProjectionResult],
+        gdt: &super::gdt::GdtIntent,
+        placed: &super::gdt_layout::PlannedGdtAnnotations,
+    ) -> Result<(), String> {
+        self.verify_integrity()?;
+        if self.gdt_sha256.is_none() {
+            return Err("release ledger does not contain GD&T evidence".into());
+        }
+        if spec.id != self.drawing_id || spec.model_document_id != self.model_document_id
+            || spec.model_revision != self.model_revision || plan.drawing_id != self.drawing_id
+            || plan.model_document_id != self.model_document_id || plan.model_revision != self.model_revision {
+            return Err("release package identity or model revision does not match supplied inputs".into());
+        }
+        let drawing_findings = super::validation::audit_drawing_plan(spec, plan, projections);
+        let gdt_findings = super::gdt_layout::audit_gdt_annotations(spec, plan, gdt, placed);
+        if drawing_findings.iter().chain(gdt_findings.iter()).any(|finding| finding.severity == super::ProblemSeverity::Error) {
+            return Err("current drawing/GD&T audit contains error-severity findings".into());
+        }
+        let spec_bytes = serde_json::to_vec(spec).map_err(|error| error.to_string())?;
+        let plan_bytes = serde_json::to_vec(plan).map_err(|error| error.to_string())?;
+        let audit_bytes = serde_json::to_vec(&(drawing_findings, gdt_findings)).map_err(|error| error.to_string())?;
+        let gdt_bytes = serde_json::to_vec(&(gdt, placed)).map_err(|error| error.to_string())?;
+        if sha256(&spec_bytes) != self.spec_sha256 || sha256(&plan_bytes) != self.plan_sha256
+            || sha256(&audit_bytes) != self.audit_sha256
+            || Some(sha256(&gdt_bytes)) != self.gdt_sha256
+            || sha256(artifact) != self.artifact_sha256 {
+            return Err("drawing/GD&T release payload differs from committed SHA-256 evidence".into());
+        }
+        Ok(())
+    }
+
     /// Re-check event order, transition legality, evidence digests, and every
     /// hash link. This detects tampering but does not authenticate identities.
     pub fn verify_integrity(&self) -> Result<(), String> {
+        if self.gdt_sha256.is_some() && self.events.first().map(|event| event.action) != Some(ReleaseAction::Check) {
+            return Err("GD&T release evidence requires a check event".into());
+        }
         if self.schema_version != SCHEMA_VERSION
             || self.drawing_id.trim().is_empty()
             || self.model_document_id.trim().is_empty()
@@ -271,6 +349,7 @@ impl DrawingReleaseLedger {
             || !valid_digest(&self.plan_sha256)
             || !valid_digest(&self.audit_sha256)
             || !valid_digest(&self.artifact_sha256)
+            || self.gdt_sha256.as_deref().is_some_and(|digest| !valid_digest(digest))
             || self.events.is_empty()
             || self.events.len() > 3
         {
@@ -360,6 +439,7 @@ mod tests {
             plan_sha256: "b".repeat(64),
             audit_sha256: "c".repeat(64),
             artifact_sha256: "d".repeat(64),
+            gdt_sha256: None,
             events: Vec::new(),
         }
     }
