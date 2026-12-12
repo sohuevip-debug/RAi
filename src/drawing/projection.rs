@@ -57,7 +57,7 @@ pub enum Curve2 {
     Circle { center:Point2,radius:f64 },
     CircularArc { center:Point2,radius:f64,start_angle:f64,end_angle:f64,clockwise:bool },
     Ellipse { center:Point2,major_axis:Point2,major_radius:f64,minor_radius:f64 },
-    Nurbs { degree:u32,rational:bool,periodic:bool,first:f64,last:f64,poles:Vec<Point2>,weights:Vec<f64>,knots:Vec<f64>,multiplicities:Vec<u32> },
+    Nurbs { degree:u32,rational:bool,periodic:bool,#[serde(default)] reversed:bool,first:f64,last:f64,poles:Vec<Point2>,weights:Vec<f64>,knots:Vec<f64>,multiplicities:Vec<u32> },
 }
 impl Curve2 {
     pub fn validate(&self)->Result<(), &'static str>{
