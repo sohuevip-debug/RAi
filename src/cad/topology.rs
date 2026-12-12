@@ -186,6 +186,49 @@ pub fn transfer_edge_references_through_history(
         .collect()
 }
 
+/// Build an atomic old-token -> new-token map for a mixed downstream selection.
+/// Edge and face lineage are supported; vertices are rejected until cadrum exposes
+/// an equivalent OCCT vertex-history contract. No partial map is returned.
+pub fn transfer_topology_references_through_history(
+    source_feature: &FeatureId,
+    result_feature: FeatureId,
+    source_solid: &Solid,
+    result_solid: &Solid,
+    references: &[TopologyReference],
+) -> Result<std::collections::BTreeMap<String, TopologyReference>, TopologyResolutionError> {
+    if references.is_empty() {
+        return Err(TopologyResolutionError::InvalidReference(
+            "at least one topology reference is required".into(),
+        ));
+    }
+    let mut replacements = std::collections::BTreeMap::new();
+    for reference in references {
+        if &reference.source_feature != source_feature {
+            return Err(TopologyResolutionError::InvalidReference(
+                "topology selection contains a reference from another source feature".into(),
+            ));
+        }
+        if replacements.contains_key(&reference.persistent_name) {
+            return Err(TopologyResolutionError::InvalidReference(
+                "topology selection contains duplicate persistent names".into(),
+            ));
+        }
+        let replacement = match reference.kind {
+            TopologyReferenceKind::Edge => transfer_edge_reference_through_history(
+                source_feature, result_feature.clone(), source_solid, result_solid, reference,
+            )?,
+            TopologyReferenceKind::Face => transfer_face_reference_through_history(
+                source_feature, result_feature.clone(), source_solid, result_solid, reference,
+            )?,
+            TopologyReferenceKind::Vertex => return Err(TopologyResolutionError::InvalidReference(
+                "vertex topology history transfer is not supported by the current OCCT adapter".into(),
+            )),
+        };
+        replacements.insert(reference.persistent_name.clone(), replacement);
+    }
+    Ok(replacements)
+}
+
 /// Resolve a set of persistent face references atomically. Duplicate references,
 /// stale topology, or ambiguous geometric matches reject the entire selection.
 pub fn resolve_face_references(
