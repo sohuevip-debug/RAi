@@ -21,55 +21,32 @@ fn issue(code: DrawingProblemCode, item: &str, message: impl Into<String>) -> Dr
 }
 
 fn map_to_sheet(point: Point2, projection: &ProjectionResult, view: &super::PlannedView) -> [f64; 2] {
-    let (min_x, min_y, max_x, max_y) = (
-        projection.curves.iter().map(|curve| match &curve.geometry {
-            super::projection::Curve2::Line { start, end } => [start.x.min(end.x), start.y.min(end.y), start.x.max(end.x), start.y.max(end.y)],
-            super::projection::Curve2::Circle { center, radius } | super::projection::Curve2::CircularArc { center, radius, .. } =>
-                [center.x-radius, center.y-radius, center.x+radius, center.y+radius],
+    let mut bounds = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    let mut include = |x: f64, y: f64| {
+        bounds[0] = bounds[0].min(x); bounds[1] = bounds[1].min(y);
+        bounds[2] = bounds[2].max(x); bounds[3] = bounds[3].max(y);
+    };
+    for curve in &projection.curves {
+        match &curve.geometry {
+            super::projection::Curve2::Line { start, end } => {
+                include(start.x,start.y); include(end.x,end.y);
+            }
+            super::projection::Curve2::Circle { center, radius }
+            | super::projection::Curve2::CircularArc { center, radius, .. } => {
+                include(center.x-radius,center.y-radius); include(center.x+radius,center.y+radius);
+            }
             super::projection::Curve2::Ellipse { center, major_axis, major_radius, minor_radius } => {
                 let ux=major_axis.x*major_radius; let uy=major_axis.y*major_radius;
                 let vx=-major_axis.y*minor_radius; let vy=major_axis.x*minor_radius;
                 let rx=(ux*ux+vx*vx).sqrt(); let ry=(uy*uy+vy*vy).sqrt();
-                [center.x-rx,center.y-ry,center.x+rx,center.y+ry]
+                include(center.x-rx,center.y-ry); include(center.x+rx,center.y+ry);
             }
             super::projection::Curve2::Nurbs { poles, .. } => {
-                let minx=poles.iter().map(|p|p.x).fold(f64::INFINITY,f64::min);
-                let miny=poles.iter().map(|p|p.y).fold(f64::INFINITY,f64::min);
-                let maxx=poles.iter().map(|p|p.x).fold(f64::NEG_INFINITY,f64::max);
-                let maxy=poles.iter().map(|p|p.y).fold(f64::NEG_INFINITY,f64::max);
-                [minx,miny,maxx,maxy]
+                for pole in poles { include(pole.x,pole.y); }
             }
-        }).fold([f64::INFINITY,f64::INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY], |a,b|
-            [a[0].min(b[0]),a[1].min(b[1]),a[2].max(b[2]),a[3].max(b[3])]),
-    );
-    let _ = (min_x, min_y, max_x, max_y);
-    let source_center = [
-        (projection.curves.iter().map(|curve| match &curve.geometry {
-            super::projection::Curve2::Line { start, end } => (start.x.min(end.x), start.y.min(end.y), start.x.max(end.x), start.y.max(end.y)),
-            super::projection::Curve2::Circle { center, radius } | super::projection::Curve2::CircularArc { center, radius, .. } => (center.x-radius,center.y-radius,center.x+radius,center.y+radius),
-            super::projection::Curve2::Ellipse { center, major_axis, major_radius, minor_radius } => {
-                let rx=((major_axis.x*major_radius).powi(2)+(major_axis.y*minor_radius).powi(2)).sqrt();
-                let ry=((major_axis.y*major_radius).powi(2)+(major_axis.x*minor_radius).powi(2)).sqrt();
-                (center.x-rx,center.y-ry,center.x+rx,center.y+ry)
-            }
-            super::projection::Curve2::Nurbs { poles, .. } => (
-                poles.iter().map(|p|p.x).fold(f64::INFINITY,f64::min),
-                poles.iter().map(|p|p.y).fold(f64::INFINITY,f64::min),
-                poles.iter().map(|p|p.x).fold(f64::NEG_INFINITY,f64::max),
-                poles.iter().map(|p|p.y).fold(f64::NEG_INFINITY,f64::max)),
-        }).map(|b| (b.0+b.2)*0.5).fold(f64::INFINITY,f64::min),
-        (projection.curves.iter().map(|curve| match &curve.geometry {
-            super::projection::Curve2::Line { start, end } => (start.y.min(end.y),start.y.max(end.y)),
-            super::projection::Curve2::Circle { center, radius } | super::projection::Curve2::CircularArc { center, radius, .. } => (center.y-radius,center.y+radius),
-            super::projection::Curve2::Ellipse { center, major_axis, major_radius, minor_radius } => {
-                let ry=((major_axis.y*major_radius).powi(2)+(major_axis.x*minor_radius).powi(2)).sqrt();
-                (center.y-ry,center.y+ry)
-            }
-            super::projection::Curve2::Nurbs { poles, .. } => (
-                poles.iter().map(|p|p.y).fold(f64::INFINITY,f64::min),
-                poles.iter().map(|p|p.y).fold(f64::NEG_INFINITY,f64::max)),
-        }).map(|b| (b.0+b.1)*0.5).fold(f64::INFINITY,f64::min)),
-    ];
+        }
+    }
+    let source_center = [(bounds[0]+bounds[2])*0.5,(bounds[1]+bounds[3])*0.5];
     let scale = view.scale.factor();
     [
         (point.x-source_center[0])*scale + view.center_mm[0],
