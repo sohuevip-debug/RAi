@@ -569,6 +569,51 @@ impl CadDocument {
 
     /// Invalidate the union of dependent closures for a batch of changed features.
     /// Shared descendants are visited once, and suppressed nodes remain suppressed.
+    /// Rebind every downstream persistent topology selection using one completed
+    /// OCCT history transfer. The document update is atomic: missing/ambiguous
+    /// replacements or invalid resulting references leave the original untouched.
+    pub fn remap_topology_references(
+        &mut self,
+        source_feature: &FeatureId,
+        result_feature: &FeatureId,
+        replacements: &BTreeMap<String, super::feature::TopologyReference>,
+    ) -> Result<usize, CadDocumentError> {
+        let fail = |code, message: String| CadDocumentError { code, message };
+        if source_feature == result_feature || !self.features.contains_key(source_feature)
+            || !self.features.contains_key(result_feature)
+        {
+            return Err(fail("TOPOLOGY_REMAP_FEATURE_INVALID", format!(
+                "Topology remap requires distinct existing source '{}' and result '{}' features.",
+                source_feature.0, result_feature.0
+            )));
+        }
+        if replacements.is_empty() {
+            return Err(fail("TOPOLOGY_REMAP_EMPTY", "OCCT history transfer produced no replacement references.".into()));
+        }
+
+        let mut candidate = self.clone();
+        let mut changed_features = Vec::new();
+        let mut changed_references = 0usize;
+        for (id, node) in &mut candidate.features {
+            let changed = node.definition.remap_topology_references(
+                source_feature, result_feature, replacements,
+            ).map_err(|message| fail("TOPOLOGY_REMAP_REJECTED", format!(
+                "Feature '{}' topology remap rejected: {message}", id.0
+            )))?;
+            if changed > 0 {
+                changed_features.push(id.clone());
+                changed_references += changed;
+            }
+        }
+        if changed_references == 0 { return Ok(0); }
+        candidate.mark_dirty_from_many(&changed_features)?;
+        candidate.revision = candidate.revision.checked_add(1)
+            .ok_or_else(|| fail("DOCUMENT_REVISION_OVERFLOW", "Document revision overflowed during topology remap.".into()))?;
+        candidate.validate()?;
+        *self = candidate;
+        Ok(changed_references)
+    }
+
     pub fn mark_dirty_from_many(
         &mut self,
         changed: &[FeatureId],
