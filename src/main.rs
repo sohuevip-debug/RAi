@@ -4313,6 +4313,7 @@ impl RaiApp {
     }
 
     fn start_agent_from_prompt(&mut self) {
+        if self.agent_provider_busy || self.agent_proposal.is_some() { return; }
         let prompt = self.ai_prompt.trim().to_string();
         if prompt.is_empty() {
             self.agent_error = Some("先输入机械设计需求，再发送给模型。".into());
@@ -5049,7 +5050,7 @@ impl eframe::App for RaiApp {
                     if response.changed() { self.ai_preview = None; }
                     ui.horizontal(|ui| {
                         if ui.button("解析并生成计划").clicked() { parse_plan = true; }
-                        if ui.button("发送给 AI 模型").clicked() { start_agent = true; }
+                        if ui.add_enabled(!self.agent_provider_busy && self.agent_proposal.is_none(), egui::Button::new("发送给 AI 模型")).clicked() { start_agent = true; }
                         if ui.button("清空").clicked() {
                             self.ai_prompt.clear(); self.ai_plan = None; self.ai_plan_error = None; self.ai_preview = None;
                         }
