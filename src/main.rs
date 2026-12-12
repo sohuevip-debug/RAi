@@ -4409,6 +4409,7 @@ impl RaiApp {
         self.agent_sketch_geometry_proposal = None;
         self.agent_sketch_creation_proposal = None;
         self.agent_sketch_solid_proposal = None;
+        self.agent_topology_modifier_proposal = None;
         self.agent_rounds = 0;
         self.start_agent_provider_request(self.agent_messages.clone());
     }
