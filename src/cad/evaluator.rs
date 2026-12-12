@@ -1478,7 +1478,6 @@ mod tests {
             definition: FeatureDefinition::Hole {
                 target: target_id,
                 plane: SketchPlane::GlobalXy,
-                attachment_face: None,
                 center: [10.0, 10.0],
                 diameter: ParameterValue::Scalar { value: 6.0, unit: ParameterUnit::Millimeter },
                 depth: ParameterValue::Scalar { value: 5.0, unit: ParameterUnit::Millimeter },
@@ -1514,7 +1513,6 @@ mod tests {
                     u_axis: [0.0, 1.0, 0.0],
                     v_axis: [0.0, 0.0, 1.0],
                 },
-                attachment_face: None,
                 center: [10.0, 10.0],
                 diameter: ParameterValue::Scalar { value: 6.0, unit: ParameterUnit::Millimeter },
                 depth: ParameterValue::Scalar { value: 5.0, unit: ParameterUnit::Millimeter },
