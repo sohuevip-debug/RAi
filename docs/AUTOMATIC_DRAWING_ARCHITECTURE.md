@@ -478,3 +478,10 @@ The additive `gdt_layout` path requires one `GdtAttachment` per authored datum s
 Release creation has a GD&T-aware variant. It commits to both authored GD&T and planned placements, combines drawing and GD&T audit findings into the check-event evidence digest, and requires `verify_package_with_gdt` for re-verification. The ordinary release verification path intentionally cannot verify a ledger containing GD&T evidence.
 
 This remains an additive SVG implementation, not a claim of complete ISO 1101 / ASME Y14.5 conformance. PDF and native DXF GD&T exporters, font/glyph conformance, and geometry-specific datum suitability checks remain separate work.
+
+
+## Native PDF and DXF GD&T export
+
+The same `PlannedGdtAnnotations` and topology evidence now feed three native vector output paths. `write_drawing_pdf_with_gdt` draws leaders, datum circles, and segmented control frames directly into each PDF page. `write_sheet_dxf_with_gdt` emits native DXF LINE, CIRCLE, and TEXT entities on the dedicated `GDT` layer; `write_drawing_dxf_sheets_with_gdt` exports every planned sheet atomically. Both exporters run the GD&T placement audit before emitting entities and preserve the existing non-GD&T export functions unchanged.
+
+The current PDF base-font and DXF portability path uses ASCII characteristic abbreviations such as POS, PAR, PERP, FLAT, and DIA rather than claiming full symbol-font conformance. The structured GD&T intent remains authoritative and is included with the exact topology attachments and placements in the release evidence. Embedded ISO 3098/Unicode symbol fonts and final standard-specific glyph conformance remain future work.
