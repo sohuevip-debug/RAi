@@ -797,4 +797,41 @@ mod sketch_solid_proposal_tests {
         );
     }
 
+
+    #[test]
+    fn datum_backed_sketch_proposal_solves_and_preserves_stable_plane_reference() {
+        let mut session = NativeModelingSession::new();
+        let body = session.create_body("datum-sketch-body", "Datum Sketch Body").unwrap();
+        session.create_datum_plane(crate::cad::DatumPlane {
+            id: "offset-profile-plane".into(),
+            name: "Offset Profile Plane".into(),
+            origin: [0.0, 0.0, 25.0],
+            u_axis: [1.0, 0.0, 0.0],
+            v_axis: [0.0, 1.0, 0.0],
+        }).unwrap();
+        let sketch = SketchDefinition {
+            plane: crate::cad::SketchPlane::Datum("offset-profile-plane".into()),
+            entities: vec![SketchEntity {
+                id: "datum-origin".into(),
+                geometry: SketchEntityGeometry::Point { position: [0.0, 0.0] },
+            }],
+            constraints: Vec::new(),
+        };
+        let mut proposal = NativeSketchCreationProposal::new(
+            &session, body.0.clone(), "datum-profile-sketch", "Datum Profile", sketch,
+        ).unwrap();
+        assert!(!proposal.is_approved());
+        proposal.approve();
+        proposal.apply(&mut session).unwrap();
+        let node = &session.document.features[&FeatureId::new("datum-profile-sketch")];
+        match &node.definition {
+            FeatureDefinition::Sketch { sketch } => {
+                assert!(matches!(&sketch.plane, crate::cad::SketchPlane::Datum(id) if id == "offset-profile-plane"));
+            }
+            _ => panic!("expected native Sketch feature"),
+        }
+        let resolved = session.document.resolved_datum_plane("offset-profile-plane").unwrap();
+        assert_eq!(resolved.origin, [0.0, 0.0, 25.0]);
+    }
+
 }
