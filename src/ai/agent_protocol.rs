@@ -475,6 +475,28 @@ mod tests {
     }
 
     #[test]
+    fn native_modeling_plan_stops_agent_turn_at_user_approval_barrier() {
+        let session = NativeModelingSession::new();
+        let revision = session.document.revision;
+        let run = execute_native_agent_turn(
+            &session,
+            vec![NativeAgentToolCall {
+                id: "plan-1".into(),
+                name: "propose_native_modeling_plan".into(),
+                arguments_json: r#"{"request_text":"长方体 宽=80mm 高=60mm 深=20mm"}"#.into(),
+            }],
+        ).unwrap();
+        assert_eq!(run.status, NativeAgentRunStatus::AwaitingUserApproval);
+        assert_eq!(session.document.revision, revision);
+        assert!(matches!(
+            run.results.first().map(|result| &result.response),
+            Some(Ok(NativeAgentToolResponse::ModelingPlanProposal { .. }))
+        ));
+        let json: serde_json::Value = serde_json::from_str(&run.to_provider_json().unwrap()).unwrap();
+        assert_eq!(json["approval_required"], true);
+    }
+
+    #[test]
     fn agent_turn_enforces_tool_call_budget_before_dispatch() {
         let session = NativeModelingSession::new();
         let calls = (0..=MAX_NATIVE_AGENT_TOOL_CALLS_PER_TURN).map(|index| {
