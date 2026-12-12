@@ -40,6 +40,8 @@ cad-ir-consumer = { path = "cad-ir-consumer" }
 mitcad-solver = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Blocking transport runs on a worker thread; rustls avoids platform OpenSSL coupling.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 sha2 = "0.10"
 
 [patch.crates-io]
