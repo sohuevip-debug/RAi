@@ -274,6 +274,27 @@ mod tests {
     use super::super::projection::{Curve2, Point3};
 
     #[test]
+    fn exact_occt_section_transfers_to_section_projection() {
+        let solid = cadrum::Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(10.0));
+        let frame = ProjectionFrame {
+            origin: Point3 { x: 0.0, y: 0.0, z: 5.0 },
+            right: Point3 { x: 1.0, y: 0.0, z: 0.0 },
+            up: Point3 { x: 0.0, y: 1.0, z: 0.0 },
+            direction: Point3 { x: 0.0, y: 0.0, z: 1.0 },
+        };
+        let projection = OcctHlrView::compute_section_view(
+            &solid, "model-a", 8, "section-a", frame, 1.0e-7,
+        ).expect("exact section should serialize");
+        assert_eq!(projection.curves.len(), 4);
+        assert!(projection.curves.iter().all(|curve| {
+            curve.visibility == CurveVisibility::Section
+                && curve.role == CurveRole::SectionBoundary
+                && matches!(&curve.geometry, Curve2::Nurbs { .. })
+        }));
+        assert!(projection.validate_for_model("model-a", 8, "section-a").is_empty());
+    }
+
+    #[test]
     fn exact_hlr_edges_transfer_to_revision_bound_projection() {
         let solid = cadrum::Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(10.0));
         let frame = ProjectionFrame {
