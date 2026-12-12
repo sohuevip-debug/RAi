@@ -347,3 +347,12 @@ zero degrees when loading documents written before angular attachments.
 - Added transactional create/update APIs for offset attachments. Attached planes cannot be edited as fixed world frames, and a parent cannot be deleted while another plane depends on it. The Feature Tree labels fixed versus offset planes and shows the parent and signed offset.
 - Pocket now builds its cutter from the Sketch plane's 3D frame and sends the cutter to OCCT for the Boolean cut. GlobalXY retains the previous top-face behavior; placed frames and Datum-backed Sketches cut inward along their negative normal, while canonical YZ/ZX planes cut along their positive normal.
 - Added regression tests for parent-driven attached-plane movement, offset editing, cycle rejection, JSON roundtrip, Undo/Redo, attached-plane Sketch extrusion, and placed-plane Pocket volume. These tests were added but not executed. No build was run.
+
+
+## Cascaded OCCT topology history for native edits
+
+- Parameter-expression edits, multi-parameter batches, full feature-definition edits, and Suppress/Unsuppress now propagate topology history through affected downstream modifier chains in native dependency order.
+- Each hop first rebinds persistent selections with the exact OCCT Builder History for the preceding output, then recomputes that downstream feature through its existing evaluator, and finally transfers that feature's own output history to the next consumer. This supports chains such as Pocket → Chamfer → Fillet without adding a second topology resolver or relying on explorer indices.
+- The cascade is part of the enclosing native transaction. Missing cached predecessor outputs, stale/ambiguous Builder History, or a downstream OCCT recompute failure aborts the operation and restores the document and output cache.
+- Added a regression test covering an unchanged upstream Pocket edit across a two-level Chamfer → Fillet history chain, including document/undo preservation on invalid edits.
+- This is a conservative history-driven cascade, not a guarantee that every topology selection survives every geometric edit. If OCCT reports deletion, splitting, merging, or ambiguous ancestry, the edit is rejected rather than silently selecting a different edge or face. Build and tests have not been run.
