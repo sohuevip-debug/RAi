@@ -20,4 +20,4 @@ pub use design::{
 pub use planner::{FeaturePlan, PlanError, plan_from_text};
 pub use request::{LengthUnit, LoftSectionParameters, ModelingIntent, ModelingRequest};
 
-pub use agent_protocol::{dispatch_native_agent_tool, native_agent_tool_schema, parse_native_agent_tool_call, NativeAgentToolRequest, NativeAgentToolResponse, NATIVE_AGENT_TOOL_NAMES};
+pub use agent_protocol::{dispatch_native_agent_tool, execute_native_agent_turn, native_agent_tool_schema, parse_native_agent_tool_call, NativeAgentRun, NativeAgentRunStatus, NativeAgentToolCall, NativeAgentToolRequest, NativeAgentToolResponse, NativeAgentToolResult, NATIVE_AGENT_TOOL_NAMES, MAX_NATIVE_AGENT_TOOL_CALLS_PER_TURN};
