@@ -15,7 +15,7 @@ use super::{
     feature::{BodyId, BooleanOperation, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, PocketExtent},
     profile::{build_profile_edges, build_profile_edges_on_plane, evaluate_profile},
     sketch::{SketchConstraintKind, SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
-    topology::{resolve_edge_references, resolve_face_reference, resolve_face_references},
+    topology::{capture_face_reference, resolve_edge_references, resolve_face_reference, resolve_face_references},
 };
 
 /// Transient output produced while evaluating a native feature.
@@ -581,7 +581,7 @@ fn feature_fingerprint(
     )).map_err(|error| format!("无法生成特征缓存指纹：{error}"))?;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     // Bump this whenever evaluator semantics or the OCCT adapter contract changes.
-    13u32.hash(&mut hasher);
+    14u32.hash(&mut hasher);
     definition.hash(&mut hasher);
     for dependency in feature.definition.dependencies() {
         dependency.hash(&mut hasher);
@@ -1533,6 +1533,41 @@ mod tests {
         assert!(result.is_valid());
         let expected_removed = std::f64::consts::PI * 3.0_f64.powi(2) * 5.0;
         assert!((original_volume - result.volume() - expected_removed).abs() < 1.0e-3);
+    }
+
+    #[test]
+    fn face_attached_hole_rejects_stale_face_after_upstream_geometry_moves() {
+        let target_id = FeatureId::new("face-source");
+        let original = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
+        let reference = capture_face_reference(target_id.clone(), &original.iter_face().next().unwrap()).unwrap();
+        let changed = Solid::cube(
+            DVec3::new(100.0, 0.0, 0.0),
+            DVec3::new(120.0, 20.0, 20.0),
+        );
+        let inputs = HashMap::from([(target_id.clone(), FeatureOutput::Solid(changed))]);
+        let feature = FeatureNode {
+            id: FeatureId::new("attached-hole"),
+            body: BodyId::new("body-main"),
+            name: "Attached Hole".into(),
+            definition: FeatureDefinition::Hole {
+                target: target_id,
+                plane: SketchPlane::Placed {
+                    origin: [20.0, 0.0, 0.0],
+                    u_axis: [0.0, 1.0, 0.0],
+                    v_axis: [0.0, 0.0, 1.0],
+                },
+                attachment_face: Some(reference),
+                center: [10.0, 10.0],
+                diameter: ParameterValue::Scalar { value: 6.0, unit: ParameterUnit::Millimeter },
+                depth: ParameterValue::Scalar { value: 5.0, unit: ParameterUnit::Millimeter },
+                extent: PocketExtent::Blind,
+            },
+            suppressed: false,
+            state: FeatureState::Dirty,
+            last_error: None,
+        };
+        let error = evaluate_hole(&feature, &inputs, &CadrumKernel).unwrap_err();
+        assert!(error.contains("attachment face is stale"));
     }
 
     #[test]
