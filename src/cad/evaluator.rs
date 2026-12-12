@@ -637,6 +637,14 @@ fn resolve_feature_parameters(definition: &mut FeatureDefinition, values: &BTree
             resolve_parameter(diameter, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "孔径")?;
             resolve_parameter(depth, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "孔深")?;
         },
+        Counterbore { diameter, depth, .. } => {
+            resolve_parameter(diameter, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "沉孔直径")?;
+            resolve_parameter(depth, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "沉孔深度")?;
+        },
+        Countersink { outer_diameter, included_angle, .. } => {
+            resolve_parameter(outer_diameter, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "沉头大端直径")?;
+            resolve_parameter(included_angle, ParameterUnit::Degree, super::expression::Dimension::Angle, values, "沉头全角")?;
+        },
         LinearPocketPattern { depth, spacing, .. } => {
             resolve_parameter(depth, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "切除深度")?;
             resolve_parameter(spacing, ParameterUnit::Millimeter, super::expression::Dimension::Length, values, "阵列间距")?;
