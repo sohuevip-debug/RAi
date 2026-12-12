@@ -146,7 +146,7 @@ pub fn write_drawing_pdf(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proje
 }
 
 fn build_pdf(pages:Vec<(f64,f64,String)>,drawing_id:&str,revision:u64)->Result<Vec<u8>,String>{
-    let count=2+pages.len()*2+1;let mut objects:Vec<Vec<u8>>=vec![Vec::new();count+1];
+    let max_id=4+pages.len()*2;let mut objects:Vec<Vec<u8>>=vec![Vec::new();max_id+1];
     objects[1]=b"<< /Type /Catalog /Pages 2 0 R >>".to_vec();
     let kids=(0..pages.len()).map(|i|format!("{} 0 R",3+i*2)).collect::<Vec<_>>().join(" ");
     objects[2]=format!("<< /Type /Pages /Kids [{kids}] /Count {} >>",pages.len()).into_bytes();
