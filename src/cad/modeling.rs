@@ -9007,4 +9007,82 @@ mod tests {
         assert_eq!(multi.recompute_cache_stats(), multi_cache);
     }
 
+
+    #[test]
+    fn batch_edits_migrate_multiple_disjoint_occt_history_roots_atomically() {
+        fn add_two_fillet_chain(
+            session: &mut NativeModelingSession,
+            body_id: &BodyId,
+            base: &Solid,
+        ) -> FeatureId {
+            let source = session.document.bodies[body_id].tip.clone().unwrap();
+            let first_edge = capture_edge_reference(source, base.iter_edge().next().unwrap()).unwrap();
+            let first_result = session.create_fillet_on_body(body_id, &[first_edge], 1.0).unwrap();
+            let first_fillet = session.document.bodies[body_id].tip.clone().unwrap();
+            let history = first_result.iter_history().collect::<Vec<_>>();
+            let mut accepted = None;
+            for edge in first_result.iter_edge() {
+                let ancestors: std::collections::BTreeSet<_> = history.iter()
+                    .filter_map(|[post, source]| (*post == edge.id()).then_some(*source)).collect();
+                if ancestors.len() != 1 { continue; }
+                let Ok(reference) = capture_edge_reference(first_fillet.clone(), &edge) else { continue; };
+                let mut candidate = session.clone();
+                if candidate.create_fillet_on_body(body_id, &[reference], 0.5).is_ok() {
+                    accepted = Some(candidate);
+                    break;
+                }
+            }
+            *session = accepted.expect("each independent Body should accept a downstream Fillet");
+            first_fillet
+        }
+
+        let mut session = NativeModelingSession::new();
+        let first_body = BodyId::new(BODY_ID);
+        let first_base = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 30.0, height: 20.0, depth: 10.0,
+        }).unwrap();
+        let second_body = BodyId::new("body-independent-history");
+        let second_base = session.create_body_rectangle_extrusion(
+            second_body.0.clone(), "独立历史 Body",
+            RectExtrudeParameters { width: 30.0, height: 20.0, depth: 10.0 },
+        ).unwrap();
+        let first_root = add_two_fillet_chain(&mut session, &first_body, &first_base);
+        let second_root = add_two_fillet_chain(&mut session, &second_body, &second_base);
+        assert_ne!(first_root, second_root);
+
+        let before = session.current_body_solids().unwrap();
+        let undo_before = session.undo.len();
+        let rebuilt = session.set_feature_parameter_expressions_batch_and_recompute(vec![
+            (first_root.clone(), "radius".into(), "1mm".into()),
+            (second_root.clone(), "radius".into(), "1mm".into()),
+        ]).unwrap();
+        assert_eq!(rebuilt.len(), 2);
+        for body in [&first_body, &second_body] {
+            assert!(rebuilt[body].is_valid());
+            assert!((rebuilt[body].volume() - before[body].volume()).abs() < 1.0e-5);
+        }
+        assert_eq!(session.undo.len(), undo_before + 1);
+        session.undo_bodies().unwrap();
+        session.redo_bodies().unwrap();
+        let after_redo = session.current_body_solids().unwrap();
+        for body in [&first_body, &second_body] {
+            assert!((after_redo[body].volume() - before[body].volume()).abs() < 1.0e-5);
+        }
+
+        let mut first_definition = session.document.features[&first_root].definition.clone();
+        if let FeatureDefinition::Fillet { radius, .. } = &mut first_definition {
+            *radius = ParameterValue::Expression("1mm".into());
+        }
+        let mut second_definition = session.document.features[&second_root].definition.clone();
+        if let FeatureDefinition::Fillet { radius, .. } = &mut second_definition {
+            *radius = ParameterValue::Expression("1mm".into());
+        }
+        let definitions = session.edit_feature_definitions_all_bodies(vec![
+            (first_root, first_definition),
+            (second_root, second_definition),
+        ]).unwrap();
+        assert_eq!(definitions.len(), 2);
+        assert!(definitions.values().all(Solid::is_valid));
+    }
+
 }
