@@ -21,6 +21,7 @@ pub struct PlannedDatumSymbol {
     pub label: String,
     pub view_id: String,
     pub sheet_number: u8,
+    pub reference: TopologyReference,
     pub anchor_mm: [f64; 2],
     pub center_mm: [f64; 2],
     pub bounds_mm: [f64; 4],
@@ -31,6 +32,7 @@ pub struct PlannedFeatureControlFrame {
     pub frame_id: String,
     pub view_id: String,
     pub sheet_number: u8,
+    pub reference: TopologyReference,
     pub anchor_mm: [f64; 2],
     pub origin_mm: [f64; 2],
     pub cells: Vec<String>,
@@ -39,6 +41,8 @@ pub struct PlannedFeatureControlFrame {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct PlannedGdtAnnotations {
+    #[serde(default)]
+    pub attachments: Vec<GdtAttachment>,
     pub datums: Vec<PlannedDatumSymbol>,
     pub frames: Vec<PlannedFeatureControlFrame>,
 }
@@ -108,6 +112,8 @@ pub fn plan_gdt_annotations(
         }
     }
     let mut output = PlannedGdtAnnotations::default();
+    output.attachments = attachments.to_vec();
+    output.attachments.sort_by(|a,b| a.item_id.cmp(&b.item_id));
     let mut required = BTreeSet::new();
     for datum in &gdt.datums {
         required.insert(datum.id.as_str());
@@ -123,7 +129,7 @@ pub fn plan_gdt_annotations(
         let center = [attachment.anchor_mm[0] + 10.0, attachment.anchor_mm[1] + 8.0 + index * 5.0];
         output.datums.push(PlannedDatumSymbol {
             datum_id: datum.id.clone(), label: datum.label.clone(), view_id: datum.view_id.clone(),
-            sheet_number: view.sheet_number, anchor_mm: attachment.anchor_mm, center_mm: center,
+            sheet_number: view.sheet_number, reference: datum.reference.clone(), anchor_mm: attachment.anchor_mm, center_mm: center,
             bounds_mm: [center[0]-3.0, center[1]-3.0, center[0]+3.0, center[1]+3.0],
         });
     }
@@ -143,7 +149,7 @@ pub fn plan_gdt_annotations(
         let origin = [attachment.anchor_mm[0] + 10.0, attachment.anchor_mm[1] - 9.0 - index * 7.0];
         output.frames.push(PlannedFeatureControlFrame {
             frame_id: frame.id.clone(), view_id: frame.view_id.clone(), sheet_number: view.sheet_number,
-            anchor_mm: attachment.anchor_mm, origin_mm: origin, cells,
+            reference: frame.controlled_feature.clone(), anchor_mm: attachment.anchor_mm, origin_mm: origin, cells,
             bounds_mm: [origin[0], origin[1]-3.5, origin[0]+width, origin[1]+3.5],
         });
     }
@@ -180,6 +186,11 @@ pub fn audit_gdt_annotations(
         if intent.is_none() {
             out.push(DrawingProblem::error(DrawingProblemCode::InvalidGdtIntent, Some(&datum.datum_id), "planned datum has no matching authored datum symbol"));
         }
+        let attachment = placed.attachments.iter().find(|a| a.item_id == datum.datum_id);
+        if intent.map_or(true, |d| d.reference != datum.reference)
+            || attachment.map_or(true, |a| a.view_id != datum.view_id || a.reference != datum.reference || a.anchor_mm != datum.anchor_mm) {
+            out.push(DrawingProblem::error(DrawingProblemCode::InvalidGdtIntent, Some(&datum.datum_id), "planned datum no longer matches its exact OCCT attachment evidence"));
+        }
         if !plan.views.iter().any(|v| v.view_id == datum.view_id && v.sheet_number == datum.sheet_number) {
             out.push(DrawingProblem::error(DrawingProblemCode::MissingView, Some(&datum.datum_id), "planned datum view/sheet placement does not match the drawing plan"));
         }
@@ -198,6 +209,11 @@ pub fn audit_gdt_annotations(
         let intent = gdt.frames.iter().find(|f| f.id == frame.frame_id && f.view_id == frame.view_id);
         if intent.is_none() {
             out.push(DrawingProblem::error(DrawingProblemCode::InvalidGdtIntent, Some(&frame.frame_id), "planned frame has no matching authored feature control frame"));
+        }
+        let attachment = placed.attachments.iter().find(|a| a.item_id == frame.frame_id);
+        if intent.map_or(true, |f| f.controlled_feature != frame.reference)
+            || attachment.map_or(true, |a| a.view_id != frame.view_id || a.reference != frame.reference || a.anchor_mm != frame.anchor_mm) {
+            out.push(DrawingProblem::error(DrawingProblemCode::InvalidGdtIntent, Some(&frame.frame_id), "planned frame no longer matches its exact OCCT attachment evidence"));
         }
         if !plan.views.iter().any(|v| v.view_id == frame.view_id && v.sheet_number == frame.sheet_number) {
             out.push(DrawingProblem::error(DrawingProblemCode::MissingView, Some(&frame.frame_id), "planned frame view/sheet placement does not match the drawing plan"));
