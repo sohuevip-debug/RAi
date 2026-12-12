@@ -1287,9 +1287,24 @@ impl NativeModelingSession {
         depth_mm: f64,
         extent: PocketExtent,
     ) -> Result<Solid, String> {
+        self.create_hole_on_body_on_plane(body_id, SketchPlane::GlobalXy, center, diameter_mm, depth_mm, extent)
+    }
+
+    /// Create a native Hole on an explicit, stable local sketch frame.
+    /// The plane's negative normal is the inward cutter direction for Placed frames.
+    pub fn create_hole_on_body_on_plane(
+        &mut self,
+        body_id: &BodyId,
+        plane: SketchPlane,
+        center: [f64; 2],
+        diameter_mm: f64,
+        depth_mm: f64,
+        extent: PocketExtent,
+    ) -> Result<Solid, String> {
         if center.iter().any(|value| !value.is_finite()) {
             return Err("孔中心坐标必须是有限数值。".into());
         }
+        plane.validate()?;
         validate_depth(diameter_mm)?;
         if diameter_mm <= 0.0 {
             return Err("孔径必须是正数。".into());
@@ -1306,6 +1321,7 @@ impl NativeModelingSession {
             body_id, id, format!("{} Hole Ø{:.3}", body_id.0, diameter_mm),
             FeatureDefinition::Hole {
                 target,
+                plane,
                 center,
                 diameter: ParameterValue::Scalar { value: diameter_mm, unit: ParameterUnit::Millimeter },
                 depth: ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter },
