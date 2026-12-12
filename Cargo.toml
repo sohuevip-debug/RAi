@@ -19,7 +19,7 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
-cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "0c6989f06b7882f4c37f4c7b061534c1026532e4", features = ["source"] }
+cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "130569ae4f2ebdb5ab2201fee4d519e558b7289f", features = ["source"] }
 cad-ir = { git = "https://github.com/sohuevip-debug/cad-IR", rev = "edc3b49c650f991b9064598560f1cb3491d41c68" } # canonical IR; includes RVM fixes and SolidWorks SLDPRT/SLDASM adapter
 # MIT-licensed MitCad solver and vector helper, vendored from one pinned upstream revision.
 mitcad-solver = { path = "vendor/mitcad-solver" }
@@ -45,7 +45,7 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 sha2 = "0.10"
 
 [patch.crates-io]
-cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "0c6989f06b7882f4c37f4c7b061534c1026532e4" }
+cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "130569ae4f2ebdb5ab2201fee4d519e558b7289f" }
 
 [profile.release]
 opt-level = 3
