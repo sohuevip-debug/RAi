@@ -291,8 +291,8 @@ pub fn transfer_edge_references_through_history(
 }
 
 /// Build an atomic old-token -> new-token map for a mixed downstream selection.
-/// Edge and face lineage are supported; vertices are rejected until cadrum exposes
-/// an equivalent OCCT vertex-history contract. No partial map is returned.
+/// Face, edge and vertex lineage are transferred from the same OCCT builder pass.
+/// Missing, stale or one-to-many descendants reject the entire map.
 pub fn transfer_topology_references_through_history(
     source_feature: &FeatureId,
     result_feature: FeatureId,
