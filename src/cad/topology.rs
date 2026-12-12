@@ -292,6 +292,71 @@ pub fn resolve_edge_reference(
     Ok(first.clone())
 }
 
+/// Transfer an edge reference from an operation input to its output using
+/// cadrum's OCCT BRepTools_History-derived edge-lineage pairs. Only direct
+/// builder history is supported; absent or one-to-many mappings are rejected.
+pub fn resolve_edge_reference_through_history(
+    source_feature: &FeatureId,
+    source_solid: &Solid,
+    result_solid: &Solid,
+    reference: &TopologyReference,
+) -> Result<Edge, TopologyResolutionError> {
+    let source_edge = resolve_edge_reference(source_feature, source_solid, reference)?;
+    let source_id = source_edge.id();
+    let mut result_ids = result_solid.iter_history()
+        .filter_map(|[post_id, src_id]| (src_id == source_id).then_some(post_id));
+    let Some(result_id) = result_ids.next() else {
+        return Err(TopologyResolutionError::StaleReference(
+            "OCCT builder did not report a surviving or modified result edge for this source edge".into(),
+        ));
+    };
+    if result_ids.next().is_some() {
+        return Err(TopologyResolutionError::AmbiguousReference(
+            "OCCT builder mapped this source edge to multiple result edges".into(),
+        ));
+    }
+    let mut edges = result_solid.iter_edge().filter(|edge| edge.id() == result_id);
+    let Some(edge) = edges.next() else {
+        return Err(TopologyResolutionError::StaleReference(
+            "OCCT edge-history target is absent from the result solid".into(),
+        ));
+    };
+    if edges.next().is_some() {
+        return Err(TopologyResolutionError::AmbiguousReference(
+            "OCCT edge-history target resolves to multiple result edges".into(),
+        ));
+    }
+    Ok(edge.clone())
+}
+
+/// Transfer a complete edge selection through one OCCT builder operation.
+/// Any edge without exactly one history descendant rejects the whole selection.
+pub fn resolve_edge_references_through_history(
+    source_feature: &FeatureId,
+    source_solid: &Solid,
+    result_solid: &Solid,
+    references: &[TopologyReference],
+) -> Result<Vec<Edge>, TopologyResolutionError> {
+    if references.is_empty() {
+        return Err(TopologyResolutionError::InvalidReference(
+            "at least one edge reference is required".into(),
+        ));
+    }
+    let mut unique = std::collections::HashSet::with_capacity(references.len());
+    for reference in references {
+        if !unique.insert(reference.persistent_name.as_str()) {
+            return Err(TopologyResolutionError::InvalidReference(
+                "the edge selection contains a duplicate persistent reference".into(),
+            ));
+        }
+    }
+    references.iter()
+        .map(|reference| resolve_edge_reference_through_history(
+            source_feature, source_solid, result_solid, reference,
+        ))
+        .collect()
+}
+
 /// Resolve a set atomically: a single stale/ambiguous reference rejects the
 /// entire selection, preventing partial Fillet/Chamfer application.
 pub fn resolve_edge_references(
