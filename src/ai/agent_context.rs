@@ -1,0 +1,169 @@
+//! Compact, deterministic native context projection for provider/tool adapters.
+//!
+//! This module contains no provider SDK and performs no CAD mutations. It turns
+//! the authoritative NativeCadContextSnapshot into an engineering brief.
+use super::native_tools::NativeCadContextSnapshot;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentContextIssueKind {
+    NoBody, NoActiveBody, NoFeatures, SketchSolveFailed, SuppressedFeature, MissingDependency,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentContextIssue {
+    pub kind: AgentContextIssueKind,
+    pub subject_id: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeAgentBrief {
+    pub document_id: String,
+    pub document_name: String,
+    pub revision: u64,
+    pub length_unit: String,
+    pub body_count: usize,
+    pub active_body_ids: Vec<String>,
+    pub feature_count: usize,
+    pub sketch_count: usize,
+    pub named_parameter_count: usize,
+    pub issues: Vec<AgentContextIssue>,
+    pub prompt_context: String,
+}
+
+impl NativeAgentBrief {
+    pub fn from_snapshot(snapshot: &NativeCadContextSnapshot) -> Self {
+        let active_body_ids: Vec<String> = snapshot.bodies.iter()
+            .filter(|body| body.active).map(|body| body.id.clone()).collect();
+        let mut issues = Vec::new();
+
+        if snapshot.bodies.is_empty() {
+            issues.push(AgentContextIssue { kind: AgentContextIssueKind::NoBody,
+                subject_id: None, message: "当前文档没有 Body；不能假设存在可编辑实体。".into() });
+        } else if active_body_ids.is_empty() {
+            issues.push(AgentContextIssue { kind: AgentContextIssueKind::NoActiveBody,
+                subject_id: None, message: "当前没有活动 Body；新增特征前必须明确目标 Body。".into() });
+        }
+        if snapshot.features.is_empty() {
+            issues.push(AgentContextIssue { kind: AgentContextIssueKind::NoFeatures,
+                subject_id: None, message: "Feature Tree 为空；当前没有可引用的原生特征。".into() });
+        }
+        for sketch in &snapshot.sketches {
+            if let Some(error) = &sketch.solve_error {
+                issues.push(AgentContextIssue { kind: AgentContextIssueKind::SketchSolveFailed,
+                    subject_id: Some(sketch.feature_id.clone()), message: format!("草图求解诊断失败：{error}") });
+            }
+        }
+        for feature in &snapshot.features {
+            if feature.suppressed {
+                issues.push(AgentContextIssue { kind: AgentContextIssueKind::SuppressedFeature,
+                    subject_id: Some(feature.id.clone()), message: format!("特征 '{}' 当前处于抑制状态。", feature.name) });
+            }
+            for dependency in &feature.dependencies {
+                if !snapshot.features.iter().any(|candidate| candidate.id == *dependency) {
+                    issues.push(AgentContextIssue { kind: AgentContextIssueKind::MissingDependency,
+                        subject_id: Some(feature.id.clone()),
+                        message: format!("特征 '{}' 引用了缺失依赖 '{}'。", feature.name, dependency) });
+                }
+            }
+        }
+
+        let mut lines = vec![
+            format!("Document: {} ({})", snapshot.document_name, snapshot.document_id),
+            format!("Revision: {}", snapshot.document_revision),
+            format!("Length unit: {}", snapshot.length_unit),
+            format!("Bodies: {}; active: {}", snapshot.bodies.len(),
+                if active_body_ids.is_empty() { "none".into() } else { active_body_ids.join(", ") }),
+            format!("Features: {}; sketches: {}; named parameters: {}",
+                snapshot.features.len(), snapshot.sketches.len(), snapshot.named_parameters.len()),
+            "Authority: native CadDocument + Feature Tree + RAi evaluator + OCCT.".into(),
+            "Policy: inspect first; propose typed edits; require explicit approval; reject stale revisions.".into(),
+        ];
+        for body in &snapshot.bodies {
+            lines.push(format!("BODY {} name={:?} tip={} features={} active={}",
+                body.id, body.name, body.tip_feature_id.as_deref().unwrap_or("none"),
+                body.feature_count, body.active));
+        }
+        for feature in &snapshot.features {
+            lines.push(format!("FEATURE {} kind={} name={:?} deps=[{}] downstream=[{}] tip={} suppressed={}",
+                feature.id, feature.kind, feature.name, feature.dependencies.join(","),
+                feature.downstream.join(","), feature.is_body_tip, feature.suppressed));
+        }
+        for sketch in &snapshot.sketches {
+            let solver = if let Some(report) = &sketch.solve_report {
+                format!("backend={} dof={:?} iterations={} conflicts={} warnings={}",
+                    report.backend, report.degrees_of_freedom, report.iterations,
+                    report.conflicting_constraints, report.warnings)
+            } else {
+                format!("solver-error={}", sketch.solve_error.as_deref().unwrap_or("unknown"))
+            };
+            lines.push(format!("SKETCH {} {}", sketch.feature_id, solver));
+        }
+        for (name, expression) in &snapshot.named_parameters {
+            lines.push(format!("PARAM {} = {}", name, expression));
+        }
+        for issue in &issues {
+            lines.push(format!("ISSUE {:?} subject={} {}", issue.kind,
+                issue.subject_id.as_deref().unwrap_or("-"), issue.message));
+        }
+
+        Self {
+            document_id: snapshot.document_id.clone(), document_name: snapshot.document_name.clone(),
+            revision: snapshot.document_revision, length_unit: snapshot.length_unit.clone(),
+            body_count: snapshot.bodies.len(), active_body_ids,
+            feature_count: snapshot.features.len(), sketch_count: snapshot.sketches.len(),
+            named_parameter_count: snapshot.named_parameters.len(), issues,
+            prompt_context: lines.join("\n"),
+        }
+    }
+
+    pub fn has_blocking_issues(&self) -> bool {
+        self.issues.iter().any(|issue| matches!(issue.kind,
+            AgentContextIssueKind::NoBody | AgentContextIssueKind::NoActiveBody
+            | AgentContextIssueKind::SketchSolveFailed | AgentContextIssueKind::MissingDependency))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::native_tools::{NativeBodyContext, NativeFeatureContext};
+
+    fn empty_snapshot() -> NativeCadContextSnapshot {
+        NativeCadContextSnapshot {
+            document_id: "doc-1".into(), document_name: "Bracket".into(),
+            document_revision: 4, length_unit: "Millimeter".into(),
+            bodies: vec![], features: vec![], sketches: vec![], named_parameters: vec![],
+        }
+    }
+
+    #[test]
+    fn empty_document_is_reported_as_blocked_context() {
+        let brief = NativeAgentBrief::from_snapshot(&empty_snapshot());
+        assert!(brief.has_blocking_issues());
+        assert!(brief.prompt_context.contains("Bodies: 0"));
+    }
+
+    #[test]
+    fn reports_missing_dependencies_and_suppressed_features() {
+        let mut snapshot = empty_snapshot();
+        snapshot.bodies.push(NativeBodyContext { id: "body".into(), name: "Body".into(),
+            tip_feature_id: Some("f1".into()), feature_count: 1, active: true });
+        snapshot.features.push(NativeFeatureContext { id: "f1".into(), name: "Pocket".into(),
+            kind: "Pocket".into(), dependencies: vec!["missing".into()], downstream: vec![],
+            is_body_tip: true, suppressed: true });
+        let brief = NativeAgentBrief::from_snapshot(&snapshot);
+        assert!(brief.has_blocking_issues());
+        assert!(brief.issues.iter().any(|issue| issue.kind == AgentContextIssueKind::MissingDependency));
+        assert!(brief.issues.iter().any(|issue| issue.kind == AgentContextIssueKind::SuppressedFeature));
+    }
+
+    #[test]
+    fn prompt_context_is_revision_bound_and_deterministic() {
+        let snapshot = empty_snapshot();
+        let first = NativeAgentBrief::from_snapshot(&snapshot);
+        let second = NativeAgentBrief::from_snapshot(&snapshot);
+        assert_eq!(first.prompt_context, second.prompt_context);
+        assert!(first.prompt_context.contains("Revision: 4"));
+    }
+}
