@@ -10,6 +10,7 @@ use crate::cad::{CadDocument, FeatureState};
 use super::projection::{Point2, Point3, ProjectionResult};
 use crate::cad::{
     resolve_face_reference, resolve_vertex_reference, FeatureOutputCache, FeatureId, TopologyReferenceKind,
+    FeatureDefinition, ParameterUnit, ParameterValue, PocketExtent,
 };
 use std::collections::BTreeMap;
 
@@ -119,17 +120,30 @@ fn analytic_face_measurement(
     let offset = radial * radius;
     let witnesses = match kind {
         DimensionKind::Radius => [surface.origin, surface.origin + offset],
-        DimensionKind::Diameter => [surface.origin - offset, surface.origin + offset],
+        DimensionKind::Diameter | DimensionKind::HoleCallout => [surface.origin - offset, surface.origin + offset],
         _ => return Err("analytic face measurement only supports radius and diameter".into()),
     };
-    let value = if kind == DimensionKind::Diameter { radius * 2.0 } else { radius };
+    let value = if matches!(kind, DimensionKind::Diameter | DimensionKind::HoleCallout) { radius * 2.0 } else { radius };
     let basis = match surface.kind {
         cadrum::SurfaceKind::Cylinder { .. } => "OCCT cylindrical face analytic radius; end-on projection",
         cadrum::SurfaceKind::Sphere { .. } => "OCCT spherical face analytic radius",
         _ => unreachable!(),
     };
-    let prefix = if kind == DimensionKind::Diameter { Some("⌀") } else { Some("R") };
+    let prefix = if matches!(kind, DimensionKind::Diameter | DimensionKind::HoleCallout) { Some("⌀") } else { Some("R") };
     Ok((value, witnesses, basis, prefix))
+}
+
+
+fn parameter_length_mm(value:&ParameterValue,label:&str)->Result<f64,String>{
+    let (number,unit)=match value{
+        ParameterValue::Scalar{value,unit}=>(*value,*unit),
+        ParameterValue::Expression(_)=>return Err(format!("{label} is expression-driven; resolve the expression before creating a semantic hole callout")),
+        _=>return Err(format!("{label} is not a scalar length parameter")),
+    };
+    let factor=match unit{ParameterUnit::Millimeter=>1.0,ParameterUnit::Centimeter=>10.0,ParameterUnit::Meter=>1000.0,_=>return Err(format!("{label} must use a length unit"))};
+    let mm=number*factor;
+    if !mm.is_finite()||mm<=0.0{return Err(format!("{label} must resolve to a finite positive length"));}
+    Ok(mm)
 }
 
 fn label_rect(anchor: [f64;2], text: &str) -> [f64;4] {
@@ -293,6 +307,7 @@ fn plan_projection_layout_with_lookup<'a>(
         let right = cadrum::DVec3::new(
             projection.frame.right.x, projection.frame.right.y, projection.frame.right.z,
         );
+        let mut semantic_suffix: Option<String> = None;
         let resolved: Result<(f64, [cadrum::DVec3; 2], &'static str, Option<&'static str>), String> =
             match intent.kind {
                 DimensionKind::Radius | DimensionKind::Diameter => {
@@ -319,6 +334,33 @@ fn plan_projection_layout_with_lookup<'a>(
                         }
                     }
                 }
+                DimensionKind::HoleCallout => (|| -> Result<(f64, [cadrum::DVec3; 2], &'static str, Option<&'static str>), String> {
+                    if intent.references.len()!=1||intent.references[0].kind!=TopologyReferenceKind::Face{
+                        return Err("Hole callout requires exactly one persistent cylindrical face reference on a native Hole feature".into());
+                    }
+                    let reference=&intent.references[0];
+                    let feature=document.features.get(&reference.source_feature).ok_or_else(||format!("hole feature '{}' does not exist",reference.source_feature.0))?;
+                    if feature.suppressed||feature.state!=FeatureState::UpToDate{return Err(format!("hole feature '{}' is suppressed or not recomputed for the current revision",reference.source_feature.0));}
+                    let (diameter,depth,extent,termination_face)=match &feature.definition{
+                        FeatureDefinition::Hole{diameter,depth,extent,termination_face,..}=>(diameter,depth,extent,termination_face),
+                        _=>return Err("Hole callout face reference must originate from a native Hole feature".into()),
+                    };
+                    let expected_diameter=parameter_length_mm(diameter,"Hole diameter")?;
+                    let suffix=match extent{
+                        PocketExtent::ThroughAll=>" THRU".to_owned(),
+                        PocketExtent::Blind=>{let depth_mm=parameter_length_mm(depth,"Hole depth")?;let(value,unit)=match spec.units{super::DrawingUnits::Millimeter=>(depth_mm," mm"),super::DrawingUnits::Inch=>(depth_mm/25.4," in")};format!(" × {:.2}{} DEEP",value,unit)},
+                        PocketExtent::UpToFace=>{if termination_face.is_none(){return Err("UpToFace hole callout has no persistent termination face".into());}" UP TO FACE".to_owned()},
+                    };
+                    let solid=get_solid(&reference.source_feature).ok_or_else(||format!("hole feature '{}' has no current OCCT solid output",reference.source_feature.0))?;
+                    let face=resolve_face_reference(&reference.source_feature,solid,reference).map_err(|e|e.to_string())?;
+                    let surface=face.surface().ok_or_else(||"Hole callout requires an exact OCCT analytic cylindrical face".to_owned())?;
+                    if !matches!(surface.kind,cadrum::SurfaceKind::Cylinder{..}){return Err("Hole callout reference does not resolve to a cylindrical OCCT face".into());}
+                    let measured=analytic_face_measurement(surface,DimensionKind::HoleCallout,direction,right)?;
+                    let tolerance=expected_diameter.abs().max(1.0)*1.0e-6;
+                    if (measured.0-expected_diameter).abs()>tolerance{return Err(format!("OCCT cylindrical face diameter {:.6} mm does not match native Hole parameter {:.6} mm",measured.0,expected_diameter));}
+                    semantic_suffix=Some(suffix);
+                    Ok(measured)
+                })(),
                 DimensionKind::Linear | DimensionKind::Coordinate => {
                     let points = intent.references.iter().map(|reference| {
                         if reference.kind != TopologyReferenceKind::Vertex {
@@ -390,7 +432,7 @@ fn plan_projection_layout_with_lookup<'a>(
                 "Dimension witness points collapse in the selected projection."));
             continue;
         }
-        let formatted_text = format_length(value_mm, spec, intent.prefix.as_deref().or(analytic_prefix), intent.suffix.as_deref());
+        let formatted_text = format_length(value_mm, spec, intent.prefix.as_deref().or(analytic_prefix), semantic_suffix.as_deref().or(intent.suffix.as_deref()));
         let Some(anchor) = choose_dimension_anchor(
             sheet_points[0], sheet_points[1], view, &plan, &formatted_text, intent.placement,
         ) else {
