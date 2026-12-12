@@ -72,6 +72,9 @@ fn write_curve(out: &mut String, curve: &super::projection::ProjectedCurve) -> R
             pair(out, 42, format!("{:.12}", std::f64::consts::TAU));
         }
         Curve2::Nurbs { degree, rational, periodic, reversed, poles, weights, knots, multiplicities, .. } => {
+            if *periodic {
+                return Err(format!("curve '{}' uses a periodic NURBS basis that is not yet representable as a standards-safe DXF SPLINE", curve.id));
+            }
             if knots.len() != multiplicities.len() || poles.len() < 2 {
                 return Err(format!("curve '{}' has an incomplete NURBS basis", curve.id));
             }
@@ -241,6 +244,23 @@ mod tests {
         assert!(dxf.contains("VISIBLE"));
         assert!(dxf.contains("10.000000000000"));
         assert!(dxf.ends_with("0\nEOF\n"));
+    }
+
+    #[test]
+    fn rejects_periodic_nurbs_instead_of_emitting_invalid_dxf() {
+        let projection = projection(Curve2::Nurbs {
+            degree: 2, rational: true, periodic: true, reversed: false,
+            first: 0.0, last: 1.0,
+            poles: vec![
+                Point2 { x: 0.0, y: 0.0 },
+                Point2 { x: 1.0, y: 0.0 },
+                Point2 { x: 1.0, y: 1.0 },
+            ],
+            weights: vec![1.0, 1.0, 1.0],
+            knots: vec![0.0, 1.0],
+            multiplicities: vec![2, 1],
+        });
+        assert!(write_projection_dxf(&projection).is_err());
     }
 
     #[test]
