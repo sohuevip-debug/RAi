@@ -3290,6 +3290,42 @@ impl NativeModelingSession {
     /// Suppress or restore a terminal solid modifier without deleting its history.
     /// The current implementation deliberately refuses intermediate features: downstream
     /// dependency rewrites require a true graph-bypass operation, not a boolean flag.
+    /// Apply an OCCT-history-derived topology remap as a native modeling transaction.
+    /// Downstream features are dirtied and recomputed before the new document/cache
+    /// state is committed; any failure restores both the document and OCCT cache.
+    pub fn remap_topology_references(
+        &mut self,
+        source_feature: &FeatureId,
+        result_feature: &FeatureId,
+        replacements: &std::collections::BTreeMap<String, TopologyReference>,
+    ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
+        let before = self.document.clone();
+        let cache_before = self.output_cache.borrow().clone();
+        let result = (|| {
+            let changed = self.document.remap_topology_references(
+                source_feature, result_feature, replacements,
+            ).map_err(|error| error.to_string())?;
+            if changed == 0 { return self.current_body_solids(); }
+            let solids = self.rebuild_current_body_solids()?;
+            self.mark_recomputed_features()?;
+            Ok(solids)
+        })();
+        match result {
+            Ok(solids) => {
+                if self.document != before {
+                    self.undo.push(before);
+                    self.redo.clear();
+                }
+                Ok(solids)
+            }
+            Err(error) => {
+                self.document = before;
+                *self.output_cache.borrow_mut() = cache_before;
+                Err(error)
+            }
+        }
+    }
+
     pub fn set_feature_suppressed(
         &mut self,
         feature_id: &FeatureId,
