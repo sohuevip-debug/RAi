@@ -389,14 +389,21 @@ pub fn write_sheet_dxf(
         pair(&mut annotations, 8, "DIMENSIONS");
         pair(&mut annotations, 100, "AcDbDimension");
         pair(&mut annotations, 2, format!("*D{}", index + 1));
-        pair(&mut annotations, 70, 1); // aligned dimension
+        pair(&mut annotations, 70, if dimension.kind == super::DimensionKind::Coordinate { 6 } else { 1 });
         pair(&mut annotations, 1, &dimension.formatted_text);
         pair(&mut annotations, 3, "STANDARD");
         point(&mut annotations, 10, 20, 30, dimension.anchor_mm[0], dimension.anchor_mm[1]);
-        pair(&mut annotations, 100, "AcDbAlignedDimension");
-        point(&mut annotations, 13, 23, 33, first[0], first[1]);
-        point(&mut annotations, 14, 24, 34, second[0], second[1]);
-        pair(&mut annotations, 50, format!("{rotation:.12}"));
+        if dimension.kind == super::DimensionKind::Coordinate {
+            pair(&mut annotations, 100, "AcDbOrdinateDimension");
+            point(&mut annotations, 13, 23, 33, second[0], second[1]);
+            point(&mut annotations, 14, 24, 34, dimension.anchor_mm[0], dimension.anchor_mm[1]);
+            pair(&mut annotations, 71, 0); // X ordinate
+        } else {
+            pair(&mut annotations, 100, "AcDbAlignedDimension");
+            point(&mut annotations, 13, 23, 33, first[0], first[1]);
+            point(&mut annotations, 14, 24, 34, second[0], second[1]);
+            pair(&mut annotations, 50, format!("{rotation:.12}"));
+        }
     }
     // ISO-style printable frame, with a reserved lower-right title-block zone.
     let left = 10.0;
