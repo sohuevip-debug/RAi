@@ -454,8 +454,8 @@ mod tests {
         let batch=crate::drawing::dxf::write_drawing_dxf_sheets_with_gdt(&spec,&plan,&projections,&gdt,&placed).unwrap();
         assert_eq!(batch.len(),1);
         assert_eq!(batch[0].0,1);
-        assert!(dxf.contains("0\\nCIRCLE\\n"));
-        assert!(dxf.ends_with("0\\nEOF\\n"));
+        assert!(dxf.contains("0\nCIRCLE\n"));
+        assert!(dxf.ends_with("0\nEOF\n"));
     }
 
     #[test]
