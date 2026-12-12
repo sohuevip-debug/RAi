@@ -3335,6 +3335,9 @@ impl NativeModelingSession {
         }
 
         let before = self.document.clone();
+        // Geometry recompute is transactional too: a rejected restore must
+        // not discard the last known-good OCCT outputs for the suppressed model.
+        let cache_before = self.output_cache.borrow().clone();
         let result = (|| {
             self.document.features.get_mut(feature_id)
                 .ok_or_else(|| format!("找不到特征：{}", feature_id.0))?
@@ -3356,7 +3359,7 @@ impl NativeModelingSession {
             }
             Err(error) => {
                 self.document = before;
-                self.output_cache.borrow_mut().clear();
+                *self.output_cache.borrow_mut() = cache_before;
                 Err(error)
             }
         }
@@ -5604,6 +5607,38 @@ mod tests {
         let remaining = session.delete_feature_cascade(&pattern_id).unwrap().unwrap();
         assert!(remaining.is_valid());
         assert!(!session.document.features.contains_key(&pattern_id));
+    }
+
+    #[test]
+    fn failed_terminal_restore_preserves_suppressed_document_and_occt_cache() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 100.0, height: 40.0, depth: 20.0,
+        }).unwrap();
+        let seed = SketchDefinition { plane: SketchPlane::GlobalXy, entities: vec![SketchEntity {
+            id: "seed-hole".into(),
+            geometry: SketchEntityGeometry::Circle {
+                center: [-20.0, 0.0],
+                radius: ParameterValue::Scalar { value: 3.0, unit: ParameterUnit::Millimeter },
+            },
+        }], constraints: Vec::new() };
+        session.create_linear_pocket_pattern(seed, 10.0, 3, 20.0, [1.0, 0.0]).unwrap();
+        let pattern_id = FeatureId::new("linear-pocket-pattern");
+        session.set_terminal_feature_suppressed(true).unwrap();
+        let cached = session.recompute_cache_stats();
+        assert!(cached.retained_outputs > 0);
+
+        if let FeatureDefinition::LinearPocketPattern { count, .. } =
+            &mut session.document.features.get_mut(&pattern_id).unwrap().definition {
+            *count = 1; // Invalid pattern; restore must fail before geometry is changed.
+        } else {
+            panic!("expected linear pattern feature");
+        }
+        let revision = session.document.revision;
+        assert!(session.set_terminal_feature_suppressed(false).is_err());
+        assert_eq!(session.document.revision, revision);
+        assert!(session.document.features[&pattern_id].suppressed);
+        assert_eq!(session.recompute_cache_stats(), cached);
     }
 
     #[test]
