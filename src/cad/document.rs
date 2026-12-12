@@ -282,11 +282,18 @@ impl CadDocument {
                     }
                 }
             }
-            if let FeatureDefinition::Sketch { sketch } = &feature.definition {
-                if let SketchPlane::Datum(datum_id) = &sketch.plane {
-                    if !self.datum_planes.contains_key(datum_id) {
-                        return Err(fail("DATUM_PLANE_MISSING", format!("Sketch '{}' references missing Datum Plane '{}'.", id.0, datum_id)));
-                    }
+            let referenced_plane = match &feature.definition {
+                FeatureDefinition::Sketch { sketch } => Some(&sketch.plane),
+                FeatureDefinition::Hole { plane, .. }
+                | FeatureDefinition::Counterbore { plane, .. }
+                | FeatureDefinition::Countersink { plane, .. } => Some(plane),
+                _ => None,
+            };
+            if let Some(SketchPlane::Datum(datum_id)) = referenced_plane {
+                if datum_id.trim().is_empty() || !self.datum_planes.contains_key(datum_id) {
+                    return Err(fail("DATUM_PLANE_MISSING", format!(
+                        "Feature '{}' references missing or empty Datum Plane '{}'.", id.0, datum_id
+                    )));
                 }
             }
             let mut dependencies = HashSet::new();
