@@ -21,7 +21,7 @@ pub mod pdf;
 pub mod release;
 pub mod gdt;
 pub mod gdt_layout;
-pub use gdt_layout::{audit_gdt_annotations, plan_gdt_annotations, GdtAttachment, PlannedGdtAnnotations};
+pub use gdt_layout::{audit_gdt_annotations, plan_gdt_annotations, write_drawing_svg_sheets_with_gdt, write_sheet_svg_with_gdt, GdtAttachment, PlannedGdtAnnotations};
 
 pub use layout::plan_projection_layout;
 pub use dimensions::{plan_projection_layout_with_cache, plan_projection_layout_with_solids};
