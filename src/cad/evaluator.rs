@@ -647,6 +647,24 @@ pub fn recompute_document_bodies_with_cache(
 /// Incrementally recompute the dependency closure of one or more changed
 /// features. Unaffected cached outputs are reused after dependency-fingerprint
 /// validation; missing or stale entries are conservatively evaluated.
+/// Recompute using the document's Dirty feature states as change roots.
+/// If no reliable dirty roots exist (for example after loading a document or
+/// when callers mutate definitions without invalidating state), fall back to
+/// the fingerprint-checked full traversal.
+pub fn recompute_document_bodies_dirty_with_cache(
+    document: &CadDocument,
+    cache: &mut FeatureOutputCache,
+) -> Result<BTreeMap<BodyId, Solid>, String> {
+    let dirty: Vec<FeatureId> = document.features.values()
+        .filter(|feature| !feature.suppressed && feature.state == super::document::FeatureState::Dirty)
+        .map(|feature| feature.id.clone())
+        .collect();
+    if dirty.is_empty() || cache.entries.is_empty() {
+        return recompute_document_bodies_with_cache(document, cache);
+    }
+    recompute_document_bodies_from_changes_with_cache(document, &dirty, cache)
+}
+
 pub fn recompute_document_bodies_from_changes_with_cache(
     document: &CadDocument,
     changed_features: &[FeatureId],
