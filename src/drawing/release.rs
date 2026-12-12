@@ -281,4 +281,38 @@ mod tests {
         let altered = event_hash(1, ReleaseAction::Approve, "approver", "2026-12-12T11:00:00Z", &"b".repeat(64), &None).unwrap();
         assert_ne!(second, altered);
     }
+
+    fn empty_ledger() -> DrawingReleaseLedger {
+        DrawingReleaseLedger {
+            schema_version: SCHEMA_VERSION,
+            drawing_id: "D-1".into(),
+            model_document_id: "M-1".into(),
+            model_revision: 7,
+            spec_sha256: "a".repeat(64),
+            plan_sha256: "b".repeat(64),
+            audit_sha256: "c".repeat(64),
+            artifact_sha256: "d".repeat(64),
+            events: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn release_state_machine_requires_independent_approval() {
+        let mut ledger = empty_ledger();
+        assert!(ledger.release("releaser", "2026-12-12T12:00:00Z").is_err());
+        ledger.append(ReleaseAction::Check, "checker", "2026-12-12T10:00:00Z", "c".repeat(64)).unwrap();
+        assert!(ledger.approve("checker", "2026-12-12T11:00:00Z").is_err());
+        ledger.approve("approver", "2026-12-12T11:00:00Z").unwrap();
+        ledger.release("releaser", "2026-12-12T12:00:00Z").unwrap();
+        assert_eq!(ledger.stage(), Some(ReleaseStage::Released));
+        assert!(ledger.verify_integrity().is_ok());
+    }
+
+    #[test]
+    fn release_integrity_rejects_modified_event() {
+        let mut ledger = empty_ledger();
+        ledger.append(ReleaseAction::Check, "checker", "2026-12-12T10:00:00Z", "c".repeat(64)).unwrap();
+        ledger.events[0].actor = "tampered".into();
+        assert!(ledger.verify_integrity().is_err());
+    }
 }
