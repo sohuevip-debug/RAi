@@ -128,6 +128,104 @@ pub fn dispatch_native_agent_tool(
     }
 }
 
+
+/// Upper bound for one model response. Prevents unbounded tool-call fan-out.
+pub const MAX_NATIVE_AGENT_TOOL_CALLS_PER_TURN: usize = 8;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeAgentToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments_json: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeAgentRunStatus {
+    Completed,
+    AwaitingUserApproval,
+    Rejected,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativeAgentToolResult {
+    pub call_id: String,
+    pub tool_name: String,
+    pub response: Result<NativeAgentToolResponse, String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativeAgentRun {
+    pub document_id: String,
+    pub document_revision: u64,
+    pub status: NativeAgentRunStatus,
+    pub results: Vec<NativeAgentToolResult>,
+    /// Calls after the approval barrier are returned untouched for later continuation.
+    pub deferred_calls: Vec<NativeAgentToolCall>,
+}
+
+/// Execute a bounded set of provider tool calls against one immutable document
+/// revision. Read/validation tools can run in sequence; the first edit proposal
+/// creates an approval barrier and defers all remaining calls.
+pub fn execute_native_agent_turn(
+    session: &NativeModelingSession,
+    calls: Vec<NativeAgentToolCall>,
+) -> Result<NativeAgentRun, String> {
+    if calls.len() > MAX_NATIVE_AGENT_TOOL_CALLS_PER_TURN {
+        return Err(format!(
+            "单轮最多允许 {} 次原生 CAD 工具调用，收到 {} 次。",
+            MAX_NATIVE_AGENT_TOOL_CALLS_PER_TURN, calls.len()
+        ));
+    }
+    let document_id = session.document.id.clone();
+    let document_revision = session.document.revision;
+    let mut results = Vec::new();
+    let mut deferred_calls = Vec::new();
+    let mut status = NativeAgentRunStatus::Completed;
+
+    let mut calls = calls.into_iter();
+    while let Some(call) = calls.next() {
+        if call.id.trim().is_empty() {
+            results.push(NativeAgentToolResult {
+                call_id: call.id,
+                tool_name: call.name,
+                response: Err("工具调用 ID 不能为空。".into()),
+            });
+            continue;
+        }
+        let request = match parse_native_agent_tool_call(&call.name, &call.arguments_json) {
+            Ok(request) => request,
+            Err(error) => {
+                results.push(NativeAgentToolResult {
+                    call_id: call.id,
+                    tool_name: call.name,
+                    response: Err(error),
+                });
+                continue;
+            }
+        };
+        let response = dispatch_native_agent_tool(session, request);
+        let requires_approval = matches!(response, Ok(NativeAgentToolResponse::FeatureBatchProposal(_)));
+        results.push(NativeAgentToolResult {
+            call_id: call.id,
+            tool_name: call.name,
+            response,
+        });
+        if requires_approval {
+            status = NativeAgentRunStatus::AwaitingUserApproval;
+            deferred_calls = calls.collect();
+            break;
+        }
+    }
+
+    Ok(NativeAgentRun {
+        document_id,
+        document_revision,
+        status,
+        results,
+        deferred_calls,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
