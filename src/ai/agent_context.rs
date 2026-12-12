@@ -183,6 +183,29 @@ mod tests {
     }
 
     #[test]
+    fn prompt_context_exposes_persistent_topology_tokens_not_viewport_indices() {
+        let mut snapshot = empty_snapshot();
+        snapshot.topology.push(crate::ai::native_tools::NativeBodyTopologyContext {
+            body_id: "body-a".into(),
+            source_feature_id: "pad-1".into(),
+            face_references: vec![crate::cad::TopologyReference {
+                source_feature: crate::cad::FeatureId::new("pad-1"),
+                kind: crate::cad::TopologyReferenceKind::Face,
+                persistent_name: "face:v1:opaque-token".into(),
+            }],
+            edge_references: vec![crate::cad::TopologyReference {
+                source_feature: crate::cad::FeatureId::new("pad-1"),
+                kind: crate::cad::TopologyReferenceKind::Edge,
+                persistent_name: "edge:v1:opaque-token".into(),
+            }],
+        });
+        let brief = NativeAgentBrief::from_snapshot(&snapshot);
+        assert!(brief.prompt_context.contains("TOPOLOGY body=body-a source_feature=pad-1 faces=1 edges=1"));
+        assert!(brief.prompt_context.contains("FACE_REF body=body-a index=0 source=pad-1 token=face:v1:opaque-token"));
+        assert!(brief.prompt_context.contains("EDGE_REF body=body-a index=0 source=pad-1 token=edge:v1:opaque-token"));
+    }
+
+    #[test]
     fn prompt_context_is_revision_bound_and_deterministic() {
         let snapshot = empty_snapshot();
         let first = NativeAgentBrief::from_snapshot(&snapshot);
