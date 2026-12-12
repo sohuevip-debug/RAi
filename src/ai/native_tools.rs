@@ -578,8 +578,16 @@ impl NativeSketchCreationProposal {
         if sketch.entities.is_empty() {
             return Err("新建 Sketch 至少需要一个几何实体。".into());
         }
-        sketch.validate()?;
-        let (sketch, solve_report) = crate::cad::solver::solve_sketch(&sketch)?;
+        // Solve in resolved coordinates, then restore the stable Datum Plane
+        // reference so later plane edits can drive this Sketch and its consumers.
+        let original_plane = sketch.plane.clone();
+        let mut solve_input = sketch.clone();
+        if let crate::cad::SketchPlane::Datum(id) = &sketch.plane {
+            solve_input.plane = session.document.resolved_datum_plane(id)?.sketch_plane();
+        }
+        solve_input.validate()?;
+        let (mut sketch, solve_report) = crate::cad::solver::solve_sketch(&solve_input)?;
+        sketch.plane = original_plane;
         Ok(Self {
             document_id: session.document.id.clone(),
             expected_revision: session.document.revision,
