@@ -355,6 +355,24 @@ mod tests {
     }
 
     #[test]
+    fn run_result_is_provider_serializable_and_reports_approval_barrier() {
+        let run = NativeAgentRun {
+            document_id: "doc".into(),
+            document_revision: 3,
+            status: NativeAgentRunStatus::AwaitingUserApproval,
+            results: vec![],
+            deferred_calls: vec![NativeAgentToolCall {
+                id: "next".into(), name: "validate_native_document".into(),
+                arguments_json: "{}".into(),
+            }],
+        };
+        let json: serde_json::Value = serde_json::from_str(&run.to_provider_json().unwrap()).unwrap();
+        assert_eq!(json["approval_required"], true);
+        assert_eq!(json["deferred_calls"][0]["id"], "next");
+        assert_eq!(json["document_revision"], 3);
+    }
+
+    #[test]
     fn tool_requests_are_explicit_and_closed() {
         let request = NativeAgentToolRequest::ProposeFeatureParameterBatch {
             changes: vec![("extrude".into(), "distance".into(), "40 mm".into())],
