@@ -438,7 +438,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                         "Suppressed feature '{}' has no pass-through solid input.", feature.id.0
                     ))?;
                 match outputs.get(predecessor) {
-                    Some(FeatureOutput::Solid(solid)) => FeatureOutput::Solid(solid.clone()),
+                    Some(FeatureOutput::Solid(solid)) => FeatureOutput::Solid(solid.shallow_clone()),
                     Some(FeatureOutput::Sketch(_)) => return Err(format!(
                         "Suppressed feature '{}' resolves to a sketch, not a solid.", feature.id.0
                     )),
