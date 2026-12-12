@@ -8942,4 +8942,44 @@ mod tests {
         assert_eq!(warm_stats.retained_outputs, 4);
     }
 
+
+    #[test]
+    fn cascade_delete_revision_overflow_is_atomic_for_single_and_multi_body_sessions() {
+        let mut single = NativeModelingSession::new();
+        single.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let single_target = single.document.bodies[&BodyId::new(BODY_ID)].tip.clone().unwrap();
+        single.document.revision = u64::MAX;
+        let single_feature_count = single.document.features.len();
+        let single_cache = single.recompute_cache_stats();
+        let single_undo_len = single.undo.len();
+        assert!(single.delete_feature_cascade(&single_target).is_err());
+        assert_eq!(single.document.revision, u64::MAX);
+        assert_eq!(single.document.features.len(), single_feature_count);
+        assert!(single.document.features.contains_key(&single_target));
+        assert_eq!(single.undo.len(), single_undo_len);
+        assert_eq!(single.recompute_cache_stats(), single_cache);
+
+        let mut multi = NativeModelingSession::new();
+        multi.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let first_body = BodyId::new(BODY_ID);
+        let second_body = BodyId::new("body-overflow-delete");
+        multi.create_body_rectangle_extrusion(
+            second_body.0.clone(), "Overflow Body",
+            RectExtrudeParameters { width: 8.0, height: 6.0, depth: 4.0 },
+        ).unwrap();
+        let second_tip = multi.document.bodies[&second_body].tip.clone().unwrap();
+        multi.document.revision = u64::MAX;
+        let multi_feature_count = multi.document.features.len();
+        let multi_cache = multi.recompute_cache_stats();
+        let multi_undo_len = multi.undo.len();
+        assert!(multi.delete_feature_cascade_all_bodies(&second_tip).is_err());
+        assert_eq!(multi.document.revision, u64::MAX);
+        assert_eq!(multi.document.features.len(), multi_feature_count);
+        assert!(multi.document.bodies.contains_key(&first_body));
+        assert!(multi.document.bodies.contains_key(&second_body));
+        assert!(multi.document.features.contains_key(&second_tip));
+        assert_eq!(multi.undo.len(), multi_undo_len);
+        assert_eq!(multi.recompute_cache_stats(), multi_cache);
+    }
+
 }
