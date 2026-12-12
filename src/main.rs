@@ -5191,6 +5191,11 @@ impl eframe::App for RaiApp {
                     if let Some(proposal) = &self.agent_sketch_proposal {
                         ui.group(|ui| {
                             ui.strong(format!("待审批草图约束 · {} · {}", proposal.feature_id, proposal.constraint_id));
+                            ui.label(format!("约束类型：{:?}", proposal.constraint.kind));
+                            ui.label(format!("关联实体：{}", proposal.constraint.entities.join("、")));
+                            if let Some(value) = &proposal.constraint.value {
+                                ui.label(format!("驱动尺寸：{value:?}"));
+                            }
                             ui.label(format!("文档修订：{}", proposal.expected_revision));
                             ui.label(format!("求解器诊断：{:?}", proposal.solve_report));
                             ui.label("约束只在草图副本上预求解；批准后才替换原生 Sketch 并触发 OCCT 下游重算。");
