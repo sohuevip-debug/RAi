@@ -989,6 +989,7 @@ struct RaiApp {
     native_parameter_name_text: String,
     native_parameter_expression_text: String,
     native_parameter_edit_text: std::collections::BTreeMap<String, String>,
+    native_feature_parameter_edit_text: std::collections::BTreeMap<String, String>,
     native_cascade_delete_preview: Option<String>,
 }
 
@@ -1113,6 +1114,7 @@ impl RaiApp {
             native_parameter_name_text: String::new(),
             native_parameter_expression_text: String::new(),
             native_parameter_edit_text: std::collections::BTreeMap::new(),
+            native_feature_parameter_edit_text: std::collections::BTreeMap::new(),
             native_cascade_delete_preview: None,
         };
         startup_log("GPU pipelines initialized; empty CAD workspace is ready.");
@@ -4979,6 +4981,7 @@ impl eframe::App for RaiApp {
         let mut cancel_native_feature_rename = false;
         let mut set_native_parameter: Option<(String, String)> = None;
         let mut remove_native_parameter: Option<String> = None;
+        let mut set_native_feature_parameter: Option<(String, String, String)> = None;
         let mut commit_native_pattern_edit = false;
         let mut commit_native_shell_edit = false;
         let mut cancel_native_pattern_edit = false;
@@ -5339,6 +5342,37 @@ impl eframe::App for RaiApp {
                                     format!("布尔操作：{operation:?}"),
                             };
                             ui.label(parameter_text);
+                            let expression_fields: Vec<(String, String, String)> = match &feature.definition {
+                                cad::FeatureDefinition::Extrude { distance, .. } => vec![("distance".into(), "拉伸距离".into(), match distance { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() })],
+                                cad::FeatureDefinition::Revolve { angle, .. } => vec![("angle".into(), "旋转角度".into(), match angle { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() })],
+                                cad::FeatureDefinition::Pocket { depth, .. } => vec![("depth".into(), "切除深度".into(), match depth { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() })],
+                                cad::FeatureDefinition::LinearPocketPattern { depth, spacing, .. } => vec![
+                                    ("depth".into(), "阵列切除深度".into(), match depth { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() }),
+                                    ("spacing".into(), "阵列间距".into(), match spacing { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() }),
+                                ],
+                                cad::FeatureDefinition::CircularPocketPattern { depth, .. } => vec![("depth".into(), "圆周阵列深度".into(), match depth { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() })],
+                                cad::FeatureDefinition::Fillet { radius, .. } => vec![("radius".into(), "圆角半径".into(), match radius { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() })],
+                                cad::FeatureDefinition::Chamfer { distance, .. } => vec![("distance".into(), "倒角距离".into(), match distance { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() })],
+                                cad::FeatureDefinition::Shell { thickness, .. } => vec![("thickness".into(), "抽壳壁厚".into(), match thickness { cad::ParameterValue::Expression(v) => v.clone(), _ => String::new() })],
+                                _ => Vec::new(),
+                            };
+                            if !expression_fields.is_empty() {
+                                ui.collapsing("尺寸表达式绑定", |ui| {
+                                    for (field, label, current) in &expression_fields {
+                                        let key = format!("{selected_id}:{field}");
+                                        ui.horizontal(|ui| {
+                                            ui.label(egui::RichText::new(label).weak().size(10.0));
+                                            let value = self.native_feature_parameter_edit_text.entry(key).or_insert_with(|| current.clone());
+                                            ui.add(egui::TextEdit::singleline(value).desired_width((panel_width - 112.0).max(70.0))
+                                                .hint_text("例如 wall * 2 或 45 deg"));
+                                            if ui.small_button("应用").clicked() {
+                                                set_native_feature_parameter = Some((selected_id.clone(), field.clone(), value.clone()));
+                                            }
+                                        });
+                                    }
+                                    ui.label(egui::RichText::new("长度字段使用 mm/cm/m/in/ft；旋转角度使用 deg/rad。").weak().size(9.0));
+                                });
+                            }
                             if let Ok(snapshot) = self.native_modeling.feature_tree_snapshot() {
                                 if let Some(entry) = snapshot.entries.iter().find(|entry| entry.id.0 == selected_id) {
                                     ui.label(format!("状态：{:?}  层级：{}  修订：{}", entry.state, entry.depth, snapshot.document_revision));
@@ -5611,6 +5645,19 @@ impl eframe::App for RaiApp {
                     self.status = format!("参数 {name} 已删除，模型已重算；可撤销恢复。");
                 }
                 Err(error) => self.status = format!("参数删除失败：{error}"),
+            }
+            self.log(self.status.clone());
+        }
+        if let Some((feature_id, field, expression)) = set_native_feature_parameter {
+            let id = cad::FeatureId::new(feature_id.clone());
+            match self.native_modeling.set_feature_parameter_expression_and_recompute(&id, &field, &expression) {
+                Ok(solids) => {
+                    self.apply_native_body_solids(solids);
+                    self.native_selected_feature_id = Some(feature_id.clone());
+                    self.native_feature_parameter_edit_text.insert(format!("{feature_id}:{field}"), expression);
+                    self.status = format!("特征 {feature_id} 的尺寸表达式已应用，OCCT 下游特征已重算；可撤销恢复。");
+                }
+                Err(error) => self.status = format!("特征表达式应用失败：{error}"),
             }
             self.log(self.status.clone());
         }
