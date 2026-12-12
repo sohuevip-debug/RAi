@@ -80,3 +80,7 @@ Parsing a supported native modeling request now creates a corresponding design s
 The native Apply action is now gated on the active session being explicitly approved. A merely parsed or previewed plan cannot be committed through that action. Unsupported/selection-dependent intents do not receive fabricated envelope dimensions.
 
 The final applied-state binding remains intentionally incomplete: the application must still expose a stable native document identity and hash the exact serialized model snapshot before calling mark_applied. Until that exists, RAi does not manufacture a placeholder SHA-256 or claim that validation evidence is attached.
+
+### Native OCCT validation evidence
+
+The AI apply path now binds the approved session to the exact native CadDocument snapshot after command-plan commit. RAi serializes the validated CadDocument using its canonical versioned JSON representation and calculates SHA-256 over those exact bytes. It then recomputes every Body through the existing OCCT-backed evaluator and checks: one resulting solid per document Body, valid B-Rep, finite positive volume, and finite non-degenerate bounds on all three axes. Passing evidence records the document ID, revision, and snapshot SHA-256 and advances the design session to Validated. A failure leaves the geometry applied but explicitly reports that validation is incomplete; it does not claim success. This validates geometric integrity and basic bounds/volume sanity, not engineering strength, fatigue, manufacturing suitability, or standards compliance.
