@@ -176,12 +176,13 @@ pub fn write_projection_dxf(projection: &ProjectionResult) -> Result<String, Str
 
     pair(&mut out, 0, "TABLE");
     pair(&mut out, 2, "LAYER");
-    pair(&mut out, 70, 4);
+    pair(&mut out, 70, 5);
     for (name, color, ltype) in [
         ("VISIBLE", 7, "CONTINUOUS"),
         ("HIDDEN", 8, "HIDDEN"),
         ("SILHOUETTE", 7, "CONTINUOUS"),
         ("SECTION", 3, "CONTINUOUS"),
+        ("DIMENSIONS", 2, "CONTINUOUS"),
     ] {
         pair(&mut out, 0, "LAYER");
         pair(&mut out, 100, "AcDbSymbolTableRecord");
@@ -294,9 +295,6 @@ pub fn write_sheet_dxf(
     if !plan.is_complete() {
         return Err("cannot export an incomplete drawing layout".into());
     }
-    if !plan.dimensions.is_empty() {
-        return Err("sheet DXF export refuses to drop planned dimensions; dimension entities are not yet implemented".into());
-    }
     let sheet = plan.sheets.iter().find(|sheet| sheet.number == sheet_number)
         .ok_or_else(|| format!("drawing sheet {sheet_number} does not exist"))?;
 
@@ -362,6 +360,29 @@ pub fn write_sheet_dxf(
     let mut output = write_projection_dxf(&combined)?;
 
     let mut annotations = String::new();
+    for (index, dimension) in plan.dimensions.iter()
+        .filter(|dimension| dimension.sheet_number == sheet_number).enumerate() {
+        if !matches!(dimension.kind, super::DimensionKind::Linear | super::DimensionKind::Coordinate) {
+            return Err(format!("dimension '{}' has no supported DXF dimension entity mapping", dimension.dimension_id));
+        }
+        let [first, second] = dimension.witness_points_mm;
+        let dx = second[0] - first[0];
+        let dy = second[1] - first[1];
+        let rotation = dy.atan2(dx).to_degrees();
+        pair(&mut annotations, 0, "DIMENSION");
+        pair(&mut annotations, 100, "AcDbEntity");
+        pair(&mut annotations, 8, "DIMENSIONS");
+        pair(&mut annotations, 100, "AcDbDimension");
+        pair(&mut annotations, 2, format!("*D{}", index + 1));
+        pair(&mut annotations, 70, 1); // aligned dimension
+        pair(&mut annotations, 1, &dimension.formatted_text);
+        pair(&mut annotations, 3, "STANDARD");
+        point(&mut annotations, 10, 20, 30, dimension.anchor_mm[0], dimension.anchor_mm[1]);
+        pair(&mut annotations, 100, "AcDbAlignedDimension");
+        point(&mut annotations, 13, 23, 33, first[0], first[1]);
+        point(&mut annotations, 14, 24, 34, second[0], second[1]);
+        pair(&mut annotations, 50, format!("{rotation:.12}"));
+    }
     for (view_id, bounds, scale) in labels {
         pair(&mut annotations, 0, "TEXT");
         pair(&mut annotations, 100, "AcDbEntity");
