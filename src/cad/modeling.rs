@@ -352,6 +352,14 @@ impl NativeModelingSession {
             }
             if affected.len() == count { break; }
         }
+        let chained_history_features: Vec<_> = affected.iter().filter(|id| *id != feature_id)
+            .filter(|id| self.document.topology_reference_bindings_for_source(id)
+                .iter().any(|(owner, _)| owner != *id))
+            .map(|id| id.0.clone()).collect();
+        if !chained_history_features.is_empty() {
+            self.document = before;
+            return Err(format!("参数修改还会改变下游拓扑特征 {:?}；多级历史链尚未支持，已回滚。", chained_history_features));
+        }
         for id in affected {
             if let Some(candidate) = self.document.features.get_mut(&id) {
                 if candidate.suppressed {
@@ -484,6 +492,14 @@ impl NativeModelingSession {
                     }
                 }
                 if previous == affected.len() { break; }
+            }
+            let allowed_history_feature = history_edits.first();
+            let chained_history_features: Vec<_> = affected.iter().filter(|id| Some(*id) != allowed_history_feature)
+                .filter(|id| self.document.topology_reference_bindings_for_source(id)
+                    .iter().any(|(owner, _)| owner != *id))
+                .map(|id| id.0.clone()).collect();
+            if !chained_history_features.is_empty() {
+                return Err(format!("批量参数修改还会改变下游拓扑特征 {:?}；多级历史链尚未支持，已回滚。", chained_history_features));
             }
             for id in affected {
                 if let Some(node) = self.document.features.get_mut(&id) {
