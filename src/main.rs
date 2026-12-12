@@ -5107,6 +5107,9 @@ impl eframe::App for RaiApp {
                     } else if preview.source_revision != self.native_modeling.document.revision {
                         self.ai_preview = None;
                         self.ai_plan_error = Some("预览已过期：原生文档版本发生变化，请重新执行隔离预览。".into());
+                    } else if let Err(error) = ai::NativePlanGraph::from_request(&plan.request, &plan.selected_topology) {
+                        self.ai_preview = None;
+                        self.ai_plan_error = Some(format!("原生 CAD 计划依赖/参数校验未通过，已阻止提交：{error}"));
                     } else {
                         let command_plan = plan.to_plan();
                         match command_plan.apply_preview(&mut self.native_modeling, &preview) {
