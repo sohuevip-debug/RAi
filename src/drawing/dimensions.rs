@@ -363,7 +363,7 @@ fn plan_projection_layout_with_lookup<'a>(
                     let cross = a[0] * b[1] - a[1] * b[0];
                     let dot = (a[0] * b[0] + a[1] * b[1]).clamp(-1.0, 1.0);
                     let angle = cross.atan2(dot).abs();
-                    if !angle.is_finite() || angle <= 1.0e-8 || (std::f64::consts::PI-angle).abs() <= 1.0e-8 {
+                    if !angle.is_finite() || angle <= 1.0e-8 {
                         return Err("Angle dimension requires two non-parallel projected edge directions.".into());
                     }
                     let ray_a = right * a[0] + cadrum::DVec3::new(
