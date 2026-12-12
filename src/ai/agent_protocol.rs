@@ -226,6 +226,38 @@ pub struct NativeAgentRun {
     pub deferred_calls: Vec<NativeAgentToolCall>,
 }
 
+impl NativeAgentRun {
+    /// Provider-neutral tool-result envelopes plus turn-control metadata.
+    pub fn to_provider_json(&self) -> Result<String, String> {
+        let results = self.results.iter().map(|result| {
+            let output = match &result.response {
+                Ok(response) => {
+                    let raw = response.to_provider_json()?;
+                    serde_json::from_str::<serde_json::Value>(&raw)
+                        .map_err(|error| format!("工具结果 JSON 无法解析：{error}"))?
+                }
+                Err(error) => serde_json::json!({ "error": error }),
+            };
+            Ok(serde_json::json!({
+                "tool_call_id": result.call_id,
+                "name": result.tool_name,
+                "output": output,
+            }))
+        }).collect::<Result<Vec<_>, String>>()?;
+        let deferred = self.deferred_calls.iter().map(|call| serde_json::json!({
+            "id": call.id, "name": call.name, "arguments": call.arguments_json
+        })).collect::<Vec<_>>();
+        serde_json::to_string(&serde_json::json!({
+            "document_id": self.document_id,
+            "document_revision": self.document_revision,
+            "status": format!("{:?}", self.status),
+            "results": results,
+            "deferred_calls": deferred,
+            "approval_required": self.status == NativeAgentRunStatus::AwaitingUserApproval,
+        })).map_err(|error| format!("Agent 回合结果 JSON 序列化失败：{error}"))
+    }
+}
+
 /// Execute a bounded set of provider tool calls against one immutable document
 /// revision. Read/validation tools can run in sequence; the first edit proposal
 /// creates an approval barrier and defers all remaining calls.
