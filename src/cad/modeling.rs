@@ -7077,4 +7077,32 @@ mod tests {
         assert!(error.contains("不属于 Body"));
         assert!(session.document.bodies[&second].tip.is_none());
     }
+
+    #[test]
+    fn extrude_from_existing_sketch_feature_creates_occt_body_without_copying_sketch() {
+        let mut session = NativeModelingSession::new();
+        let body_id = session.create_body("body-extrude-existing-sketch", "草图拉伸件").unwrap();
+        let sketch_id = FeatureId::new("sketch-extrude-existing");
+        let sketch = crate::cad::parse_profile_text(
+            "L,0,0,20,0\\nL,20,0,20,10\\nL,20,10,0,10\\nL,0,10,0,0"
+        ).unwrap();
+        session.create_sketch_on_body(
+            &body_id, sketch_id.clone(), "矩形轮廓", sketch,
+        ).unwrap();
+
+        let solid = session.create_extrude_from_sketch_feature(
+            &body_id, &sketch_id, 5.0, false,
+        ).unwrap();
+        assert!(solid.is_valid());
+        assert!((solid.volume() - 1_000.0).abs() < 1.0e-6);
+        let tip = session.document.bodies[&body_id].tip.clone().unwrap();
+        assert!(matches!(
+            &session.document.features[&tip].definition,
+            FeatureDefinition::Extrude { profile, .. } if profile == &sketch_id
+        ));
+        assert_eq!(session.document.features.len(), 2);
+        session.undo_bodies().unwrap();
+        assert!(session.document.bodies[&body_id].tip.is_none());
+        assert!(session.document.features.contains_key(&sketch_id));
+    }
 }
