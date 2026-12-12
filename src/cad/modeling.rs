@@ -7593,6 +7593,27 @@ mod tests {
     }
 
     #[test]
+    fn deleting_terminal_countersink_restores_the_pilot_hole_solid() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 10.0, depth: 8.0,
+        }).unwrap();
+        let body_id = BodyId::new(BODY_ID);
+        session.create_hole_on_body(
+            &body_id, [10.0, 5.0], 4.0, 6.0, PocketExtent::Blind,
+        ).unwrap();
+        let hole_id = session.document.bodies[&body_id].tip.clone().unwrap();
+        let hole_solid = session.current_body_solid(&body_id).unwrap();
+        session.create_countersink_for_hole(&body_id, &hole_id, 8.0, 90.0).unwrap();
+        let restored = session.delete_terminal_feature().unwrap();
+        assert!((restored.volume() - hole_solid.volume()).abs() < 1.0e-6);
+        assert_eq!(session.document.bodies[&body_id].tip.as_ref(), Some(&hole_id));
+        assert!(!session.document.features.values().any(|node|
+            matches!(&node.definition, FeatureDefinition::Countersink { .. })
+        ));
+    }
+
+    #[test]
     fn counterbore_for_hole_inherits_placement_and_enforces_standard_geometry_relation() {
         let mut session = NativeModelingSession::new();
         session.create_rectangle_extrusion(RectExtrudeParameters {
