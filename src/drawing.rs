@@ -20,7 +20,6 @@ pub mod validation;
 pub mod pdf;
 pub mod release;
 pub mod gdt;
-pub mod gdt;
 
 pub use layout::plan_projection_layout;
 pub use dimensions::{plan_projection_layout_with_cache, plan_projection_layout_with_solids};
@@ -220,6 +219,7 @@ pub enum DrawingProblemCode {
     AnnotationCollision,
     UnresolvedTopologyReference,
     UnsupportedProjection,
+    InvalidGdtIntent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -376,6 +376,27 @@ impl DrawingSpec {
         }
         problems
     }
+
+    /// Validate GD&T intent against this drawing's declared views and the
+    /// same revision-bound model identity used for ordinary drawing intent.
+    /// This is semantic validation; OCCT must still resolve geometric datum suitability.
+    pub fn validate_for_model_with_gdt(
+        &self,
+        model_id: &str,
+        model_revision: u64,
+        gdt: &GdtIntent,
+    ) -> Vec<DrawingProblem> {
+        let mut problems = self.validate_for_model(model_id, model_revision);
+        let known_views = self.views.iter().map(|view| view.id.clone()).collect::<BTreeSet<_>>();
+        problems.extend(gdt.validate(&known_views).into_iter().map(|problem| {
+            DrawingProblem::error(
+                DrawingProblemCode::InvalidGdtIntent,
+                Some(&problem.item_id),
+                problem.message,
+            )
+        }));
+        problems
+    }
 }
 
 /// A plan is derived output, never authoring input. Coordinates and resolved values
@@ -499,6 +520,47 @@ mod tests {
             }],
             notes: vec![DrawingNote { id: "general-note-1".into(), text: "Deburr all edges.".into(), kind: NoteKind::Manufacturing, view_id: None }],
         }
+    }
+
+    #[test]
+    fn gdt_validation_is_bound_to_declared_drawing_views() {
+        let spec = valid_spec();
+        let gdt = GdtIntent {
+            datums: vec![crate::drawing::gdt::DatumFeatureIntent {
+                id: "datum-a".into(),
+                label: "A".into(),
+                view_id: "front".into(),
+                reference: TopologyReference {
+                    source_feature: FeatureId::new("pad"),
+                    kind: TopologyReferenceKind::Face,
+                    persistent_name: "face-1".into(),
+                },
+            }],
+            frames: vec![crate::drawing::gdt::FeatureControlFrameIntent {
+                id: "position-1".into(),
+                view_id: "missing-view".into(),
+                characteristic: crate::drawing::gdt::GdtCharacteristic::Position,
+                tolerance: 0.1,
+                zone: crate::drawing::gdt::ToleranceZone::Diameter,
+                material_condition: None,
+                datums: vec![crate::drawing::gdt::DatumReferenceIntent {
+                    datum_label: "A".into(),
+                    modifier: None,
+                }],
+                controlled_feature: TopologyReference {
+                    source_feature: FeatureId::new("pad"),
+                    kind: TopologyReferenceKind::Face,
+                    persistent_name: "face-2".into(),
+                },
+            }],
+        };
+        let problems = spec.validate_for_model_with_gdt("part-001", 7, &gdt);
+        assert!(problems.iter().any(|problem|
+            problem.code == DrawingProblemCode::InvalidGdtIntent
+                && problem.message.contains("unknown view")
+        ));
+        assert!(!spec.validate_for_model("part-001", 7).iter()
+            .any(|problem| problem.code == DrawingProblemCode::InvalidGdtIntent));
     }
 
     #[test]
