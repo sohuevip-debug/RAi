@@ -5459,6 +5459,31 @@ fn rectangle_dimensions(sketch: &SketchDefinition) -> Result<(f64, f64), String>
 mod tests {
     use super::*;
     #[test]
+    fn history_transfer_does_not_try_to_migrate_the_result_features_builder_edges() {
+        let mut session = NativeModelingSession::new();
+        let source_solid = session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let body_id = BodyId::new(BODY_ID);
+        let source_feature = session.document.bodies[&body_id].tip.clone().unwrap();
+        let selected_edge = capture_edge_reference(
+            source_feature.clone(), source_solid.iter_edge().next().unwrap(),
+        ).unwrap();
+        let result_solid = session.create_fillet_on_body(&body_id, &[selected_edge], 1.0).unwrap();
+        let result_feature = session.document.bodies[&body_id].tip.clone().unwrap();
+
+        // The selected edge belongs to the Fillet builder itself. It may be
+        // consumed by OCCT and must not be demanded as a descendant reference.
+        let rebuilt = session.remap_topology_references_through_history(
+            &source_feature, &result_feature, &source_solid, &result_solid,
+        ).unwrap();
+        assert!(rebuilt.contains_key(&body_id));
+        let FeatureDefinition::Fillet { source, edges, .. } =
+            &session.document.features[&result_feature].definition else { panic!("expected Fillet result node"); };
+        assert_eq!(source, &source_feature);
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].source_feature, source_feature);
+    }
+
+    #[test]
     fn topology_impact_report_classifies_valid_stale_missing_and_unsupported_bindings() {
         let mut session = NativeModelingSession::new();
         session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
