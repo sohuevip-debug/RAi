@@ -147,6 +147,7 @@ pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proj
     }
     for (sheet_number,sheet) in &sheets {
         let mut note_y=14.0;
+        let mut note_labels:Vec<(String,[f64;4])>=Vec::new();
         for n in &spec.notes {
             if let Some(id)=&n.view_id {
                 let Some(view)=plan.views.iter().find(|v|&v.view_id==id) else {
@@ -159,6 +160,16 @@ pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proj
             let text=format!("NOTE {}: {}",n.id,n.text);
             let note_width=text.chars().count() as f64*1.6;
             let note_rect=note_label_rect(note_y,note_width);
+            let title_rect=[(sheet.width_mm-160.0).max(12.0),10.0,(sheet.width_mm-160.0).max(12.0)+150.0,38.0];
+            if overlap(note_rect,title_rect){
+                out.push(issue(DrawingProblemCode::AnnotationCollision,Some(&n.id),format!("note '{}' overlaps the title block on sheet {}",n.id,sheet_number)));
+            }
+            for (other_id,other_rect) in &note_labels {
+                if overlap(note_rect,*other_rect){
+                    out.push(issue(DrawingProblemCode::AnnotationCollision,Some(&n.id),format!("note '{}' overlaps note '{}' on sheet {}",n.id,other_id,sheet_number)));
+                }
+            }
+            note_labels.push((n.id.clone(),note_rect));
             if let Some(dimension_labels)=labels.get(sheet_number){
                 for (dimension_id,label_rect) in dimension_labels {
                     if overlap(note_rect,*label_rect){
