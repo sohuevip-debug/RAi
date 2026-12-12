@@ -423,3 +423,26 @@ dimension labels, and other dimension linework. Legacy serialized plans without
 angle geometry remain incomplete for Angle dimensions. This is native angular
 dimension support for the currently supported shared-topological-vertex edge cases, not
 a claim of complete ISO/ASME annotation-style coverage.
+
+
+## Drawing approval and immutable release evidence (landed)
+
+`drawing::release::DrawingReleaseLedger` binds a checked drawing package to
+the exact serialized `DrawingSpec`, resolved `DrawingPlan`, audit findings,
+and exported artifact bytes using SHA-256 digests. A package can enter the
+checked state only when the plan is complete, model/document/revision identity
+matches, the artifact is non-empty, and the supplied pre-release audit contains
+no error-severity finding.
+
+The append-only transition API enforces `Checked → Approved → Released`.
+Approval must be recorded by a person distinct from the checker. Each event
+commits to its sequence, action, actor, caller-supplied timestamp, evidence
+digest, and previous event hash. `verify_integrity` replays the state machine
+and verifies every event hash and link after deserialization.
+
+This is tamper-evident release evidence, not a cryptographic identity system:
+actor names and timestamps are caller supplied, hashes are not digital
+signatures, and deletion of a trailing event cannot be detected without
+comparing the ledger head against an independently retained digest. The model
+revision and artifact digest make the package traceable; changing the model
+requires a new checked package rather than silently mutating the released one.
