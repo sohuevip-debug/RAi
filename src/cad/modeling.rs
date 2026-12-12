@@ -1287,15 +1287,46 @@ impl NativeModelingSession {
         depth_mm: f64,
         extent: PocketExtent,
     ) -> Result<Solid, String> {
-        self.create_hole_on_body_on_plane(body_id, SketchPlane::GlobalXy, center, diameter_mm, depth_mm, extent)
+        self.create_hole_on_body_internal(body_id, SketchPlane::GlobalXy, None, center, diameter_mm, depth_mm, extent)
     }
 
     /// Create a native Hole on an explicit, stable local sketch frame.
-    /// The plane's negative normal is the inward cutter direction for Placed frames.
     pub fn create_hole_on_body_on_plane(
         &mut self,
         body_id: &BodyId,
         plane: SketchPlane,
+        center: [f64; 2],
+        diameter_mm: f64,
+        depth_mm: f64,
+        extent: PocketExtent,
+    ) -> Result<Solid, String> {
+        self.create_hole_on_body_internal(body_id, plane, None, center, diameter_mm, depth_mm, extent)
+    }
+
+    /// Create a Hole attached to a persistent face selection. The supplied
+    /// Placed frame defines local coordinates; the face token is revalidated
+    /// on every recompute and stale/ambiguous attachments fail closed.
+    pub fn create_hole_on_face(
+        &mut self,
+        body_id: &BodyId,
+        attachment_face: TopologyReference,
+        plane: SketchPlane,
+        center: [f64; 2],
+        diameter_mm: f64,
+        depth_mm: f64,
+        extent: PocketExtent,
+    ) -> Result<Solid, String> {
+        if !matches!(plane, SketchPlane::Placed { .. }) {
+            return Err("Face-attached Hole requires an explicit Placed local frame.".into());
+        }
+        self.create_hole_on_body_internal(body_id, plane, Some(attachment_face), center, diameter_mm, depth_mm, extent)
+    }
+
+    fn create_hole_on_body_internal(
+        &mut self,
+        body_id: &BodyId,
+        plane: SketchPlane,
+        attachment_face: Option<TopologyReference>,
         center: [f64; 2],
         diameter_mm: f64,
         depth_mm: f64,
@@ -1316,13 +1347,21 @@ impl NativeModelingSession {
         let target = self.document.bodies.get(body_id)
             .and_then(|body| body.tip.clone())
             .ok_or_else(|| format!("Body '{}' 没有实体 Tip。", body_id.0))?;
+        if let Some(reference) = &attachment_face {
+            if reference.source_feature != target || reference.kind != TopologyReferenceKind::Face {
+                return Err("Hole 附着面必须属于当前 Body Tip。".into());
+            }
+            let solid = self.current_body_solid(body_id)?;
+            super::topology::resolve_face_reference(&target, &solid, reference)
+                .map_err(|error| format!("Hole 附着面无法解析：{error}"))?;
+        }
         let id = self.next_modifier_feature_id(&format!("{}-hole", body_id.0));
         self.append_feature_to_body(
             body_id, id, format!("{} Hole Ø{:.3}", body_id.0, diameter_mm),
             FeatureDefinition::Hole {
                 target,
                 plane,
-                attachment_face: None,
+                attachment_face,
                 center,
                 diameter: ParameterValue::Scalar { value: diameter_mm, unit: ParameterUnit::Millimeter },
                 depth: ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter },
