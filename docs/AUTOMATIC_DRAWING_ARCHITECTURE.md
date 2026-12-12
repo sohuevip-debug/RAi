@@ -405,3 +405,11 @@ measurement. This is an input-contract improvement only: geometric angle
 resolution, shared-vertex/tangent validation, angular-arc placement, and native
 DXF/SVG/PDF angular rendering remain explicitly unsupported until they can land
 as one end-to-end capability. The planner continues to fail closed for Angle.
+
+
+Angle plans are also rejected by the independent release audit, and the PDF
+renderer explicitly refuses to serialize an Angle as a straight dimension.
+This closes a dangerous mismatch where an externally supplied plan could carry
+an unsupported angular kind but be drawn as an ordinary linear annotation.
+SVG already rejects unsupported dimension kinds before composing a sheet; DXF
+likewise has no angular entity mapping yet.
