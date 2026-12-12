@@ -105,7 +105,7 @@ fn bounds(p:&ProjectionResult)->Option<[f64;4]>{
 
 /// Render all planned sheets as a single multi-page PDF. The drawing audit is
 /// mandatory; unsupported geometry or unencodable text fails closed.
-pub fn write_drawing_pdf(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[ProjectionResult],options:PdfExportOptions)->Result<Vec<u8>,String>{
+fn write_drawing_pdf_inner(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[ProjectionResult],options:PdfExportOptions,gdt:Option<(&super::gdt::GdtIntent,&super::gdt_layout::PlannedGdtAnnotations)>)->Result<Vec<u8>,String>{
     if !options.nurbs_chord_tolerance.is_finite()||options.nurbs_chord_tolerance<=0.0{return Err("PDF NURBS chord tolerance must be finite and positive".into());}
     if !spec.id.is_ascii(){return Err("PDF document metadata currently requires an ASCII drawing identifier".into());}
     let audit=super::validation::audit_drawing_plan(spec,plan,projections);
@@ -168,9 +168,51 @@ pub fn write_drawing_pdf(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proje
         for y in [17.0,24.0,31.0]{line(&mut c,[tx,y],[tx+150.0,y],0.18);}
         let rows=[format!("DRAWING {}   REV {}   SHEET {}/{}",spec.title_block.drawing_number,spec.title_block.revision,sheet.number,plan.sheets.len()),spec.title_block.title.clone(),format!("MATERIAL {}",spec.title_block.material),format!("DRAWN BY {}   CHECKED BY {}",spec.title_block.drawn_by,spec.title_block.checked_by)];
         for (i,row) in rows.iter().enumerate(){if !row.trim().is_empty(){pdf_text(&mut c,tx+2.0,12.0+i as f64*7.0,2.5,row)?;}}
+        if let Some((intent,placed)) = gdt {
+            let findings=super::gdt_layout::audit_gdt_annotations(spec,plan,intent,placed);
+            if !findings.is_empty() {
+                return Err(format!("GD&T PDF audit failed: {}",findings.iter().map(|p|p.message.as_str()).collect::<Vec<_>>().join("; ")));
+            }
+            for datum in placed.datums.iter().filter(|item|item.sheet_number==sheet.number) {
+                line(&mut c,datum.anchor_mm,datum.center_mm,0.25);
+                cubic_arc(&mut c,datum.center_mm,3.0,3.0,0.0,0.0,std::f64::consts::TAU);
+                c.push_str("S\n");
+                pdf_text(&mut c,datum.center_mm[0]-1.0,datum.center_mm[1]-0.9,3.0,&datum.label)?;
+            }
+            for frame in placed.frames.iter().filter(|item|item.sheet_number==sheet.number) {
+                line(&mut c,frame.anchor_mm,frame.origin_mm,0.25);
+                let mut x=frame.origin_mm[0];
+                for cell in &frame.cells {
+                    let width=cell.chars().count() as f64*1.8+4.0;
+                    rect(&mut c,x,frame.origin_mm[1]-3.5,width,7.0,0.25);
+                    let label=match cell.as_str() {
+                        "⏤"=>"STR","⏥"=>"FLAT","○"=>"CIRC","⌭"=>"CYL","⌒"=>"PROF-L",
+                        "⌓"=>"PROF-S","∥"=>"PAR","⟂"=>"PERP","∠"=>"ANG","⌖"=>"POS",
+                        "◎"=>"CONC","≡"=>"SYM","↗"=>"RUN","↗↗"=>"TRUN",
+                        "⌀"=>"DIA","S⌀"=>"SDIA","P"=>"P",other=>other,
+                    };
+                    pdf_text(&mut c,x+1.0,frame.origin_mm[1]-0.9,2.2,label)?;
+                    x+=width;
+                }
+            }
+        }
         c.push_str("Q\n");streams.push((sheet.width_mm*PT_PER_MM,sheet.height_mm*PT_PER_MM,c));
     }
     build_pdf(streams,&spec.id,spec.model_revision)
+}
+
+
+/// Render the complete multi-page drawing with topology-resolved GD&T annotations.
+pub fn write_drawing_pdf_with_gdt(
+    spec:&DrawingSpec,plan:&DrawingPlan,projections:&[ProjectionResult],options:PdfExportOptions,
+    gdt:&super::gdt::GdtIntent,placed:&super::gdt_layout::PlannedGdtAnnotations
+)->Result<Vec<u8>,String>{
+    write_drawing_pdf_inner(spec,plan,projections,options,Some((gdt,placed)))
+}
+
+/// Backward-compatible PDF export without GD&T.
+pub fn write_drawing_pdf(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[ProjectionResult],options:PdfExportOptions)->Result<Vec<u8>,String>{
+    write_drawing_pdf_inner(spec,plan,projections,options,None)
 }
 
 fn pdf_literal(value:&str)->String{
