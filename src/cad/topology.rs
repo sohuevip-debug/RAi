@@ -842,6 +842,26 @@ mod tests {
     }
 
     #[test]
+    fn edge_reference_transfers_through_occt_fillet_builder_history() {
+        let source = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
+        let source_feature = FeatureId::new("extrude-edge-source");
+        let selected = source.iter_edge().next().unwrap();
+        let result = source.fillet_edges(1.0, std::iter::once(selected)).unwrap();
+        let history = result.iter_history().collect::<Vec<_>>();
+        let source_edge = source.iter_edge()
+            .find(|edge| history.iter().any(|[_, source_id]| *source_id == edge.id()))
+            .expect("fillet builder history should retain or modify at least one source edge");
+        let reference = capture_edge_reference(source_feature.clone(), source_edge).unwrap();
+        let transferred = transfer_edge_reference_through_history(
+            &source_feature, FeatureId::new("fillet-edge-result"), &source, &result, &reference,
+        ).unwrap();
+        let resolved = resolve_edge_reference(
+            &transferred.source_feature, &result, &transferred,
+        ).unwrap();
+        assert!(result.iter_edge().any(|edge| edge.id() == resolved.id()));
+    }
+
+    #[test]
     fn vertex_reference_transfers_through_occt_fillet_builder_history() {
         let source = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
         let source_feature = FeatureId::new("extrude-vertex-source");
