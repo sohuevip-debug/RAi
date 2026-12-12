@@ -1069,18 +1069,17 @@ mod sketch_solid_proposal_tests {
         let body = session.create_body("agent-counterbore-body", "Counterbore Body").unwrap();
         let base_sketch_id = FeatureId::new("agent-counterbore-base-sketch");
         let base_sketch = crate::cad::parse_profile_text(
-            "L,0,0,20,0\nL,20,0,20,10\nL,20,10,0,10\nL,0,10,0,0"
+            "L,0,0,20,0\\nL,20,0,20,10\\nL,20,10,0,10\\nL,0,10,0,0"
         ).unwrap();
-        session.create_sketch_on_body(&body, base_sketch_id.clone(), "Base Profile", base_sketch).unwrap();
+        session.create_sketch_on_body(&body, base_sketch_id.clone(), "Base", base_sketch).unwrap();
         session.create_extrude_from_sketch_feature(&body, &base_sketch_id, 8.0, false).unwrap();
-
+        session.create_hole_on_body(
+            &body, [10.0, 5.0], 4.0, 6.0, crate::cad::PocketExtent::Blind,
+        ).unwrap();
+        let hole_id = session.document.bodies[&body].tip.clone().unwrap();
         let circle_id = FeatureId::new("agent-counterbore-circle");
-        let circle = crate::cad::SketchDefinition {
-            plane: crate::cad::SketchPlane::Placed {
-                origin: [0.0, 0.0, 8.0],
-                u_axis: [1.0, 0.0, 0.0],
-                v_axis: [0.0, 1.0, 0.0],
-            },
+        let circle_sketch = crate::cad::SketchDefinition {
+            plane: crate::cad::SketchPlane::GlobalXy,
             entities: vec![crate::cad::SketchEntity {
                 id: "counterbore-circle".into(),
                 geometry: crate::cad::SketchEntityGeometry::Circle {
@@ -1093,20 +1092,21 @@ mod sketch_solid_proposal_tests {
             }],
             constraints: Vec::new(),
         };
-        session.create_sketch_on_body(&body, circle_id.clone(), "Counterbore Circle", circle).unwrap();
+        session.create_sketch_on_body(&body, circle_id.clone(), "Counterbore Profile", circle_sketch).unwrap();
         let mut proposal = NativeSketchSolidProposal::new(
-            &session, body.0.clone(), circle_id.0.clone(), "counterbore",
-            2.0, false, None, None,
+            &session, body.0.clone(), circle_id.0.clone(), "counterbore", 2.0,
+            false, None, None,
         ).unwrap();
-        assert!(!proposal.is_approved());
+        let revision = session.document.revision;
         assert!(proposal.apply(&mut session).is_err());
         proposal.approve();
-        let snapshot = proposal.apply(&mut session).unwrap();
-        assert_eq!(snapshot.document_id, session.document.id);
-        let tip = session.document.bodies[&body].tip.as_ref().unwrap();
+        NativeSketchSolidProposal::apply(&proposal, &mut session).unwrap();
+        assert!(session.document.revision > revision);
+        let counterbore_id = session.document.bodies[&body].tip.clone().unwrap();
         assert!(matches!(
-            &session.document.features[tip].definition,
-            FeatureDefinition::Counterbore { diameter: crate::cad::ParameterValue::Scalar { value: 8.0, .. }, .. }
+            &session.document.features[&counterbore_id].definition,
+            FeatureDefinition::Counterbore { target, center, diameter: crate::cad::ParameterValue::Scalar { value: 8.0, .. }, .. }
+                if target == &hole_id && *center == [10.0, 5.0]
         ));
     }
 
