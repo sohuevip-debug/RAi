@@ -955,6 +955,7 @@ struct RaiApp {
     agent_proposal: Option<ai::NativeFeatureEditBatch>,
     agent_sketch_proposal: Option<ai::NativeSketchConstraintProposal>,
     agent_sketch_geometry_proposal: Option<ai::NativeSketchGeometryProposal>,
+    agent_sketch_creation_proposal: Option<ai::NativeSketchCreationProposal>,
     agent_plan_active: bool,
     agent_rounds: usize,
     show_native_modeler: bool,
@@ -1100,6 +1101,7 @@ impl RaiApp {
             agent_proposal: None,
             agent_sketch_proposal: None,
             agent_sketch_geometry_proposal: None,
+            agent_sketch_creation_proposal: None,
             agent_plan_active: false,
             agent_rounds: 0,
             show_native_modeler: false,
@@ -4371,7 +4373,7 @@ impl RaiApp {
     }
 
     fn start_agent_from_prompt(&mut self) {
-        if self.agent_provider_busy || self.agent_proposal.is_some() || self.agent_sketch_proposal.is_some() || self.agent_sketch_geometry_proposal.is_some() || self.agent_plan_active { return; }
+        if self.agent_provider_busy || self.agent_proposal.is_some() || self.agent_sketch_proposal.is_some() || self.agent_sketch_geometry_proposal.is_some() || self.agent_sketch_creation_proposal.is_some() || self.agent_plan_active { return; }
         let prompt = self.ai_prompt.trim().to_string();
         if prompt.is_empty() {
             self.agent_error = Some("先输入机械设计需求，再发送给模型。".into());
@@ -4388,7 +4390,7 @@ impl RaiApp {
         self.agent_messages = vec![
             serde_json::json!({
                 "role": "system",
-                "content": "你是 RAi 原生机械 CAD 设计 Agent。必须以当前 RAi 原生文档和 Feature Tree 为事实来源；OCCT 是唯一几何内核。先检查模型再提出有依据的参数修改。尺寸必须有明确单位，不得猜测。只能调用提供的原生 CAD 工具；不得声称未执行的修改已经完成。修改工具只创建待审批提案，必须等待用户在 RAi 界面明确批准。用户要求新建几何时，使用 propose_native_modeling_plan，request_text 必须严格遵循 RAi 中文语法并为每个尺寸显式写 mm/cm/m，例如“长方体 宽=80mm 高=60mm 深=20mm”或“长方体 宽=80mm 高=60mm 深=20mm 贯穿孔 半径=5mm”；支持圆柱、矩形拉伸、Pocket/孔、阵列、沉孔、长圆孔、Boolean、Loft 等解析器已支持的意图。不要编造解析器不支持的命令；不确定时先问用户。该工具只生成经过依赖图校验的计划，不会建模。用户要求修改已有参数时才用 propose_feature_parameter_batch；用户要求添加点、线、圆、圆弧时使用 propose_sketch_geometry，必须引用 inspect_native_model 返回的真实 Sketch feature_id；坐标/半径使用 mm。用户要求约束现有草图时使用 propose_sketch_constraint，只能引用真实 entity ID。"
+                "content": "你是 RAi 原生机械 CAD 设计 Agent。必须以当前 RAi 原生文档和 Feature Tree 为事实来源；OCCT 是唯一几何内核。先检查模型再提出有依据的参数修改。尺寸必须有明确单位，不得猜测。只能调用提供的原生 CAD 工具；不得声称未执行的修改已经完成。修改工具只创建待审批提案，必须等待用户在 RAi 界面明确批准。用户要求新建几何时，使用 propose_native_modeling_plan，request_text 必须严格遵循 RAi 中文语法并为每个尺寸显式写 mm/cm/m，例如“长方体 宽=80mm 高=60mm 深=20mm”或“长方体 宽=80mm 高=60mm 深=20mm 贯穿孔 半径=5mm”；支持圆柱、矩形拉伸、Pocket/孔、阵列、沉孔、长圆孔、Boolean、Loft 等解析器已支持的意图。不要编造解析器不支持的命令；不确定时先问用户。该工具只生成经过依赖图校验的计划，不会建模。用户要求修改已有参数时才用 propose_feature_parameter_batch；用户要求在 Body 上创建新草图时使用 propose_create_sketch，必须引用 inspect_native_model 返回的真实 body_id，并提供唯一 feature_id、基准面和 mm 几何。用户要求向现有草图添加几何时使用 propose_sketch_geometry，必须引用真实 Sketch feature_id；坐标/半径使用 mm。用户要求约束现有草图时使用 propose_sketch_constraint，只能引用真实 entity ID。"
             }),
             serde_json::json!({
                 "role": "user",
@@ -4401,6 +4403,7 @@ impl RaiApp {
         self.agent_proposal = None;
         self.agent_sketch_proposal = None;
         self.agent_sketch_geometry_proposal = None;
+        self.agent_sketch_creation_proposal = None;
         self.agent_rounds = 0;
         self.start_agent_provider_request(self.agent_messages.clone());
     }
@@ -4445,6 +4448,7 @@ impl RaiApp {
         let mut modeling_plan = None;
         let mut sketch_proposal = None;
         let mut sketch_geometry_proposal = None;
+        let mut sketch_creation_proposal = None;
         for result in &run.results {
             let content = match &result.response {
                 Ok(response) => {
@@ -4452,6 +4456,7 @@ impl RaiApp {
                         ai::NativeAgentToolResponse::FeatureBatchProposal(batch) => proposal = Some(batch.clone()),
                         ai::NativeAgentToolResponse::SketchConstraintProposal(proposal) => sketch_proposal = Some(proposal.clone()),
                         ai::NativeAgentToolResponse::SketchGeometryProposal(proposal) => sketch_geometry_proposal = Some(proposal.clone()),
+                        ai::NativeAgentToolResponse::SketchCreationProposal(proposal) => sketch_creation_proposal = Some(proposal.clone()),
                         ai::NativeAgentToolResponse::ModelingPlanProposal { plan, .. } => modeling_plan = Some(plan.clone()),
                         _ => {}
                     }
@@ -4471,6 +4476,9 @@ impl RaiApp {
             if let Some(plan) = modeling_plan {
                 self.agent_proposal = None;
                 self.accept_agent_modeling_plan(plan);
+            } else if let Some(proposal) = sketch_creation_proposal {
+                self.agent_sketch_creation_proposal = Some(proposal);
+                self.agent_status = Some("AI 原生 Sketch Feature 已通过几何校验和求解器预检，等待用户批准；当前文档未修改。".into());
             } else if let Some(proposal) = sketch_geometry_proposal {
                 self.agent_sketch_geometry_proposal = Some(proposal);
                 self.agent_status = Some("AI 草图几何已通过 RAi 几何校验和求解器预检，等待用户批准；当前文档未修改。".into());
@@ -4509,6 +4517,36 @@ impl RaiApp {
                 self.agent_error = Some(format!("审批后的原生事务失败：{error}"));
                 self.agent_status = Some("提案未应用".into());
             }
+        }
+    }
+
+    fn approve_agent_sketch_creation_proposal(&mut self) {
+        let Some(mut proposal) = self.agent_sketch_creation_proposal.take() else { return; };
+        proposal.approve();
+        match proposal.apply(&mut self.native_modeling) {
+            Ok(snapshot) => {
+                self.agent_messages.push(serde_json::json!({
+                    "role": "system",
+                    "content": format!("用户已批准新建原生 Sketch Feature。RAi 已在 Body {} 上创建 Sketch {}（{}），求解器预检通过。文档 ID={}，修订号={}。请基于新的 Feature Tree 继续设计。", proposal.body_id, proposal.feature_id, proposal.name, snapshot.document_id, snapshot.document_revision)
+                }));
+                self.agent_status = Some(format!("已创建原生 Sketch Feature：{}。", proposal.feature_id));
+                self.start_agent_provider_request(self.agent_messages.clone());
+            }
+            Err(error) => {
+                self.agent_error = Some(format!("新建 Sketch Feature 事务失败：{error}"));
+                self.agent_status = Some("新建 Sketch 未应用；原生事务已拒绝。".into());
+            }
+        }
+    }
+
+    fn reject_agent_sketch_creation_proposal(&mut self) {
+        if self.agent_sketch_creation_proposal.take().is_some() {
+            self.agent_messages.push(serde_json::json!({
+                "role": "system",
+                "content": "用户拒绝了新建 Sketch 提案。不要创建该 Sketch；请调整方案或询问用户。"
+            }));
+            self.agent_status = Some("新建 Sketch 提案已拒绝；正在让模型重新评估。".into());
+            self.start_agent_provider_request(self.agent_messages.clone());
         }
     }
 
@@ -4573,7 +4611,7 @@ impl RaiApp {
     }
 
     fn reject_agent_proposal(&mut self) {
-        if self.agent_proposal.take().is_some() || self.agent_sketch_proposal.take().is_some() || self.agent_sketch_geometry_proposal.take().is_some() {
+        if self.agent_proposal.take().is_some() || self.agent_sketch_proposal.take().is_some() || self.agent_sketch_geometry_proposal.take().is_some() || self.agent_sketch_creation_proposal.take().is_some() {
             self.agent_messages.push(serde_json::json!({
                 "role": "system",
                 "content": "用户拒绝了这项修改提案。不要尝试执行或重放该提案；请解释影响或提出新的、不同的方案。"
@@ -5089,6 +5127,8 @@ impl eframe::App for RaiApp {
             let mut reject_sketch_agent = false;
             let mut approve_sketch_geometry_agent = false;
             let mut reject_sketch_geometry_agent = false;
+            let mut approve_sketch_creation_agent = false;
+            let mut reject_sketch_creation_agent = false;
             egui::Window::new("AI 建模工作台 · 计划与隔离预览")
                 .open(&mut self.show_ai_workspace)
                 .default_size([700.0, 650.0])
@@ -5198,7 +5238,7 @@ impl eframe::App for RaiApp {
                         }
                     });
                     ui.label(egui::RichText::new(
-                        "模型可生成原生拉伸、孔/槽、阵列、Boolean、Loft 计划，修改 Feature 参数，向现有 Sketch 添加点/线/圆/圆弧，并提出由 RAi 草图求解器预检的约束；所有实体和几何仍由 RAi/OCCT 执行。"
+                        "模型可生成原生拉伸、孔/槽、阵列、Boolean、Loft 计划，修改 Feature 参数，创建原生 Sketch Feature，向现有 Sketch 添加点/线/圆/圆弧，并提出由 RAi 草图求解器预检的约束；所有实体和几何仍由 RAi/OCCT 执行。"
                     ).weak().small());
                     if self.agent_provider_busy {
                         ui.label("模型请求进行中…（网络请求在后台线程执行）");
@@ -5225,6 +5265,21 @@ impl eframe::App for RaiApp {
                             ui.horizontal(|ui| {
                                 if ui.button("批准并应用原生事务").clicked() { approve_agent = true; }
                                 if ui.button("拒绝提案").clicked() { reject_agent = true; }
+                            });
+                        });
+                    }
+                    if let Some(proposal) = &self.agent_sketch_creation_proposal {
+                        ui.group(|ui| {
+                            ui.strong(format!("待审批新建 Sketch · {} / {}", proposal.body_id, proposal.feature_id));
+                            ui.label(format!("名称：{} · 基准面：{:?}", proposal.name, proposal.sketch.plane));
+                            ui.label(format!("几何实体：{} 个", proposal.sketch.entities.len()));
+                            for entity in &proposal.sketch.entities {
+                                ui.label(format!("{}：{:?}", entity.id, entity.geometry));
+                            }
+                            ui.label(format!("求解器诊断：{:?}", proposal.solve_report));
+                            ui.horizontal(|ui| {
+                                if ui.button("批准创建原生 Sketch").clicked() { approve_sketch_creation_agent = true; }
+                                if ui.button("拒绝新建 Sketch").clicked() { reject_sketch_creation_agent = true; }
                             });
                         });
                     }
@@ -5417,6 +5472,8 @@ impl eframe::App for RaiApp {
             if reject_sketch_agent { self.reject_agent_sketch_proposal(); }
             if approve_sketch_geometry_agent { self.approve_agent_sketch_geometry_proposal(); }
             if reject_sketch_geometry_agent { self.reject_agent_sketch_geometry_proposal(); }
+            if approve_sketch_creation_agent { self.approve_agent_sketch_creation_proposal(); }
+            if reject_sketch_creation_agent { self.reject_agent_sketch_creation_proposal(); }
             if parse_plan {
                 match ai::plan_from_text_with_selection(&self.ai_prompt, &self.native_selected_edge_references) {
                     Ok(plan) => {
