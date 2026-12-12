@@ -77,7 +77,7 @@ fn nurbs_points(curve:&Curve2,tolerance:f64)->Result<Vec<[f64;2]>,String>{
     for (k,m) in knots.iter().zip(multiplicities) {
         for _ in 0..*m { expanded.push(*k); }
     }
-    let effective_weights=if *rational {weights.clone()} else {Vec::new()};
+    let effective_weights=if *rational {weights.to_vec()} else {Vec::new()};
     let eval=|t:f64| {
         let u=if *reversed {*last-t*(*last-*first)}else{*first+t*(*last-*first)};
         evaluate_nurbs(*degree as usize,&poles.iter().map(|p|[p.x,p.y]).collect::<Vec<_>>(),&effective_weights,&expanded,u)
