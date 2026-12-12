@@ -621,7 +621,12 @@ fn resolve_parameter(value: &mut ParameterValue, unit: ParameterUnit, expected: 
         if resolved.dimension != expected {
             return Err(format!("{label}要求{}量纲，表达式结果为{:?}。", if expected == super::expression::Dimension::Length { "长度" } else { "角度" }, resolved.dimension));
         }
-        *value = ParameterValue::Scalar { value: resolved.value, unit };
+        let value = if unit == ParameterUnit::Degree {
+            resolved.value.to_degrees()
+        } else {
+            resolved.value
+        };
+        *value = ParameterValue::Scalar { value, unit };
     }
     Ok(())
 }
@@ -1315,6 +1320,26 @@ mod tests {
         };
         resolve_feature_parameters(&mut revolve, &values).unwrap();
         assert!(matches!(revolve, FeatureDefinition::Revolve { angle: ParameterValue::Scalar { value, unit: ParameterUnit::Radian }, .. } if (value - std::f64::consts::PI).abs() < 1.0e-12));
+
+        let mut countersink = FeatureDefinition::Countersink {
+            target: FeatureId::new("pilot-hole"),
+            plane: SketchPlane::GlobalXy,
+            center: [0.0, 0.0],
+            hole_diameter: ParameterValue::Scalar { value: 4.0, unit: ParameterUnit::Millimeter },
+            hole_depth: ParameterValue::Scalar { value: 5.0, unit: ParameterUnit::Millimeter },
+            outer_diameter: ParameterValue::Expression("wall / 2".into()),
+            included_angle: ParameterValue::Expression("angle / 2".into()),
+        };
+        resolve_feature_parameters(&mut countersink, &values).unwrap();
+        assert!(matches!(
+            countersink,
+            FeatureDefinition::Countersink {
+                outer_diameter: ParameterValue::Scalar { value: 6.0, unit: ParameterUnit::Millimeter },
+                included_angle: ParameterValue::Scalar { value, unit: ParameterUnit::Degree },
+                ..
+            } if (value - 90.0).abs() < 1.0e-9
+        ));
+        assert!(countersink.validate().is_ok());
 
         let mut wrong_length = FeatureDefinition::Extrude {
             profile: FeatureId::new("profile"),
