@@ -986,6 +986,9 @@ struct RaiApp {
     native_datum_origin_text: [String; 3],
     native_feature_rename_id: Option<String>,
     native_feature_rename_text: String,
+    native_parameter_name_text: String,
+    native_parameter_expression_text: String,
+    native_parameter_edit_text: std::collections::BTreeMap<String, String>,
     native_cascade_delete_preview: Option<String>,
 }
 
@@ -1107,6 +1110,9 @@ impl RaiApp {
             native_datum_origin_text: std::array::from_fn(|_| String::new()),
             native_feature_rename_id: None,
             native_feature_rename_text: String::new(),
+            native_parameter_name_text: String::new(),
+            native_parameter_expression_text: String::new(),
+            native_parameter_edit_text: std::collections::BTreeMap::new(),
             native_cascade_delete_preview: None,
         };
         startup_log("GPU pipelines initialized; empty CAD workspace is ready.");
@@ -4971,6 +4977,8 @@ impl eframe::App for RaiApp {
         let mut load_selected_native_feature = false;
         let mut commit_native_feature_rename = false;
         let mut cancel_native_feature_rename = false;
+        let mut set_native_parameter: Option<(String, String)> = None;
+        let mut remove_native_parameter: Option<String> = None;
         let mut commit_native_pattern_edit = false;
         let mut commit_native_shell_edit = false;
         let mut cancel_native_pattern_edit = false;
@@ -5161,6 +5169,42 @@ impl eframe::App for RaiApp {
                             }
                         });
                     }
+                    ui.separator();
+                    section_header(ui, "全局参数", |ui| {
+                        ui.label(egui::RichText::new(format!("{} 个", self.native_modeling.document.parameters.len())).weak().size(10.0));
+                    });
+                    let named_parameters: Vec<(String, String)> = self.native_modeling.document.parameters.iter()
+                        .map(|(name, expression)| (name.clone(), expression.clone())).collect();
+                    if named_parameters.is_empty() {
+                        ui.label(egui::RichText::new("尚无命名参数。可用 wall = 20 mm、angle = 90 deg 等表达式驱动特征尺寸。").weak().size(10.0));
+                    }
+                    for (name, expression) in named_parameters {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(&name).strong().size(11.0));
+                            let value = self.native_parameter_edit_text.entry(name.clone()).or_insert(expression);
+                            ui.add(egui::TextEdit::singleline(value).desired_width((panel_width - 112.0).max(70.0)));
+                            if ui.small_button("应用").clicked() {
+                                set_native_parameter = Some((name.clone(), value.clone()));
+                            }
+                            if ui.small_button("×").on_hover_text("删除参数").clicked() {
+                                remove_native_parameter = Some(name.clone());
+                            }
+                        });
+                    }
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut self.native_parameter_name_text)
+                            .hint_text("参数名").desired_width(72.0));
+                        ui.add(egui::TextEdit::singleline(&mut self.native_parameter_expression_text)
+                            .hint_text("表达式，如 20 mm").desired_width((panel_width - 150.0).max(70.0)));
+                    });
+                    if ui.button("＋ 新建 / 更新参数").clicked() {
+                        set_native_parameter = Some((
+                            self.native_parameter_name_text.trim().to_string(),
+                            self.native_parameter_expression_text.clone(),
+                        ));
+                    }
+                    ui.label(egui::RichText::new("单位：mm / cm / m / in / ft；deg / rad。参数支持前向引用和算术依赖。").weak().size(9.0));
+
                     let construction_planes = self.native_modeling.datum_plane_tree_entries();
                     if !construction_planes.is_empty() {
                         ui.add_space(4.0);
@@ -5544,6 +5588,33 @@ impl eframe::App for RaiApp {
             self.native_feature_rename_id = None;
             self.status = "已取消特征重命名".into();
         }
+        if let Some((name, expression)) = set_native_parameter {
+            match self.native_modeling.set_parameter_expression_and_recompute(name.clone(), expression.clone()) {
+                Ok(solids) => {
+                    self.apply_native_body_solids(solids);
+                    self.native_parameter_edit_text.insert(name.clone(), expression);
+                    self.native_parameter_name_text.clear();
+                    self.native_parameter_expression_text.clear();
+                    self.current_file = None;
+                    self.status = format!("参数 {name} 已保存，受影响的 OCCT 特征已重算；可撤销恢复。");
+                }
+                Err(error) => self.status = format!("参数更新失败：{error}"),
+            }
+            self.log(self.status.clone());
+        }
+        if let Some(name) = remove_native_parameter {
+            match self.native_modeling.remove_parameter_and_recompute(&name) {
+                Ok(solids) => {
+                    self.apply_native_body_solids(solids);
+                    self.native_parameter_edit_text.remove(&name);
+                    self.current_file = None;
+                    self.status = format!("参数 {name} 已删除，模型已重算；可撤销恢复。");
+                }
+                Err(error) => self.status = format!("参数删除失败：{error}"),
+            }
+            self.log(self.status.clone());
+        }
+
         if load_selected_native_feature {
             self.load_selected_native_feature_into_editor();
         }
