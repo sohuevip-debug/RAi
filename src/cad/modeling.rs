@@ -5450,6 +5450,75 @@ fn rectangle_dimensions(sketch: &SketchDefinition) -> Result<(f64, f64), String>
 mod tests {
     use super::*;
     #[test]
+    fn topology_impact_report_classifies_valid_stale_missing_and_unsupported_bindings() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let body_id = BodyId::new(BODY_ID);
+        let source = session.document.bodies[&body_id].tip.clone().unwrap();
+        let solid = session.cached_feature_solid(&source).unwrap();
+        let face = capture_face_reference(source.clone(), solid.iter_face().next().unwrap()).unwrap();
+        let edge = capture_edge_reference(source.clone(), solid.iter_edge().next().unwrap()).unwrap();
+        let mut stale_edge = edge.clone();
+        stale_edge.persistent_name = "edge-index:999999".into();
+        let vertex = TopologyReference {
+            source_feature: source.clone(),
+            kind: TopologyReferenceKind::Vertex,
+            persistent_name: "vertex:unsupported".into(),
+        };
+
+        let hole_id = FeatureId::new("impact-hole");
+        session.document.features.insert(hole_id.clone(), FeatureNode {
+            id: hole_id, body: body_id.clone(), name: "Valid face binding".into(),
+            definition: FeatureDefinition::Hole {
+                target: source.clone(), plane: SketchPlane::GlobalXy, center: [0.0, 0.0],
+                diameter: ParameterValue::Scalar { value: 4.0, unit: ParameterUnit::Millimeter },
+                depth: ParameterValue::Scalar { value: 8.0, unit: ParameterUnit::Millimeter },
+                extent: PocketExtent::Blind, termination_face: Some(face),
+            },
+            suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+        let fillet_id = FeatureId::new("impact-fillet");
+        session.document.features.insert(fillet_id.clone(), FeatureNode {
+            id: fillet_id, body: body_id.clone(), name: "Stale edge binding".into(),
+            definition: FeatureDefinition::Fillet {
+                source: source.clone(), radius: ParameterValue::Scalar { value: 1.0, unit: ParameterUnit::Millimeter },
+                edges: vec![stale_edge],
+            },
+            suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+        let chamfer_id = FeatureId::new("impact-chamfer");
+        session.document.features.insert(chamfer_id.clone(), FeatureNode {
+            id: chamfer_id, body: body_id.clone(), name: "Missing-cache edge binding".into(),
+            definition: FeatureDefinition::Chamfer {
+                source: source.clone(), distance: ParameterValue::Scalar { value: 1.0, unit: ParameterUnit::Millimeter },
+                edges: vec![edge],
+            },
+            suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+        let shell_id = FeatureId::new("impact-shell");
+        session.document.features.insert(shell_id.clone(), FeatureNode {
+            id: shell_id, body: body_id, name: "Unsupported vertex binding".into(),
+            definition: FeatureDefinition::Shell {
+                source: source.clone(), thickness: ParameterValue::Scalar { value: 1.0, unit: ParameterUnit::Millimeter },
+                faces: vec![vertex],
+            },
+            suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+
+        let report = session.topology_reference_impact_for_source(&source);
+        assert_eq!(report.len(), 4);
+        assert_eq!(report.iter().filter(|entry| entry.health == TopologyReferenceHealth::Valid).count(), 1);
+        assert_eq!(report.iter().filter(|entry| entry.health == TopologyReferenceHealth::StaleOrAmbiguous).count(), 1);
+        assert_eq!(report.iter().filter(|entry| entry.health == TopologyReferenceHealth::UnsupportedVertex).count(), 1);
+        assert_eq!(report.iter().filter(|entry| entry.health == TopologyReferenceHealth::MissingSourceOutput).count(), 1);
+
+        session.output_cache.borrow_mut().clear();
+        let without_cache = session.topology_reference_impact_for_source(&source);
+        assert_eq!(without_cache.iter().filter(|entry| entry.health == TopologyReferenceHealth::MissingSourceOutput).count(), 3);
+        assert_eq!(without_cache.iter().filter(|entry| entry.health == TopologyReferenceHealth::UnsupportedVertex).count(), 1);
+    }
+
+    #[test]
     fn parameter_invalidation_preserves_suppression_and_clears_stale_active_errors() {
         let mut before = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
         before.parameters.insert("pilot_diameter".into(), "4 mm".into());
