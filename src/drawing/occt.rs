@@ -32,6 +32,7 @@ impl OcctHlrView {
             cadrum::DVec3::new(frame.origin.x, frame.origin.y, frame.origin.z),
             cadrum::DVec3::new(frame.direction.x, frame.direction.y, frame.direction.z),
             cadrum::DVec3::new(frame.right.x, frame.right.y, frame.right.z),
+            tolerance,
         ).map_err(|e| e.to_string())?;
         Ok(Self {
             model_document_id: model_document_id.into(),
