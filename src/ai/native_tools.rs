@@ -1043,7 +1043,11 @@ mod sketch_solid_proposal_tests {
 
         let circle_id = FeatureId::new("agent-counterbore-circle");
         let circle = crate::cad::SketchDefinition {
-            plane: crate::cad::SketchPlane::GlobalXy,
+            plane: crate::cad::SketchPlane::Placed {
+                origin: [0.0, 0.0, 8.0],
+                u_axis: [1.0, 0.0, 0.0],
+                v_axis: [0.0, 1.0, 0.0],
+            },
             entities: vec![crate::cad::SketchEntity {
                 id: "counterbore-circle".into(),
                 geometry: crate::cad::SketchEntityGeometry::Circle {
