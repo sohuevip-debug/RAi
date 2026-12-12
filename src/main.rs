@@ -5117,6 +5117,9 @@ impl eframe::App for RaiApp {
                             self.ai_prompt.clear(); self.ai_plan = None; self.ai_plan_error = None; self.ai_preview = None; self.agent_plan_active = false;
                         }
                     });
+                    ui.label(egui::RichText::new(
+                        "模型可生成原生拉伸、孔/槽、阵列、Boolean、Loft 计划，也可修改现有 Feature 参数；所有几何仍由 RAi/OCCT 预览与执行。"
+                    ).weak().small());
                     if self.agent_provider_busy {
                         ui.label("模型请求进行中…（网络请求在后台线程执行）");
                     }
