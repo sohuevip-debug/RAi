@@ -374,3 +374,8 @@ zero degrees when loading documents written before angular attachments.
 - Parameter-expression batches and full Feature Definition batches now accept multiple independent topology-history roots when their downstream dependency closures are disjoint. Each root retains its own pre-edit OCCT output snapshot and is migrated/recomputed only within its own closure, in deterministic root order.
 - A batch is still rejected before mutation when two roots share any downstream feature, or when an edit changes a history root's upstream input TShape. These cases require a coordinated multi-input Builder History contract and are not approximated by serially replaying unrelated histories.
 - Added a two-Body regression scenario with independent Fillet → Fillet chains. It covers simultaneous root parameter edits, full-definition edits, one-step Undo/Redo, and valid rebuilt OCCT solids. Tests were added but not executed.
+
+
+## Atomic multi-feature edits and rollback
+
+`NativeModelingSession::edit_feature_definitions` applies a batch of same-kind feature-definition edits as one undoable operation. It snapshots both the native document and the OCCT feature-output cache before mutation. If dependency validation, OCCT recompute, downstream evaluation, or document validation fails, both snapshots are restored. Revision increments use checked arithmetic and reject overflow rather than saturating, so every accepted edit remains uniquely revisioned. This preserves the single-kernel boundary: all solid recomputation continues through the existing OCCT evaluator.
