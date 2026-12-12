@@ -298,7 +298,7 @@ impl NativeModelingSession {
             return Err("特征参数表达式不能为空。".into());
         }
         let topology_modifier = self.document.features.get(feature_id).map(|node| matches!(
-            node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. }
+            &node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. }
         )).unwrap_or(false);
         let old_topology_output = topology_modifier.then(|| self.cached_feature_solid_shallow(feature_id)).flatten();
         let before = self.document.clone();
@@ -424,7 +424,7 @@ impl NativeModelingSession {
 
         let topology_edits: Vec<_> = changes.iter().filter_map(|(feature_id, _, _)| {
             self.document.features.get(feature_id).and_then(|node| matches!(
-                node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. }
+                &node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. }
             ).then_some(feature_id.clone()))
         }).collect();
         if topology_edits.len() > 1 || (!topology_edits.is_empty() && changes.len() > 1) {
