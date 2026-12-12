@@ -527,4 +527,63 @@ mod sheet_export_tests {
         assert!(dxf.contains("Mounting bracket"));
         assert!(dxf.ends_with("0\nEOF\n"));
     }
+
+    #[test]
+    fn exports_resolved_linear_dimension_as_native_dxf_entity() {
+        use crate::cad::{FeatureId, TopologyReference, TopologyReferenceKind};
+        use crate::drawing::{DimensionIntent, DimensionKind, PlacementPreference, PlannedDimension};
+        let spec = DrawingSpec {
+            schema_version: 1,
+            id: "drawing-dim-01".into(),
+            model_document_id: "part-01".into(),
+            model_revision: 12,
+            standard: DrawingStandard::Iso,
+            units: DrawingUnits::Millimeter,
+            sheet: SheetPolicy::default(),
+            title_block: TitleBlock::default(),
+            views: vec![ViewIntent { id: "front".into(), kind: ViewKind::Front, scale: None }],
+            dimensions: vec![DimensionIntent {
+                id: "overall-width".into(), view_id: "front".into(), kind: DimensionKind::Linear,
+                references: vec![
+                    TopologyReference { source_feature: FeatureId::new("pad"), kind: TopologyReferenceKind::Vertex, persistent_name: "v-a".into() },
+                    TopologyReference { source_feature: FeatureId::new("pad"), kind: TopologyReferenceKind::Vertex, persistent_name: "v-b".into() },
+                ],
+                placement: PlacementPreference::Automatic, prefix: None, suffix: None,
+            }],
+            notes: Vec::new(),
+        };
+        let projection = ProjectionResult {
+            schema_version: 1, model_document_id: "part-01".into(), model_revision: 12,
+            view_id: "front".into(),
+            frame: ProjectionFrame {
+                origin: Point3 { x: 0.0,y: 0.0,z: 0.0 },
+                right: Point3 { x: 1.0,y: 0.0,z: 0.0 },
+                up: Point3 { x: 0.0,y: 1.0,z: 0.0 },
+                direction: Point3 { x: 0.0,y: 0.0,z: 1.0 },
+            },
+            tolerance: 1.0e-6,
+            curves: vec![ProjectedCurve {
+                id: "edge-1".into(), visibility: CurveVisibility::Visible, role: CurveRole::SharpEdge,
+                geometry: Curve2::Line { start: Point2 { x: -20.0,y: -10.0 }, end: Point2 { x: 20.0,y: 10.0 } },
+                source_edges: Vec::new(),
+            }],
+        };
+        let mut plan = plan_projection_layout(&spec, &[projection.clone()]);
+        // This test isolates the DXF serializer; production plans are populated by
+        // plan_projection_layout_with_cache after unique OCCT vertex resolution.
+        plan.problems.clear();
+        plan.dimensions.push(PlannedDimension {
+            dimension_id: "overall-width".into(), view_id: "front".into(), sheet_number: 1,
+            value_mm: 40.0, formatted_text: "40.00 mm".into(), anchor_mm: [50.0, 30.0],
+            witness_points_mm: [[30.0,40.0],[70.0,40.0]], kind: DimensionKind::Linear,
+            basis: "test exact vertex distance".into(),
+        });
+        let dxf = write_sheet_dxf(&spec, &plan, &[projection], 1).unwrap();
+        assert!(dxf.contains("0\nDIMENSION\n"));
+        assert!(dxf.contains("DIMENSIONS"));
+        assert!(dxf.contains("40.00 mm"));
+        assert!(dxf.contains("13\n30.000000000000"));
+        assert!(dxf.contains("14\n70.000000000000"));
+    }
+
 }
