@@ -235,3 +235,24 @@ compose a complete multi-view sheet, render dimensions/title blocks, or emit
 PDF. The NURBS subdivision uses adaptive sampled deviation checks rather than
 a mathematically certified global error bound; downstream manufacturing
 exchange must continue to use exact OCCT/DXF geometry.
+
+
+## Complete-sheet and multi-sheet SVG delivery (landed)
+
+`drawing::write_sheet_svg` composes a planned sheet from the native DrawingSpec,
+revision-bound DrawingPlan, and exact OCCT projection results. It places every
+view using the planner's rational scale and sheet center, then renders the
+printable frame, view/scale labels, resolved linear/ordinate dimensions with
+witness extensions and arrowheads, manufacturing/general notes, and structured
+title block. All annotation coordinates are sheet-space millimeters and are
+kept separate from model geometry. Stale projections, mismatched plan identity,
+unresolved authored dimensions, invalid sheet placement, and unsupported
+dimension kinds fail closed.
+
+`drawing::write_drawing_svg_sheets` exports all planned sheets in sheet-number
+order as one atomic result; it returns an error rather than a partial set if
+any sheet fails. This closes the gap between single-view SVG and complete
+multi-view drawing sheets. The existing DXF writer remains the exact NURBS
+exchange route; SVG NURBS paths use the documented adaptive chord-deviation
+target. PDF generation, analytic radius/diameter/angle/hole dimensions,
+leader collision routing, and native UI approval/regeneration remain open.
