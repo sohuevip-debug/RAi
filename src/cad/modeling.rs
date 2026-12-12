@@ -851,8 +851,13 @@ impl NativeModelingSession {
             for id in affected {
                 self.document.mark_dirty_from(&id).map_err(|error| error.to_string())?;
             }
-            if !self.document.features.is_empty() {
-                self.rebuild_current_solid()?;
+            // A document may contain construction Sketches without any solid
+            // producer yet. Recompute only when a Body has actual solid history.
+            let has_solid_features = self.document.features.values().any(|node| {
+                !matches!(&node.definition, FeatureDefinition::Sketch { .. })
+            });
+            if has_solid_features {
+                self.rebuild_current_body_solids()?;
             }
             Ok(())
         })();
@@ -7111,4 +7116,35 @@ mod tests {
         assert!(session.document.bodies[&body_id].tip.is_none());
         assert!(session.document.features.contains_key(&sketch_id));
     }
+
+    #[test]
+    fn editing_datum_plane_with_sketch_only_document_is_valid_and_undoable() {
+        let mut session = NativeModelingSession::new();
+        let body = session.create_body("datum-only-body", "Datum Only Body").unwrap();
+        session.create_datum_plane(DatumPlane {
+            id: "datum-only".into(), name: "Datum Only".into(),
+            origin: [0.0, 0.0, 10.0], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0],
+        }).unwrap();
+        let sketch_id = FeatureId::new("datum-only-sketch");
+        session.create_sketch_on_body(&body, sketch_id.clone(), "Datum Sketch", SketchDefinition {
+            plane: SketchPlane::Datum("datum-only".into()),
+            entities: vec![SketchEntity {
+                id: "datum-point".into(),
+                geometry: SketchEntityGeometry::Point { position: [1.0, 2.0] },
+            }],
+            constraints: Vec::new(),
+        }).unwrap();
+        session.update_datum_plane(DatumPlane {
+            id: "datum-only".into(), name: "Datum Only".into(),
+            origin: [0.0, 0.0, 30.0], u_axis: [1.0, 0.0, 0.0], v_axis: [0.0, 1.0, 0.0],
+        }).unwrap();
+        assert_eq!(session.document.resolved_datum_plane("datum-only").unwrap().origin, [0.0, 0.0, 30.0]);
+        assert!(matches!(
+            &session.document.features[&sketch_id].definition,
+            FeatureDefinition::Sketch { sketch } if matches!(&sketch.plane, SketchPlane::Datum(id) if id == "datum-only")
+        ));
+        session.undo_bodies().unwrap();
+        assert_eq!(session.document.resolved_datum_plane("datum-only").unwrap().origin, [0.0, 0.0, 10.0]);
+    }
+
 }
