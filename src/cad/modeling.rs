@@ -3567,8 +3567,13 @@ impl NativeModelingSession {
             if !has_downstream_bindings {
                 continue;
             }
-            if !self.document.features.contains_key(&feature_id) {
-                return Err(format!("拓扑历史链特征 '{}' 不存在。", feature_id.0));
+            let node = self.document.features.get(&feature_id)
+                .ok_or_else(|| format!("拓扑历史链特征 '{}' 不存在。", feature_id.0))?;
+            if node.suppressed {
+                return Err(format!(
+                    "拓扑历史链经过已抑制特征 '{}'；其输出是前序实体的直通别名，当前拒绝把旧输出缓存当作新 Builder History。",
+                    feature_id.0
+                ));
             }
             let old_output = self.cached_feature_solid_shallow(&feature_id)
                 .ok_or_else(|| format!(
