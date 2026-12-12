@@ -5273,13 +5273,13 @@ impl eframe::App for RaiApp {
                     if response.changed() { self.ai_preview = None; }
                     ui.horizontal(|ui| {
                         if ui.button("解析并生成计划").clicked() { parse_plan = true; }
-                        if ui.add_enabled(!self.agent_provider_busy && self.agent_proposal.is_none() && !self.agent_plan_active, egui::Button::new("发送给 AI 模型")).clicked() { start_agent = true; }
+                        if ui.add_enabled(!self.agent_provider_busy && self.agent_proposal.is_none() && self.agent_sketch_proposal.is_none() && self.agent_sketch_geometry_proposal.is_none() && self.agent_sketch_creation_proposal.is_none() && self.agent_sketch_solid_proposal.is_none() && !self.agent_plan_active, egui::Button::new("发送给 AI 模型")).clicked() { start_agent = true; }
                         if ui.button("清空").clicked() {
                             self.ai_prompt.clear(); self.ai_plan = None; self.ai_plan_error = None; self.ai_preview = None; self.agent_plan_active = false;
                         }
                     });
                     ui.label(egui::RichText::new(
-                        "模型可生成原生拉伸、孔/槽、阵列、Boolean、Loft 计划，修改 Feature 参数，创建原生 Sketch Feature，向现有 Sketch 添加点/线/圆/圆弧，并提出由 RAi 草图求解器预检的约束；所有实体和几何仍由 RAi/OCCT 执行。"
+                        "模型可生成原生拉伸、孔/槽、阵列、Boolean、Loft 计划，修改 Feature 参数，创建原生 Sketch Feature，向现有 Sketch 添加点/线/圆/圆弧，提出草图约束，并从现有 Sketch 生成 Extrude/Revolve/Pocket；所有实体和几何仍由 RAi/OCCT 执行。"
                     ).weak().small());
                     if self.agent_provider_busy {
                         ui.label("模型请求进行中…（网络请求在后台线程执行）");
