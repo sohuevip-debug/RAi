@@ -130,6 +130,9 @@ pub fn write_drawing_pdf(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proje
             if d.kind == DimensionKind::Angle && d.angle_geometry.is_none() {
                 return Err(format!("PDF angle dimension '{}' has no resolved angular arc geometry",d.dimension_id));
             }
+        if (d.kind == DimensionKind::Angle) != d.angle_geometry.is_some() {
+            return Err(format!("dimension '{}' has inconsistent angular geometry", d.dimension_id));
+        }
             if !matches!(d.kind,DimensionKind::Linear|DimensionKind::Coordinate|DimensionKind::Radius|DimensionKind::Diameter|DimensionKind::HoleCallout|DimensionKind::Angle){return Err(format!("PDF dimension '{}' is not supported by the current renderer",d.dimension_id));}
             if let Some(arc) = &d.angle_geometry {
                 let start=arc.start_angle_rad;let end=start+arc.sweep_rad;
