@@ -48,6 +48,15 @@ The AI Apply path now validates a typed dependency graph before committing a pre
 
 The graph builder is a preflight contract, not a second executor. The existing native command plan remains authoritative for feature creation, dependency resolution, recomputation, transactions, and OCCT shape validity. The current graph models the supported typed intent set; it is not yet a general-purpose arbitrary feature DAG editor.
 
+
+## Native CAD agent context and edit proposals
+
+The agent-facing native tool adapter now exposes a read-only snapshot containing document identity/revision, Body ownership and tips, ordered Feature Tree dependencies/downstream links, feature kinds/suppression state, and named parameter expressions.
+
+Edits are represented as inert proposals bound to the exact document ID and revision. A proposal must be explicitly approved before it can execute. Applying it rechecks document identity and revision, then delegates to the existing `NativeModelingSession` parameter-expression APIs. Those APIs validate dimensional expressions, dirty dependent features, recompute through the native evaluator/OCCT, and roll back on recompute failure.
+
+The adapter intentionally does not expose arbitrary document JSON mutation, raw B-Rep mutation, shell commands, filesystem access, or an independent geometry executor. A stale proposal is rejected rather than rebased silently. This is a local in-process tool contract; a network-facing agent protocol, provider integration, permission UI, and audit log are not implied by this module.
+
 ## OCCT geometry evidence
 
 The AI apply path uses `NativeModelingSession::current_body_solids()`, which routes through RAi's existing document-body evaluator and OCCT-backed feature outputs. It does not create a parallel kernel.
@@ -92,7 +101,7 @@ Supported parsed modeling intents can create a design session and record only di
 ## Explicitly not complete
 
 - Build, unit-test, GUI runtime, and end-to-end verification have not been run. The new dependency-graph tests are source additions only until explicitly executed.
-- A real LLM/provider integration and robust natural-language requirement extraction are not implemented by these lifecycle contracts.
+- A real LLM/provider integration and robust natural-language requirement extraction are not implemented by these lifecycle contracts. The new native context/edit adapter is an in-process tool contract, not a connected agent runtime.
 - The current parser is deterministic and limited to its supported command grammar; it is not a general mechanical-design reasoning engine.
 - Requirement envelopes are not yet universally compared against measured OCCT bounds with tolerance-aware acceptance rules. The current graph performs preflight geometric plausibility checks, not final dimensional acceptance against the recomputed solid.
 - Structural/thermal/kinematic analysis, standards checking, manufacturing validation, and certified engineering sign-off are not implemented by the OCCT geometry validator.
