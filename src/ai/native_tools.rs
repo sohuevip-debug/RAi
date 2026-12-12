@@ -806,13 +806,14 @@ impl NativeSketchSolidProposal {
                     .ok_or("Countersink 要求当前 Body Tip 是 Blind Hole。")?;
                 let hole = session.document.features.get(hole_id)
                     .ok_or("Countersink 当前 Hole Tip 不存在。")?;
-                let (hole_plane, hole_center, hole_diameter) = match &hole.definition {
+                let (hole_plane, hole_center, hole_diameter, hole_depth) = match &hole.definition {
                     FeatureDefinition::Hole {
                         plane, center,
                         diameter: crate::cad::ParameterValue::Scalar { value: diameter, unit: crate::cad::ParameterUnit::Millimeter },
+                        depth: crate::cad::ParameterValue::Scalar { value: depth, unit: crate::cad::ParameterUnit::Millimeter },
                         extent: crate::cad::PocketExtent::Blind,
                         ..
-                    } => (plane, center, *diameter),
+                    } => (plane, center, *diameter, *depth),
                     _ => return Err("Countersink 必须直接关联当前 Body Tip 上已求值的 Blind Hole。".into()),
                 };
                 let FeatureDefinition::Sketch { sketch } = &node.definition else { unreachable!() };
@@ -838,6 +839,11 @@ impl NativeSketchSolidProposal {
                 }
                 if !(60.0..=120.0).contains(&value) {
                     return Err("Countersink 全角必须在 60°–120°。".into());
+                }
+                let cone_depth = (radius_mm * 2.0 - hole_diameter) * 0.5
+                    / (value.to_radians() * 0.5).tan();
+                if !cone_depth.is_finite() || cone_depth >= hole_depth - 1.0e-9 {
+                    return Err("Countersink 锥深必须小于关联 Blind Hole 的深度。".into());
                 }
             }
             "counterbore" => {
