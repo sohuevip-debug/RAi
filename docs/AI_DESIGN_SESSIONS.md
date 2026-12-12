@@ -312,7 +312,7 @@ The native modeling layer now supports consuming a first-class Sketch Feature by
 - create_revolve_from_sketch_feature creates the first Revolve from an existing Sketch Feature under the same Body.
 - create_pocket_from_sketch_feature appends a Pocket to the current solid Tip and references the existing Sketch Feature directly.
 
-Each operation verifies Sketch type and Body ownership, persists the real profile dependency in FeatureDefinition, performs a native document transaction, and recomputes through the existing evaluator/OCCT path with rollback on failure. Undo removes the solid feature while retaining the pre-existing Sketch. These are native modeling APIs; the closed AI provider tool catalog does not yet expose dedicated Extrude/Revolve/Pocket-from-Sketch calls, so this work does not claim that the LLM can invoke these operations directly yet.
+Each operation verifies Sketch type and Body ownership, persists the real profile dependency in FeatureDefinition, performs a native document transaction, and recomputes through the existing evaluator/OCCT path with rollback on failure. Undo removes the solid feature while retaining the pre-existing Sketch. The closed AI provider catalog exposes these operations through the approval-gated `propose_sketch_solid_feature` tool; the model never invokes the modeling API directly and cannot bypass the native approval boundary.
 
 
 
