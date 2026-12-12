@@ -77,7 +77,10 @@ pub fn write_sheet_svg(
         if intent.view_id!=d.view_id||intent.kind!=d.kind||view.sheet_number!=d.sheet_number{
             return Err(format!("dimension '{}' is inconsistent with its intent or sheet placement",d.dimension_id));
         }
-        if !matches!(d.kind,DimensionKind::Linear|DimensionKind::Coordinate|DimensionKind::Radius|DimensionKind::Diameter|DimensionKind::HoleCallout){
+        if d.kind == DimensionKind::Angle && d.angle_geometry.is_none() {
+            return Err(format!("angle dimension '{}' has no resolved arc geometry",d.dimension_id));
+        }
+        if !matches!(d.kind,DimensionKind::Linear|DimensionKind::Coordinate|DimensionKind::Radius|DimensionKind::Diameter|DimensionKind::HoleCallout|DimensionKind::Angle){
             return Err(format!("dimension '{}' is not yet supported by SVG sheet renderer",d.dimension_id));
         }
     }
@@ -109,6 +112,20 @@ pub fn write_sheet_svg(
 
     // Dimensions: witness extensions, offset dimension line, arrows and value.
     for d in plan.dimensions.iter().filter(|d|d.sheet_number==sheet_number){
+        if let Some(arc) = &d.angle_geometry {
+            let start = arc.start_angle_rad;
+            let end = start + arc.sweep_rad;
+            let sx = arc.center_mm[0] + arc.radius_mm * start.cos();
+            let sy = arc.center_mm[1] + arc.radius_mm * start.sin();
+            let ex = arc.center_mm[0] + arc.radius_mm * end.cos();
+            let ey = arc.center_mm[1] + arc.radius_mm * end.sin();
+            let large = if arc.sweep_rad > std::f64::consts::PI { 1 } else { 0 };
+            let _ = writeln!(out,
+                "<path class=\"dim-line\" d=\"M {:.3} {:.3} A {:.3} {:.3} 0 {} 0 {:.3} {:.3}\" marker-start=\"url(#dim-arrow)\" marker-end=\"url(#dim-arrow)\"/>",
+                sx, sheet_y(h,sy), arc.radius_mm, arc.radius_mm, large, ex, sheet_y(h,ey));
+            svg_text(&mut out,d.anchor_mm[0],sheet_y(h,d.anchor_mm[1]),2.5,&d.formatted_text,"middle");
+            continue;
+        }
         let [a,b]=d.witness_points_mm;let mid=[(a[0]+b[0])*0.5,(a[1]+b[1])*0.5];
         let off=[d.anchor_mm[0]-mid[0],d.anchor_mm[1]-mid[1]];
         let p0=[a[0]+off[0],a[1]+off[1]];let p1=[b[0]+off[0],b[1]+off[1]];
