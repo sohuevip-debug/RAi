@@ -36,8 +36,11 @@ fn segment_hits_rect(a:[f64;2],b:[f64;2],r:[f64;4])->bool{
  let q=[[r[0],r[1]],[r[2],r[1]],[r[2],r[3]],[r[0],r[3]]];
  (0..4).any(|i|segments_intersect(a,b,q[i],q[(i+1)%4]))
 }
-fn dimension_leader(d:&super::PlannedDimension)->([f64;2],[f64;2]){
- let a=d.witness_points_mm[0];let b=d.witness_points_mm[1];([(a[0]+b[0])*0.5,(a[1]+b[1])*0.5],d.anchor_mm)
+fn dimension_segments(d:&super::PlannedDimension)->[[[f64;2];2];3]{
+ let [a,b]=d.witness_points_mm;let mid=[(a[0]+b[0])*0.5,(a[1]+b[1])*0.5];
+ let offset=[d.anchor_mm[0]-mid[0],d.anchor_mm[1]-mid[1]];
+ let p0=[a[0]+offset[0],a[1]+offset[1]];let p1=[b[0]+offset[0],b[1]+offset[1]];
+ [[a,p0],[b,p1],[p0,p1]]
 }
 
 /// Audit the full drawing before export/release. Checks revision identity,
@@ -120,25 +123,23 @@ pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proj
         let title=[(sheet.width_mm-160.0).max(12.0),10.0,(sheet.width_mm-160.0).max(12.0)+150.0,38.0];
         let note=[12.0,10.0,(sheet.width_mm-160.0).max(12.0),38.0];
         for (i,d) in dims.iter().enumerate(){
-            let (start,end)=dimension_leader(d);
-            if !finite_point(start)||!finite_point(end){continue;}
-            if segment_hits_rect(start,end,title)||segment_hits_rect(start,end,note){
-                out.push(issue(DrawingProblemCode::AnnotationCollision,Some(&d.dimension_id),"dimension leader crosses the reserved title-block or note band"));
-            }
-            for (j,other) in dims.iter().enumerate(){
-                if i==j{continue;}
-                let width=(other.formatted_text.chars().count().max(1) as f64*1.5).max(4.0);
-                let a=other.anchor_mm;
-                let label=[a[0]-width/2.0,a[1]-1.5,a[0]+width/2.0,a[1]+1.5];
-                if segment_hits_rect(start,end,label){
-                    out.push(issue(DrawingProblemCode.AnnotationCollision,Some(&d.dimension_id),format!("dimension leader crosses label '{}'",other.dimension_id)));
+            let segments=dimension_segments(d);
+            if segments.iter().flatten().any(|p|!finite_point(*p)){continue;}
+            for segment in segments{
+                if segment_hits_rect(segment[0],segment[1],title)||segment_hits_rect(segment[0],segment[1],note){
+                    out.push(issue(DrawingProblemCode.AnnotationCollision,Some(&d.dimension_id),"dimension line or extension crosses the reserved title-block or note band"));
                 }
-                let (other_start,other_end)=dimension_leader(other);
-                if i<j&&segments_intersect(start,end,other_start,other_end){
-                    out.push(issue(DrawingProblemCode.AnnotationCollision,Some(&d.dimension_id),format!("dimension leader crosses leader '{}'",other.dimension_id)));
-                }
-                if i<j&&segments_intersect(start,end,other.witness_points_mm[0],other.witness_points_mm[1]){
-                    out.push(issue(DrawingProblemCode.AnnotationCollision,Some(&d.dimension_id),format!("dimension leader crosses witness span '{}'",other.dimension_id)));
+                for (j,other) in dims.iter().enumerate(){
+                    if i==j{continue;}
+                    let width=(other.formatted_text.chars().count().max(1) as f64*1.5).max(4.0);
+                    let a=other.anchor_mm;
+                    let label=[a[0]-width/2.0,a[1]-1.5,a[0]+width/2.0,a[1]+1.5];
+                    if segment_hits_rect(segment[0],segment[1],label){
+                        out.push(issue(DrawingProblemCode::AnnotationCollision,Some(&d.dimension_id),format!("dimension line or extension crosses label '{}'",other.dimension_id)));
+                    }
+                    if i<j&&dimension_segments(other).iter().any(|other_segment|segments_intersect(segment[0],segment[1],other_segment[0],other_segment[1])){
+                        out.push(issue(DrawingProblemCode::AnnotationCollision,Some(&d.dimension_id),format!("dimension line or extension crosses dimension '{}'",other.dimension_id)));
+                    }
                 }
             }
         }
@@ -167,10 +168,12 @@ pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proj
     use super::*;
     #[test]fn detects_overlapping_rectangles(){assert!(overlap([0.0,0.0,10.0,4.0],[9.0,2.0,12.0,6.0]));}
     #[test]fn allows_touching_rectangles(){assert!(!overlap([0.0,0.0,10.0,4.0],[10.0,0.0,12.0,4.0]));}
-    #[test]fn detects_serialized_leader_crossings(){
-        let a=dimension_leader(&super::super::PlannedDimension{dimension_id:"a".into(),view_id:"v".into(),sheet_number:1,value_mm:1.0,formatted_text:"1".into(),anchor_mm:[10.0,10.0],witness_points_mm:[[0.0,0.0],[2.0,0.0]],kind:super::super::DimensionKind::Linear,basis:"test".into()});
-        let b=dimension_leader(&super::super::PlannedDimension{dimension_id:"b".into(),view_id:"v".into(),sheet_number:1,value_mm:1.0,formatted_text:"1".into(),anchor_mm:[0.0,10.0],witness_points_mm:[[2.0,0.0],[0.0,2.0]],kind:super::super::DimensionKind::Linear,basis:"test".into()});
-        assert!(segments_intersect(a.0,a.1,b.0,b.1));
+    #[test]fn audits_rendered_dimension_lines_and_extensions(){
+        let d=super::super::PlannedDimension{dimension_id:"a".into(),view_id:"v".into(),sheet_number:1,value_mm:1.0,formatted_text:"1".into(),anchor_mm:[5.0,10.0],witness_points_mm:[[0.0,0.0],[10.0,0.0]],kind:super::super::DimensionKind::Linear,basis:"test".into()};
+        let segments=dimension_segments(&d);
+        assert_eq!(segments[0],[[0.0,0.0],[0.0,10.0]]);
+        assert_eq!(segments[1],[[10.0,0.0],[10.0,10.0]]);
+        assert_eq!(segments[2],[[0.0,10.0],[10.0,10.0]]);
         assert!(segment_hits_rect([0.0,5.0],[20.0,5.0],[8.0,0.0,12.0,10.0]));
     }
     #[test]fn rejects_non_finite_annotation_points(){
