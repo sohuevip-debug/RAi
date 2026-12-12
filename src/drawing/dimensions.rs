@@ -432,7 +432,13 @@ fn plan_projection_layout_with_lookup<'a>(
                 "Dimension witness points collapse in the selected projection."));
             continue;
         }
-        let formatted_text = format_length(value_mm, spec, intent.prefix.as_deref().or(analytic_prefix), semantic_suffix.as_deref().or(intent.suffix.as_deref()));
+        let suffix = match (semantic_suffix.as_deref(), intent.suffix.as_deref()) {
+            (Some(semantic), Some(authored)) => Some(format!("{semantic}{authored}")),
+            (Some(semantic), None) => Some(semantic.to_owned()),
+            (None, Some(authored)) => Some(authored.to_owned()),
+            (None, None) => None,
+        };
+        let formatted_text = format_length(value_mm, spec, intent.prefix.as_deref().or(analytic_prefix), suffix.as_deref());
         let Some(anchor) = choose_dimension_anchor(
             sheet_points[0], sheet_points[1], view, &plan, &formatted_text, intent.placement,
         ) else {
