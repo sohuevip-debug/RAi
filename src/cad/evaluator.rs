@@ -740,7 +740,7 @@ pub fn recompute_feature_output_with_cache(
     document: &CadDocument,
     feature_id: &FeatureId,
     cache: &mut FeatureOutputCache,
-) -> Result<FeatureOutput, String> {
+) -> Result<(), String> {
     document.validate().map_err(|error| error.to_string())?;
     if !document.features.contains_key(feature_id) {
         return Err(format!("Feature '{}' does not exist.", feature_id.0));
@@ -754,8 +754,10 @@ pub fn recompute_feature_output_with_cache(
     FeatureEvaluatorRegistry::new(&kernel).evaluate_document_bodies(
         &resolved, cache, Some(std::slice::from_ref(feature_id)), Some(feature_id),
     )?;
-    cache.get(feature_id).cloned()
-        .ok_or_else(|| format!("Feature '{}' produced no cached output.", feature_id.0))
+    if cache.get(feature_id).is_none() {
+        return Err(format!("Feature '{}' produced no cached output.", feature_id.0));
+    }
+    Ok(())
 }
 
 fn resolve_parameter(value: &mut ParameterValue, unit: ParameterUnit, expected: super::expression::Dimension, values: &BTreeMap<String, super::expression::ExpressionQuantity>, label: &str) -> Result<(), String> {
@@ -1399,10 +1401,10 @@ mod tests {
             *distance = ParameterValue::Scalar { value: 9.0, unit: ParameterUnit::Millimeter };
         }
         document.features.get_mut(&extrude_id).unwrap().state = FeatureState::Dirty;
-        let output = recompute_feature_output_with_cache(&document, &extrude_id, &mut cache).unwrap();
-        let FeatureOutput::Solid(new_solid) = output else { panic!("expected target solid output"); };
-        assert!(new_solid.volume() > old_volume);
-        assert_eq!(cache.get_solid(&extrude_id).map(Solid::volume), Some(new_solid.volume()));
+        recompute_feature_output_with_cache(&document, &extrude_id, &mut cache).unwrap();
+        let new_volume = cache.get_solid(&extrude_id).unwrap().volume();
+        assert!(new_volume > old_volume);
+        assert_eq!(cache.get_solid(&extrude_id).map(Solid::volume), Some(new_volume));
     }
 
     #[test]
