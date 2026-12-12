@@ -176,9 +176,9 @@ mod tests {
 
         assert!(!projection.curves.is_empty());
         assert!(projection.curves.iter().all(|curve| {
-            matches!(curve.geometry, Curve2::Nurbs { .. })
+            matches!(&curve.geometry, Curve2::Nurbs { .. })
         }));
         assert!(projection.validate_for_model("model-a", 7, "front").is_empty());
-        assert!(projection.validate_for_model("model-a", 8, "front").len() > 0);
+        assert!(!projection.validate_for_model("model-a", 8, "front").is_empty());
     }
 }
