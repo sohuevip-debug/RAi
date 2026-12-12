@@ -739,6 +739,46 @@ mod tests {
         ).is_err());
     }
 
+
+    #[test]
+    fn sketch_solid_feature_tool_parses_extrude_revolve_and_pocket_contracts() {
+        let extrude = parse_native_agent_tool_call(
+            "propose_sketch_solid_feature",
+            r#"{"body_id":"body-1","sketch_feature_id":"sketch-1","operation":"extrude","value":25.0,"symmetric":false,"axis_origin":null,"axis_direction":null,"local_axis_origin":null,"local_axis_direction":null,"pocket_extent":null}"#,
+        ).unwrap();
+        assert!(matches!(extrude, NativeAgentToolRequest::ProposeSketchSolidFeature {
+            operation, value: 25.0, axis: None, pocket_extent: None, ..
+        } if operation == "extrude"));
+
+        let revolve = parse_native_agent_tool_call(
+            "propose_sketch_solid_feature",
+            r#"{"body_id":"body-1","sketch_feature_id":"sketch-1","operation":"revolve","value":180.0,"symmetric":false,"axis_origin":[0.0,0.0,0.0],"axis_direction":[0.0,1.0,0.0],"local_axis_origin":[0.0,0.0],"local_axis_direction":[0.0,1.0],"pocket_extent":null}"#,
+        ).unwrap();
+        assert!(matches!(revolve, NativeAgentToolRequest::ProposeSketchSolidFeature {
+            operation, value: 180.0, axis: Some(_), ..
+        } if operation == "revolve"));
+
+        let pocket = parse_native_agent_tool_call(
+            "propose_sketch_solid_feature",
+            r#"{"body_id":"body-1","sketch_feature_id":"sketch-1","operation":"pocket","value":8.0,"symmetric":false,"axis_origin":null,"axis_direction":null,"local_axis_origin":null,"local_axis_direction":null,"pocket_extent":"through_all"}"#,
+        ).unwrap();
+        assert!(matches!(pocket, NativeAgentToolRequest::ProposeSketchSolidFeature {
+            operation, pocket_extent: Some(crate::cad::PocketExtent::ThroughAll), ..
+        } if operation == "pocket"));
+    }
+
+    #[test]
+    fn sketch_solid_feature_tool_rejects_incomplete_axis_and_unknown_fields() {
+        assert!(parse_native_agent_tool_call(
+            "propose_sketch_solid_feature",
+            r#"{"body_id":"b","sketch_feature_id":"s","operation":"revolve","value":90.0,"symmetric":false,"axis_origin":[0.0,0.0,0.0],"axis_direction":null,"local_axis_origin":[0.0,0.0],"local_axis_direction":[0.0,1.0],"pocket_extent":null}"#,
+        ).is_err());
+        assert!(parse_native_agent_tool_call(
+            "propose_sketch_solid_feature",
+            r#"{"body_id":"b","sketch_feature_id":"s","operation":"extrude","value":10.0,"symmetric":false,"axis_origin":null,"axis_direction":null,"local_axis_origin":null,"local_axis_direction":null,"pocket_extent":null,"force":true}"#,
+        ).is_err());
+    }
+
     #[test]
     fn create_sketch_tool_reuses_strict_geometry_parser_and_checks_plane() {
         let request = parse_native_agent_tool_call(
