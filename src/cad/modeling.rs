@@ -1116,6 +1116,13 @@ impl NativeModelingSession {
             }
             definition.validate()?;
         }
+        let topology_edits: Vec<_> = changes.iter().filter_map(|(id, definition)| {
+            matches!(definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. })
+                .then_some(id.clone())
+        }).collect();
+        if topology_edits.len() > 1 || (!topology_edits.is_empty() && changes.len() > 1) {
+            return Err("一个事务只能编辑一个 Fillet/Chamfer/Shell 拓扑特征；请拆分批量操作，以保证每次迁移对应唯一的 OCCT Builder History。".into());
+        }
         let before = self.document.clone();
         let cache_before = self.output_cache.borrow().clone();
         let result = (|| {
@@ -1127,6 +1134,25 @@ impl NativeModelingSession {
             }
             self.document.revision = self.document.revision.saturating_add(1);
             self.document.validate().map_err(|error| error.to_string())?;
+
+            if let Some(feature_id) = topology_edits.first() {
+                let old_solid = cache_before.get_solid(feature_id).cloned();
+                let suppressed = self.document.features.get(feature_id).map(|node| node.suppressed).unwrap_or(false);
+                let output = {
+                    let mut cache = self.output_cache.borrow_mut();
+                    super::evaluator::recompute_feature_output_with_cache(&self.document, feature_id, &mut cache)?
+                };
+                if !suppressed {
+                    let old_solid = old_solid.ok_or_else(|| format!(
+                        "无法编辑拓扑特征 '{}'：缺少修改前的 OCCT 输出缓存，拒绝猜测拓扑迁移。", feature_id.0
+                    ))?;
+                    let new_solid = match output {
+                        super::evaluator::FeatureOutput::Solid(solid) => solid,
+                        super::evaluator::FeatureOutput::Sketch(_) => return Err("拓扑修改特征没有产生 OCCT Solid。".into()),
+                    };
+                    self.apply_topology_history_for_feature(feature_id, feature_id, &old_solid, &new_solid)?;
+                }
+            }
             let solids = self.rebuild_current_body_solids()?;
             self.mark_recomputed_features()?;
             Ok(solids)
@@ -3423,6 +3449,32 @@ impl NativeModelingSession {
                 "Vertex references are not yet resolvable: OCCT vertex naming/history support is required.".into()
             ),
         }
+    }
+
+    /// Apply an OCCT history map inside an already-open modeling transaction.
+    /// Returns whether downstream bindings changed; does not create an undo entry.
+    fn apply_topology_history_for_feature(
+        &mut self,
+        source_feature: &FeatureId,
+        result_feature: &FeatureId,
+        source_solid: &Solid,
+        result_solid: &Solid,
+    ) -> Result<bool, String> {
+        let references: std::collections::BTreeMap<_, _> = self.document
+            .topology_reference_bindings_for_source(source_feature)
+            .into_iter()
+            .filter(|(owner, _)| owner != result_feature)
+            .map(|(_, reference)| (reference.persistent_name.clone(), reference))
+            .collect();
+        if references.is_empty() { return Ok(false); }
+        let references: Vec<_> = references.into_values().collect();
+        let replacements = super::topology::transfer_topology_references_through_history(
+            source_feature, result_feature.clone(), source_solid, result_solid, &references,
+        ).map_err(|error| format!("OCCT topology history transfer rejected: {error}"))?;
+        let changed = self.document.remap_topology_references(
+            source_feature, result_feature, &replacements,
+        ).map_err(|error| error.to_string())?;
+        Ok(changed > 0)
     }
 
     pub fn remap_topology_references_through_history(
