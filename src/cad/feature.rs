@@ -139,6 +139,9 @@ pub enum FeatureDefinition {
     },
     Hole {
         target: FeatureId,
+        /// Local sketch plane used to orient and place the bore cutter.
+        #[serde(default = "default_hole_plane")]
+        plane: SketchPlane,
         center: [f64; 2],
         diameter: ParameterValue,
         depth: ParameterValue,
@@ -184,6 +187,8 @@ pub enum FeatureDefinition {
     },
     Shell { source: FeatureId, thickness: ParameterValue, faces: Vec<TopologyReference> },
 }
+
+fn default_hole_plane() -> SketchPlane { SketchPlane::GlobalXy }
 
 impl FeatureDefinition {
     /// Parameter expressions persisted by this feature, for validation and dependency tracking.
@@ -236,7 +241,8 @@ impl FeatureDefinition {
                 if let Some(local) = &axis.sketch_local { local.validate()?; }
                 angle.validate_positive("revolve angle")
             }
-            Self::Hole { center, diameter, depth, extent, .. } => {
+            Self::Hole { plane, center, diameter, depth, extent, .. } => {
+                plane.validate()?;
                 if center.iter().any(|value| !value.is_finite()) {
                     return Err("Hole center coordinates must be finite.".into());
                 }
