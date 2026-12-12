@@ -377,7 +377,10 @@ pub fn write_sheet_dxf(
     let mut annotations = String::new();
     for (index, dimension) in plan.dimensions.iter()
         .filter(|dimension| dimension.sheet_number == sheet_number).enumerate() {
-        if !matches!(dimension.kind, super::DimensionKind::Linear | super::DimensionKind::Coordinate | super::DimensionKind::Radius | super::DimensionKind::Diameter | super::DimensionKind::HoleCallout) {
+        if dimension.kind == super::DimensionKind::Angle && dimension.angle_geometry.is_none() {
+            return Err(format!("angle dimension '{}' has no resolved arc geometry", dimension.dimension_id));
+        }
+        if !matches!(dimension.kind, super::DimensionKind::Linear | super::DimensionKind::Coordinate | super::DimensionKind::Radius | super::DimensionKind::Diameter | super::DimensionKind::HoleCallout | super::DimensionKind::Angle) {
             return Err(format!("dimension '{}' has no supported DXF dimension entity mapping", dimension.dimension_id));
         }
         let [first, second] = dimension.witness_points_mm;
@@ -394,6 +397,7 @@ pub fn write_sheet_dxf(
             super::DimensionKind::Coordinate => 6,
             super::DimensionKind::Diameter | super::DimensionKind::HoleCallout => 3,
             super::DimensionKind::Radius => 4,
+            super::DimensionKind::Angle => 2,
             _ => unreachable!("dimension kinds were filtered above"),
         };
         pair(&mut annotations, 70, dimension_type | 32);
@@ -402,6 +406,21 @@ pub fn write_sheet_dxf(
         pair(&mut annotations, 3, "STANDARD");
         point(&mut annotations, 11, 21, 31, dimension.anchor_mm[0], dimension.anchor_mm[1]);
         match dimension.kind {
+            super::DimensionKind::Angle => {
+                let arc = dimension.angle_geometry.as_ref().ok_or_else(||format!("angle dimension '{}' has no arc geometry",dimension.dimension_id))?;
+                let start=arc.start_angle_rad;
+                let end=start+arc.sweep_rad;
+                let arc_point=[
+                    arc.center_mm[0]+arc.radius_mm*((start+end)*0.5).cos(),
+                    arc.center_mm[1]+arc.radius_mm*((start+end)*0.5).sin(),
+                ];
+                point(&mut annotations,10,20,30,arc_point[0],arc_point[1]);
+                pair(&mut annotations,100,"AcDb2LineAngularDimension");
+                point(&mut annotations,13,23,33,first[0],first[1]);
+                point(&mut annotations,14,24,34,arc.center_mm[0],arc.center_mm[1]);
+                point(&mut annotations,15,25,35,second[0],second[1]);
+                point(&mut annotations,16,26,36,arc.center_mm[0],arc.center_mm[1]);
+            }
             super::DimensionKind::Coordinate => {
                 point(&mut annotations, 10, 20, 30, 0.0, 0.0);
                 pair(&mut annotations, 100, "AcDbOrdinateDimension");
