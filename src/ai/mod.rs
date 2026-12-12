@@ -4,6 +4,8 @@ mod request;
 pub mod design;
 pub mod session_store;
 pub mod native_validation;
+pub mod plan_graph;
+pub use plan_graph::{NativePlanGraph, NativePlanNode, PlanGraphError};
 pub use native_validation::{BodyValidationMetrics, NativeValidationReport, validate_applied_design, validate_native_document};
 pub use session_store::DesignSessionStore;
 pub use design::{
