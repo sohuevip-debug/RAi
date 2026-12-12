@@ -274,3 +274,154 @@ mod tests {
         assert!(write_projection_dxf(&projection).is_ok());
     }
 }
+
+
+/// Export one planned drawing sheet with multiple placed exact OCCT views.
+/// Geometry is transformed analytically into sheet coordinates; NURBS remain
+/// native SPLINE entities. Unsupported annotations fail explicitly rather than
+/// being silently omitted.
+pub fn write_sheet_dxf(
+    spec: &super::DrawingSpec,
+    plan: &super::DrawingPlan,
+    projections: &[ProjectionResult],
+    sheet_number: u8,
+) -> Result<String, String> {
+    if spec.model_document_id != plan.model_document_id
+        || spec.model_revision != plan.model_revision
+        || spec.id != plan.drawing_id {
+        return Err("drawing specification and layout plan do not share the same identity/revision".into());
+    }
+    if !plan.is_complete() {
+        return Err("cannot export an incomplete drawing layout".into());
+    }
+    if !plan.dimensions.is_empty() {
+        return Err("sheet DXF export refuses to drop planned dimensions; dimension entities are not yet implemented".into());
+    }
+    let sheet = plan.sheets.iter().find(|sheet| sheet.number == sheet_number)
+        .ok_or_else(|| format!("drawing sheet {sheet_number} does not exist"))?;
+
+    let mut curves = Vec::new();
+    let mut labels = Vec::new();
+    let mut tolerance = None;
+    let mut frame = None;
+    for placement in plan.views.iter().filter(|view| view.sheet_number == sheet_number) {
+        let projection = projections.iter().find(|projection| projection.view_id == placement.view_id)
+            .ok_or_else(|| format!("missing exact projection for view '{}'", placement.view_id))?;
+        let errors = projection.validate_for_model(
+            &spec.model_document_id, spec.model_revision, &placement.view_id,
+        );
+        if !errors.is_empty() {
+            return Err(format!("view '{}' has an invalid or stale projection: {}", placement.view_id, errors.join("; ")));
+        }
+        let bounds = projection_curve_bounds(projection)
+            .ok_or_else(|| format!("view '{}' has no drawable geometry", placement.view_id))?;
+        let source_center = [(bounds[0] + bounds[2]) * 0.5, (bounds[1] + bounds[3]) * 0.5];
+        let scale = placement.scale.factor();
+        let target_center = placement.center_mm;
+        let map_point = |point: super::projection::Point2| super::projection::Point2 {
+            x: (point.x - source_center[0]) * scale + target_center[0],
+            y: (point.y - source_center[1]) * scale + target_center[1],
+        };
+        for source in &projection.curves {
+            let mut curve = source.clone();
+            curve.id = format!("{}::{}", placement.view_id, source.id);
+            curve.geometry = match &source.geometry {
+                Curve2::Line { start, end } => Curve2::Line { start: map_point(*start), end: map_point(*end) },
+                Curve2::Circle { center, radius } => Curve2::Circle { center: map_point(*center), radius: radius * scale },
+                Curve2::CircularArc { center, radius, start_angle, end_angle, clockwise } =>
+                    Curve2::CircularArc { center: map_point(*center), radius: radius * scale,
+                        start_angle: *start_angle, end_angle: *end_angle, clockwise: *clockwise },
+                Curve2::Ellipse { center, major_axis, major_radius, minor_radius } =>
+                    Curve2::Ellipse { center: map_point(*center), major_axis: *major_axis,
+                        major_radius: major_radius * scale, minor_radius: minor_radius * scale },
+                Curve2::Nurbs { degree, rational, periodic, reversed, first, last, poles, weights, knots, multiplicities } =>
+                    Curve2::Nurbs { degree: *degree, rational: *rational, periodic: *periodic,
+                        reversed: *reversed, first: *first, last: *last,
+                        poles: poles.iter().copied().map(map_point).collect(), weights: weights.clone(),
+                        knots: knots.clone(), multiplicities: multiplicities.clone() },
+            };
+            curve.geometry.validate().map_err(|error|
+                format!("transformed curve '{}' is invalid: {error}", curve.id))?;
+            curves.push(curve);
+        }
+        labels.push((placement.view_id.clone(), placement.bounds_mm, placement.scale));
+        tolerance = Some(tolerance.map_or(projection.tolerance, |value: f64| value.min(projection.tolerance)));
+        frame = Some(projection.frame);
+    }
+
+    let frame = frame.ok_or_else(|| format!("sheet {sheet_number} contains no placed views"))?;
+    let combined = ProjectionResult {
+        schema_version: 1,
+        model_document_id: spec.model_document_id.clone(),
+        model_revision: spec.model_revision,
+        view_id: format!("sheet-{sheet_number}"),
+        frame,
+        tolerance: tolerance.unwrap_or(1.0e-6),
+        curves,
+    };
+    let mut output = write_projection_dxf(&combined)?;
+
+    let mut annotations = String::new();
+    for (view_id, bounds, scale) in labels {
+        pair(&mut annotations, 0, "TEXT");
+        pair(&mut annotations, 100, "AcDbEntity");
+        pair(&mut annotations, 8, "VISIBLE");
+        pair(&mut annotations, 100, "AcDbText");
+        point(&mut annotations, 10, 20, 30, bounds[0], bounds[3] + 3.0);
+        pair(&mut annotations, 40, "2.5");
+        pair(&mut annotations, 1, format!("{view_id}  1:{}", scale.denominator / scale.numerator.max(1)));
+        pair(&mut annotations, 50, "0.0");
+    }
+    let title_x = (sheet.width_mm - 150.0).max(12.0);
+    let title_y = 8.0;
+    for (row, text) in [
+        format!("DRAWING {}", spec.title_block.drawing_number),
+        spec.title_block.title.clone(),
+        format!("REV {}   SHEET {}/{}", spec.title_block.revision, sheet_number, plan.sheets.len()),
+        format!("MATERIAL {}", spec.title_block.material),
+    ].iter().enumerate() {
+        if text.trim().is_empty() { continue; }
+        pair(&mut annotations, 0, "TEXT");
+        pair(&mut annotations, 100, "AcDbEntity");
+        pair(&mut annotations, 8, "VISIBLE");
+        pair(&mut annotations, 100, "AcDbText");
+        point(&mut annotations, 10, 20, 30, title_x, title_y + row as f64 * 5.0);
+        pair(&mut annotations, 40, "3.0");
+        pair(&mut annotations, 1, text);
+        pair(&mut annotations, 50, "0.0");
+    }
+    let marker = "0\\nENDSEC\\n0\\nEOF\\n";
+    let position = output.rfind(marker).ok_or_else(|| "generated DXF has no ENTITIES section terminator".to_string())?;
+    output.insert_str(position, &annotations);
+    Ok(output)
+}
+
+fn projection_curve_bounds(projection: &ProjectionResult) -> Option<[f64; 4]> {
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut include = |x: f64, y: f64| {
+        min_x = min_x.min(x); min_y = min_y.min(y);
+        max_x = max_x.max(x); max_y = max_y.max(y);
+    };
+    for curve in &projection.curves {
+        match &curve.geometry {
+            Curve2::Line { start, end } => { include(start.x, start.y); include(end.x, end.y); }
+            Curve2::Circle { center, radius } | Curve2::CircularArc { center, radius, .. } => {
+                include(center.x - radius, center.y - radius);
+                include(center.x + radius, center.y + radius);
+            }
+            Curve2::Ellipse { center, major_axis, major_radius, minor_radius } => {
+                let ux = major_axis.x * major_radius; let uy = major_axis.y * major_radius;
+                let vx = -major_axis.y * minor_radius; let vy = major_axis.x * minor_radius;
+                let rx = (ux * ux + vx * vx).sqrt(); let ry = (uy * uy + vy * vy).sqrt();
+                include(center.x - rx, center.y - ry); include(center.x + rx, center.y + ry);
+            }
+            Curve2::Nurbs { poles, .. } => for pole in poles { include(pole.x, pole.y); },
+        }
+    }
+    if min_x.is_finite() && min_y.is_finite() && max_x.is_finite() && max_y.is_finite() {
+        Some([min_x, min_y, max_x, max_y])
+    } else { None }
+}
