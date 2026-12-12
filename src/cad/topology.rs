@@ -869,7 +869,7 @@ mod tests {
         let result = source.fillet_edges(1.0, std::iter::once(source.iter_edge().next().unwrap())).unwrap();
         let history = result.iter_history().collect::<Vec<_>>();
         let source_vertex = source.iter_vertex()
-            .find(|vertex| history.iter().any(|[_, source_id]| *source_id == vertex.id()))
+            .find(|vertex| history.iter().filter(|[_, source_id]| *source_id == vertex.id()).count() == 1)
             .expect("fillet builder history should retain or modify at least one source vertex");
         let reference = capture_vertex_reference(source_feature.clone(), source_vertex).unwrap();
         let encoded = serde_json::to_string(&reference).unwrap();
