@@ -61,6 +61,46 @@ impl OcctHlrView {
         )
     }
 
+    /// Generate the six standard orthographic/isometric drawing views in one call.
+    /// Each view is computed by OCCT HLR independently and returned as an exact,
+    /// revision-bound ProjectionResult. The origin is shared by all view frames.
+    pub fn compute_standard_views(
+        solid: &cadrum::Solid,
+        model_document_id: impl Into<String>,
+        model_revision: u64,
+        origin: Point3,
+        tolerance: f64,
+    ) -> Result<Vec<ProjectionResult>, String> {
+        let model_document_id = model_document_id.into();
+        let root_three = 3.0_f64.sqrt();
+        let inv_sqrt_two = std::f64::consts::FRAC_1_SQRT_2;
+        let direction = Point3 { x: 1.0 / root_three, y: 1.0 / root_three, z: 1.0 / root_three };
+        let right = Point3 { x: inv_sqrt_two, y: -inv_sqrt_two, z: 0.0 };
+        let up = Point3 {
+            x: direction.y * right.z - direction.z * right.y,
+            y: direction.z * right.x - direction.x * right.z,
+            z: direction.x * right.y - direction.y * right.x,
+        };
+        let views = [
+            ("front", Point3 { x: 1.0, y: 0.0, z: 0.0 }, Point3 { x: 0.0, y: 1.0, z: 0.0 }, Point3 { x: 0.0, y: 0.0, z: 1.0 }),
+            ("top", Point3 { x: 1.0, y: 0.0, z: 0.0 }, Point3 { x: 0.0, y: 0.0, z: -1.0 }, Point3 { x: 0.0, y: 1.0, z: 0.0 }),
+            ("right", Point3 { x: 0.0, y: 1.0, z: 0.0 }, Point3 { x: 0.0, y: 0.0, z: 1.0 }, Point3 { x: 1.0, y: 0.0, z: 0.0 }),
+            ("left", Point3 { x: 0.0, y: -1.0, z: 0.0 }, Point3 { x: 0.0, y: 0.0, z: 1.0 }, Point3 { x: -1.0, y: 0.0, z: 0.0 }),
+            ("bottom", Point3 { x: 1.0, y: 0.0, z: 0.0 }, Point3 { x: 0.0, y: -1.0, z: 0.0 }, Point3 { x: 0.0, y: 0.0, z: -1.0 }),
+            ("isometric", right, up, direction),
+        ];
+
+        let mut output = Vec::with_capacity(views.len());
+        for (view_id, right, up, direction) in views {
+            let frame = ProjectionFrame { origin, right, up, direction };
+            let view = Self::compute(
+                solid, model_document_id.clone(), model_revision, view_id, frame, tolerance,
+            )?;
+            output.push(view.to_projection_result()?);
+        }
+        Ok(output)
+    }
+
     /// Convert OCCT's exact HLR edges into the serializable drawing contract.
     ///
     /// Analytic OCCT curves are converted by cadrum to exact B-spline bases;
