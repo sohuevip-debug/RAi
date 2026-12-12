@@ -233,8 +233,14 @@ impl NativeModelingSession {
             self.document = before;
             return Err(error.to_string());
         }
-        self.document.revision = self.document.revision.saturating_add(1);
-        mark_parameter_affected_features(&mut self.document, &before)?;
+        self.document.revision = match self.document.revision.checked_add(1) {
+            Some(revision) => revision,
+            None => { self.document = before; return Err("文档 revision 溢出，拒绝修改参数。".into()); }
+        };
+        if let Err(error) = mark_parameter_affected_features(&mut self.document, &before) {
+            self.document = before;
+            return Err(error);
+        }
         self.undo.push(before);
         self.redo.clear();
         Ok(())
@@ -247,6 +253,7 @@ impl NativeModelingSession {
     ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
         let before = self.document.clone();
         let redo_before = self.redo.clone();
+        let cache_before = self.output_cache.borrow().clone();
         self.set_parameter_expression(name, expression)?;
         match self.rebuild_current_body_solids().and_then(|solids| {
             self.mark_recomputed_features()?;
@@ -257,7 +264,7 @@ impl NativeModelingSession {
                 self.document = before;
                 self.undo.pop();
                 self.redo = redo_before;
-                self.output_cache.borrow_mut().clear();
+                *self.output_cache.borrow_mut() = cache_before;
                 Err(format!("参数修改重算失败，已回滚：{error}"))
             }
         }
@@ -272,6 +279,7 @@ impl NativeModelingSession {
             return Err("特征参数表达式不能为空。".into());
         }
         let before = self.document.clone();
+        let cache_before = self.output_cache.borrow().clone();
         let Some(node) = self.document.features.get_mut(feature_id) else {
             return Err(format!("特征 '{}' 不存在。", feature_id.0));
         };
@@ -322,7 +330,10 @@ impl NativeModelingSession {
                 }
             }
         }
-        self.document.revision = self.document.revision.saturating_add(1);
+        self.document.revision = match self.document.revision.checked_add(1) {
+            Some(revision) => revision,
+            None => { self.document = before; return Err("文档 revision 溢出，拒绝修改特征参数。".into()); }
+        };
         if let Err(error) = self.document.validate() {
             self.document = before;
             return Err(error.to_string());
@@ -338,7 +349,7 @@ impl NativeModelingSession {
             }
             Err(error) => {
                 self.document = before;
-                self.output_cache.borrow_mut().clear();
+                *self.output_cache.borrow_mut() = cache_before;
                 Err(format!("特征参数修改重算失败，已回滚：{error}"))
             }
         }
@@ -385,6 +396,7 @@ impl NativeModelingSession {
 
         let before = self.document.clone();
         let redo_before = self.redo.clone();
+        let cache_before = self.output_cache.borrow().clone();
         let result = (|| {
             let mut affected = BTreeSet::new();
             for (feature_id, field, expression) in &changes {
@@ -455,7 +467,7 @@ impl NativeModelingSession {
             Err(error) => {
                 self.document = before;
                 self.redo = redo_before;
-                self.output_cache.borrow_mut().clear();
+                *self.output_cache.borrow_mut() = cache_before;
                 Err(format!("批量特征参数事务失败，全部修改已回滚：{error}"))
             }
         }
@@ -468,6 +480,7 @@ impl NativeModelingSession {
     ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
         let before = self.document.clone();
         let redo_before = self.redo.clone();
+        let cache_before = self.output_cache.borrow().clone();
         self.remove_parameter(name)?;
         match self.rebuild_current_body_solids().and_then(|solids| {
             self.mark_recomputed_features()?;
@@ -478,7 +491,7 @@ impl NativeModelingSession {
                 self.document = before;
                 self.undo.pop();
                 self.redo = redo_before;
-                self.output_cache.borrow_mut().clear();
+                *self.output_cache.borrow_mut() = cache_before;
                 Err(format!("删除参数后的重算失败，已回滚：{error}"))
             }
         }
