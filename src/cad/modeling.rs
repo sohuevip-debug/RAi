@@ -5647,11 +5647,7 @@ mod tests {
         let edge = capture_edge_reference(source.clone(), solid.iter_edge().next().unwrap()).unwrap();
         let mut stale_edge = edge.clone();
         stale_edge.persistent_name = "edge-index:999999".into();
-        let vertex = TopologyReference {
-            source_feature: source.clone(),
-            kind: TopologyReferenceKind::Vertex,
-            persistent_name: "vertex:unsupported".into(),
-        };
+        let vertex = capture_vertex_reference(source.clone(), solid.iter_vertex().next().unwrap()).unwrap();
 
         let hole_id = FeatureId::new("impact-hole");
         session.document.features.insert(hole_id.clone(), FeatureNode {
@@ -5694,15 +5690,13 @@ mod tests {
 
         let report = session.topology_reference_impact_for_source(&source);
         assert_eq!(report.len(), 4);
-        assert_eq!(report.iter().filter(|entry| entry.health == TopologyReferenceHealth::Valid).count(), 1);
+        assert_eq!(report.iter().filter(|entry| entry.health == TopologyReferenceHealth::Valid).count(), 2);
         assert_eq!(report.iter().filter(|entry| entry.health == TopologyReferenceHealth::StaleOrAmbiguous).count(), 1);
-        assert_eq!(report.iter().filter(|entry| entry.health == TopologyReferenceHealth::UnsupportedVertex).count(), 1);
         assert_eq!(report.iter().filter(|entry| entry.health == TopologyReferenceHealth::MissingSourceOutput).count(), 1);
 
         session.output_cache.borrow_mut().clear();
         let without_cache = session.topology_reference_impact_for_source(&source);
-        assert_eq!(without_cache.iter().filter(|entry| entry.health == TopologyReferenceHealth::MissingSourceOutput).count(), 3);
-        assert_eq!(without_cache.iter().filter(|entry| entry.health == TopologyReferenceHealth::UnsupportedVertex).count(), 1);
+        assert_eq!(without_cache.iter().filter(|entry| entry.health == TopologyReferenceHealth::MissingSourceOutput).count(), 4);
     }
 
     #[test]
