@@ -1,7 +1,7 @@
 //! Safe, revision-bound native CAD context and edit proposals for AI agents.
 //! This is an adapter over the existing Feature Tree and NativeModelingSession APIs;
 //! it never creates geometry outside the native OCCT-backed evaluator.
-use crate::cad::{FeatureDefinition, FeatureId, NativeModelingSession, SketchConstraint, SketchDefinition};
+use crate::cad::{FeatureDefinition, FeatureId, NativeModelingSession, SketchConstraint, SketchDefinition, SketchEntity};
 use crate::cad::solver::SketchSolveReport;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -444,6 +444,88 @@ impl NativeSketchConstraintProposal {
         if session.document.id != self.document_id
             || session.document.revision != self.expected_revision {
             return Err("原生文档已变化，草图约束提案已过期；请重新读取 Sketch 后再规划。".into());
+        }
+        let feature_id = FeatureId::new(self.feature_id.clone());
+        let node = session.document.features.get(&feature_id)
+            .ok_or_else(|| format!("草图特征 '{}' 已不存在。", self.feature_id))?;
+        if !matches!(&node.definition, FeatureDefinition::Sketch { .. }) {
+            return Err("目标特征已不再是 Sketch，拒绝应用过期提案。".into());
+        }
+        session.edit_feature_definitions_all_bodies(vec![(
+            feature_id,
+            FeatureDefinition::Sketch { sketch: self.solved_sketch.clone() },
+        )])?;
+        NativeCadContextSnapshot::capture(session)
+    }
+}
+
+
+/// Revision-bound native sketch geometry proposal. New entities are validated
+/// and solved on a copy; only explicit approval can replace the native Sketch.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativeSketchGeometryProposal {
+    pub document_id: String,
+    pub expected_revision: u64,
+    pub feature_id: String,
+    pub entities: Vec<SketchEntity>,
+    pub solve_report: crate::cad::solver::SketchSolveReport,
+    solved_sketch: SketchDefinition,
+    approved: bool,
+}
+
+impl NativeSketchGeometryProposal {
+    pub fn new(
+        session: &NativeModelingSession,
+        feature_id: impl Into<String>,
+        entities: Vec<SketchEntity>,
+    ) -> Result<Self, String> {
+        let feature_id = feature_id.into();
+        if entities.is_empty() || entities.len() > 128 {
+            return Err("一次草图几何提案必须包含 1 到 128 个实体。".into());
+        }
+        let id = FeatureId::new(feature_id.clone());
+        let node = session.document.features.get(&id)
+            .ok_or_else(|| format!("Feature Tree 中不存在草图特征 '{}'。", feature_id))?;
+        let FeatureDefinition::Sketch { sketch } = &node.definition else {
+            return Err(format!("特征 '{}' 不是 Sketch，拒绝添加几何。", feature_id));
+        };
+        let mut candidate = sketch.clone();
+        let mut ids = std::collections::HashSet::new();
+        for entity in &entities {
+            if entity.id.trim().is_empty()
+                || candidate.entities.iter().any(|existing| existing.id == entity.id)
+                || !ids.insert(entity.id.as_str()) {
+                return Err(format!("草图实体 ID '{}' 为空或重复。", entity.id));
+            }
+            candidate.entities.push(entity.clone());
+        }
+        candidate.validate()?;
+        let (solved_sketch, solve_report) = crate::cad::solver::solve_sketch(&candidate)?;
+        solved_sketch.validate()?;
+        Ok(Self {
+            document_id: session.document.id.clone(),
+            expected_revision: session.document.revision,
+            feature_id,
+            entities,
+            solve_report,
+            solved_sketch,
+            approved: false,
+        })
+    }
+
+    pub fn approve(&mut self) { self.approved = true; }
+    pub fn is_approved(&self) -> bool { self.approved }
+
+    pub fn apply(
+        &self,
+        session: &mut NativeModelingSession,
+    ) -> Result<NativeCadContextSnapshot, String> {
+        if !self.approved {
+            return Err("草图几何提案尚未获得用户批准，拒绝执行。".into());
+        }
+        if session.document.id != self.document_id
+            || session.document.revision != self.expected_revision {
+            return Err("原生文档已变化，草图几何提案已过期；请重新读取 Sketch。".into());
         }
         let feature_id = FeatureId::new(self.feature_id.clone());
         let node = session.document.features.get(&feature_id)
