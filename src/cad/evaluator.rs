@@ -419,7 +419,19 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                     cache_misses += 1;
                     let evaluator = self.evaluators.get(&kind)
                         .ok_or_else(|| format!("No evaluator registered for feature '{}'.", feature.id.0))?;
-                    evaluator(feature, &outputs, self.kernel)?
+                    // Resolve document-owned datum references at evaluation time while
+                    // preserving the stable Datum ID in the persisted FeatureDefinition.
+                    let mut resolved_feature = feature.clone();
+                    let plane = match &mut resolved_feature.definition {
+                        FeatureDefinition::Hole { plane, .. }
+                        | FeatureDefinition::Counterbore { plane, .. }
+                        | FeatureDefinition::Countersink { plane, .. } => Some(plane),
+                        _ => None,
+                    };
+                    if let Some(SketchPlane::Datum(datum_id)) = plane {
+                        *plane = document.resolved_datum_plane(datum_id)?.sketch_plane();
+                    }
+                    evaluator(&resolved_feature, &outputs, self.kernel)?
                 }
             };
             if let FeatureOutput::Sketch(sketch) = &mut output {
