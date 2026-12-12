@@ -662,8 +662,11 @@ impl NativeSketchSolidProposal {
         match operation.as_str() {
             "extrude" => {
                 if axis.is_some() || pocket_extent.is_some() { return Err("Extrude 不接受 axis 或 pocket_extent。".into()); }
-                if session.document.bodies.get(&body).and_then(|item| item.tip.as_ref()).is_some() {
-                    return Err("首个 Extrude 要求目标 Body 尚无实体 Tip。".into());
+                if session.document.bodies.get(&body).and_then(|item| item.tip.as_ref()).is_some()
+                    || session.document.features.values().any(|node| {
+                        node.body == body && !matches!(&node.definition, FeatureDefinition::Sketch { .. })
+                    }) {
+                    return Err("首个 Extrude 要求目标 Body 尚无实体 Tip 或其他非 Sketch 特征。".into());
                 }
             }
             "revolve" => {
@@ -674,8 +677,11 @@ impl NativeSketchSolidProposal {
                     return Err("Revolve 轴必须是有限且非零的方向。".into());
                 }
                 if let Some(local) = &axis.sketch_local { local.validate()?; }
-                if session.document.bodies.get(&body).and_then(|item| item.tip.as_ref()).is_some() {
-                    return Err("首个 Revolve 要求目标 Body 尚无实体 Tip。".into());
+                if session.document.bodies.get(&body).and_then(|item| item.tip.as_ref()).is_some()
+                    || session.document.features.values().any(|node| {
+                        node.body == body && !matches!(&node.definition, FeatureDefinition::Sketch { .. })
+                    }) {
+                    return Err("首个 Revolve 要求目标 Body 尚无实体 Tip 或其他非 Sketch 特征。".into());
                 }
             }
             "pocket" => {
@@ -749,4 +755,38 @@ mod sketch_solid_proposal_tests {
         assert!(error.contains("已变化"));
         assert!(session.document.bodies[&body].tip.is_none());
     }
+
+    #[test]
+    fn approved_sketch_solid_proposal_creates_one_native_extrude_feature() {
+        let mut session = NativeModelingSession::new();
+        let body = session.create_body("agent-solid-success", "Agent Solid").unwrap();
+        let sketch_id = FeatureId::new("agent-solid-success-sketch");
+        let sketch = crate::cad::parse_profile_text(
+            "L,0,0,20,0\\nL,20,0,20,10\\nL,20,10,0,10\\nL,0,10,0,0"
+        ).unwrap();
+        session.create_sketch_on_body(&body, sketch_id.clone(), "Profile", sketch).unwrap();
+        let mut proposal = NativeSketchSolidProposal::new(
+            &session, body.0.clone(), sketch_id.0.clone(), "extrude",
+            15.0, false, None, None,
+        ).unwrap();
+        proposal.approve();
+        let snapshot = proposal.apply(&mut session).unwrap();
+        assert_eq!(snapshot.document_id, session.document.id);
+        assert!(session.document.bodies[&body].tip.is_some());
+        assert_eq!(
+            session.document.features.values()
+                .filter(|node| node.body == body && matches!(&node.definition, FeatureDefinition::Sketch { .. }))
+                .count(),
+            1,
+            "Extrude must reference the existing Sketch rather than clone it"
+        );
+        assert_eq!(
+            session.document.features.values()
+                .filter(|node| node.body == body && matches!(&node.definition, FeatureDefinition::Extrude { profile, .. } if profile == &sketch_id))
+                .count(),
+            1,
+            "native Extrude must reference the original Sketch Feature ID"
+        );
+    }
+
 }
