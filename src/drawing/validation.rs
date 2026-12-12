@@ -29,7 +29,8 @@ fn overlap(a:[f64;4],b:[f64;4])->bool{a[0]<b[2]-EPS&&b[0]<a[2]-EPS&&a[1]<b[3]-EP
 /// uses a conservative 1.5 mm per Unicode scalar estimate; final font metrics
 /// remain the renderer's responsibility.
 pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[ProjectionResult])->Vec<DrawingProblem>{
-    let mut out=spec.validate_for_model(&plan.model_document_id,plan.model_revision);\n    if !plan.is_complete(){out.push(issue(DrawingProblemCode::LayoutOverflow,Some(&spec.id),"drawing plan is incomplete"));}
+    let mut out=spec.validate_for_model(&plan.model_document_id,plan.model_revision);
+    if !plan.is_complete(){out.push(issue(DrawingProblemCode::LayoutOverflow,Some(&spec.id),"drawing plan is incomplete"));}
     if spec.id!=plan.drawing_id||spec.model_document_id!=plan.model_document_id||spec.model_revision!=plan.model_revision{
         out.push(issue(DrawingProblemCode::WrongModel,Some(&spec.id),"drawing specification and plan identity/revision do not match"));return out;
     }
