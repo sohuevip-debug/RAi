@@ -87,6 +87,34 @@ fn rects_overlap(a: [f64;4], b: [f64;4]) -> bool {
     a[0]<b[2] && a[2]>b[0] && a[1]<b[3] && a[3]>b[1]
 }
 
+fn point_in_rect(point: [f64;2], rect: [f64;4]) -> bool {
+    point[0]>=rect[0] && point[0]<=rect[2] && point[1]>=rect[1] && point[1]<=rect[3]
+}
+
+fn segments_intersect(a: [f64;2], b: [f64;2], c: [f64;2], d: [f64;2]) -> bool {
+    let orient=|p:[f64;2],q:[f64;2],r:[f64;2]| {
+        (q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0])
+    };
+    let on_segment=|p:[f64;2],q:[f64;2],r:[f64;2]| {
+        q[0]>=p[0].min(r[0])-1.0e-9 && q[0]<=p[0].max(r[0])+1.0e-9
+            && q[1]>=p[1].min(r[1])-1.0e-9 && q[1]<=p[1].max(r[1])+1.0e-9
+    };
+    let o1=orient(a,b,c); let o2=orient(a,b,d);
+    let o3=orient(c,d,a); let o4=orient(c,d,b);
+    if ((o1>1.0e-9 && o2< -1.0e-9)||(o1< -1.0e-9 && o2>1.0e-9))
+        && ((o3>1.0e-9 && o4< -1.0e-9)||(o3< -1.0e-9 && o4>1.0e-9)) { return true; }
+    (o1.abs()<=1.0e-9 && on_segment(a,c,b))
+        || (o2.abs()<=1.0e-9 && on_segment(a,d,b))
+        || (o3.abs()<=1.0e-9 && on_segment(c,a,d))
+        || (o4.abs()<=1.0e-9 && on_segment(c,b,d))
+}
+
+fn segment_intersects_rect(a: [f64;2], b: [f64;2], rect: [f64;4]) -> bool {
+    if point_in_rect(a,rect)||point_in_rect(b,rect){return true;}
+    let corners=[[rect[0],rect[1]],[rect[2],rect[1]],[rect[2],rect[3]],[rect[0],rect[3]]];
+    (0..4).any(|i|segments_intersect(a,b,corners[i],corners[(i+1)%4]))
+}
+
 /// Deterministic annotation placement. Candidate positions are evaluated in
 /// increasing leader distance; labels must remain on the printable sheet and
 /// avoid prior labels, the title block, and the reserved note band.
@@ -107,8 +135,12 @@ fn choose_dimension_anchor(
     let center=[(view.bounds_mm[0]+view.bounds_mm[2])*0.5,(view.bounds_mm[1]+view.bounds_mm[3])*0.5];
     let outward=if (midpoint[0]-center[0])*normal[0]+(midpoint[1]-center[1])*normal[1]>=0.0 {1.0} else {-1.0};
     let mut candidates=Vec::new();
+    let sides=match preference {
+        super::PlacementPreference::InsideView=>[-outward,outward],
+        _=>[outward,-outward],
+    };
     for distance in [8.0,12.0,16.0,22.0,30.0,40.0,52.0] {
-        for side in [outward,-outward] {
+        for side in sides {
             for along in [0.0,8.0,-8.0,16.0,-16.0] {
                 candidates.push([
                     midpoint[0]+normal[0]*distance*side+tangent[0]*along,
@@ -117,19 +149,25 @@ fn choose_dimension_anchor(
             }
         }
     }
-    if preference==super::PlacementPreference::InsideView {
-        candidates.reverse();
-    }
     let title_block=[(sheet.width_mm-160.0).max(12.0),10.0,sheet.width_mm-10.0,38.0];
     let note_band=[12.0,10.0,(sheet.width_mm-160.0).max(12.0),38.0];
-    let existing:Vec<[f64;4]>=plan.dimensions.iter()
-        .filter(|d|d.sheet_number==view.sheet_number)
-        .map(|d|label_rect(d.anchor_mm,&d.formatted_text)).collect();
+    let existing:Vec<&PlannedDimension>=plan.dimensions.iter()
+        .filter(|d|d.sheet_number==view.sheet_number).collect();
     for anchor in candidates {
         let rect=label_rect(anchor,text);
         if rect[0]<12.0 || rect[1]<12.0 || rect[2]>sheet.width_mm-12.0 || rect[3]>sheet.height_mm-12.0 {continue;}
         if rects_overlap(rect,title_block) || rects_overlap(rect,note_band) {continue;}
-        if existing.iter().any(|other|rects_overlap(rect,*other)){continue;}
+        let midpoint=[(a[0]+b[0])*0.5,(a[1]+b[1])*0.5];
+        let leader_hits_existing=existing.iter().any(|other| {
+            let other_mid=[(other.witness_points_mm[0][0]+other.witness_points_mm[1][0])*0.5,
+                (other.witness_points_mm[0][1]+other.witness_points_mm[1][1])*0.5];
+            let other_label=label_rect(other.anchor_mm,&other.formatted_text);
+            rects_overlap(rect,other_label)
+                || segment_intersects_rect(midpoint,anchor,other_label)
+                || segments_intersect(midpoint,anchor,other_mid,other.anchor_mm)
+                || segments_intersect(midpoint,anchor,other.witness_points_mm[0],other.witness_points_mm[1])
+        });
+        if leader_hits_existing {continue;}
         let intersects_view=rects_overlap(rect,view.bounds_mm);
         match preference {
             super::PlacementPreference::OutsideView if intersects_view => continue,
@@ -316,6 +354,14 @@ fn plan_projection_layout_with_lookup<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn segment_intersection_detects_crossings_and_collinear_overlap() {
+        assert!(segments_intersect([0.0,0.0],[10.0,10.0],[0.0,10.0],[10.0,0.0]));
+        assert!(segments_intersect([0.0,0.0],[10.0,0.0],[5.0,0.0],[15.0,0.0]));
+        assert!(!segments_intersect([0.0,0.0],[4.0,0.0],[5.0,0.0],[9.0,0.0]));
+        assert!(segment_intersects_rect([-2.0,5.0],[12.0,5.0],[0.0,0.0,10.0,10.0]));
+    }
 
     #[test]
     fn automatic_anchor_avoids_existing_dimension_labels() {
