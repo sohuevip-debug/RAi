@@ -635,6 +635,10 @@ mod tests {
         }.validate().is_err());
         assert!(FeatureDefinition::Countersink {
             included_angle: ParameterValue::Scalar { value: 90.0, unit: ParameterUnit::Millimeter },
+            ..valid.clone()
+        }.validate().is_err());
+        assert!(FeatureDefinition::Countersink {
+            hole_depth: ParameterValue::Scalar { value: 1.0, unit: ParameterUnit::Millimeter },
             ..valid
         }.validate().is_err());
     }
