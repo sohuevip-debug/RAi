@@ -1418,6 +1418,73 @@ impl NativeModelingSession {
         self.create_counterbore_on_body(body_id, plane, center, diameter_mm, depth_mm)
     }
 
+    /// Create a true conical countersink derived from a preceding blind Hole.
+    /// The included angle is the full cone angle (common standards: 82°, 90°, 100°, 120°).
+    pub fn create_countersink_for_hole(
+        &mut self,
+        body_id: &BodyId,
+        hole_feature_id: &FeatureId,
+        outer_diameter_mm: f64,
+        included_angle_degrees: f64,
+    ) -> Result<Solid, String> {
+        let current_tip = self.document.bodies.get(body_id)
+            .and_then(|body| body.tip.as_ref())
+            .ok_or_else(|| format!("Body '{}' 没有实体 Tip。", body_id.0))?;
+        if current_tip != hole_feature_id {
+            return Err("沉头孔必须直接建立在指定的当前 Hole 特征之后。".into());
+        }
+        let hole = self.document.features.get(hole_feature_id)
+            .ok_or_else(|| format!("Hole Feature '{}' 不存在。", hole_feature_id.0))?;
+        if &hole.body != body_id {
+            return Err("指定的 Hole Feature 不属于目标 Body。".into());
+        }
+        let (plane, center, hole_diameter, hole_depth) = match &hole.definition {
+            FeatureDefinition::Hole {
+                plane, center,
+                diameter: ParameterValue::Scalar { value: diameter, unit: ParameterUnit::Millimeter },
+                depth: ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter },
+                extent: PocketExtent::Blind,
+                ..
+            } => (plane.clone(), *center, *diameter, *depth),
+            _ => return Err("关联沉头孔目前要求前序特征为参数已求值的 Blind Hole。".into()),
+        };
+        validate_depth(outer_diameter_mm)?;
+        if !outer_diameter_mm.is_finite() || outer_diameter_mm <= hole_diameter + 1.0e-9 {
+            return Err(format!("沉头大端直径必须大于底孔直径 {:.6} mm。", hole_diameter));
+        }
+        if !included_angle_degrees.is_finite() || !(60.0..=120.0).contains(&included_angle_degrees) {
+            return Err("沉头全角目前限定为 60°–120°（常用 82°/90°/100°/120°）。".into());
+        }
+        let axial_depth = (outer_diameter_mm - hole_diameter) * 0.5
+            / (included_angle_degrees.to_radians() * 0.5).tan();
+        if !axial_depth.is_finite() || axial_depth <= 0.0 || axial_depth >= hole_depth - 1.0e-9 {
+            return Err(format!(
+                "沉头锥深 {:.6} mm 必须小于底孔盲深 {:.6} mm。",
+                axial_depth, hole_depth
+            ));
+        }
+        let target = hole_feature_id.clone();
+        let id = self.next_modifier_feature_id(&format!("{}-countersink", body_id.0));
+        self.append_feature_to_body(
+            body_id, id,
+            format!("{} Countersink Ø{:.3} × {:.1}°", body_id.0, outer_diameter_mm, included_angle_degrees),
+            FeatureDefinition::Countersink {
+                target,
+                plane,
+                center,
+                hole_diameter: ParameterValue::Scalar {
+                    value: hole_diameter, unit: ParameterUnit::Millimeter,
+                },
+                outer_diameter: ParameterValue::Scalar {
+                    value: outer_diameter_mm, unit: ParameterUnit::Millimeter,
+                },
+                included_angle: ParameterValue::Scalar {
+                    value: included_angle_degrees, unit: ParameterUnit::Degree,
+                },
+            },
+        )
+    }
+
     /// Add a native counterbore seat cut to the current Body Tip.
     /// Geometry is evaluated through the existing OCCT Pocket kernel path.
     fn create_counterbore_on_body(
@@ -7386,6 +7453,40 @@ mod tests {
         ));
         session.undo_bodies().unwrap();
         assert_eq!(session.document.resolved_datum_plane("datum-only").unwrap().origin, [0.0, 0.0, 10.0]);
+    }
+
+    #[test]
+    fn countersink_for_hole_creates_conical_feature_and_rejects_invalid_dimensions() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 10.0, depth: 8.0,
+        }).unwrap();
+        let body_id = BodyId::new(BODY_ID);
+        session.create_hole_on_body(
+            &body_id, [10.0, 5.0], 4.0, 6.0, PocketExtent::Blind,
+        ).unwrap();
+        let hole_id = session.document.bodies[&body_id].tip.clone().unwrap();
+        let before = session.current_body_solid(&body_id).unwrap();
+        let countersunk = session.create_countersink_for_hole(
+            &body_id, &hole_id, 8.0, 90.0,
+        ).unwrap();
+        assert!(countersunk.is_valid());
+        assert!(countersunk.volume() < before.volume());
+        let countersink_id = session.document.bodies[&body_id].tip.clone().unwrap();
+        assert!(matches!(
+            &session.document.features[&countersink_id].definition,
+            FeatureDefinition::Countersink {
+                target, center,
+                outer_diameter: ParameterValue::Scalar { value: 8.0, .. },
+                included_angle: ParameterValue::Scalar { value: 90.0, .. },
+                ..
+            } if target == &hole_id && *center == [10.0, 5.0]
+        ));
+        assert!(session.create_countersink_for_hole(&body_id, &countersink_id, 8.0, 90.0).is_err());
+        session.undo_bodies().unwrap();
+        assert!(session.create_countersink_for_hole(&body_id, &hole_id, 4.0, 90.0).is_err());
+        assert!(session.create_countersink_for_hole(&body_id, &hole_id, 8.0, 180.0).is_err());
+        assert!(session.create_countersink_for_hole(&body_id, &hole_id, 20.0, 90.0).is_err());
     }
 
     #[test]
