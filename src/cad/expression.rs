@@ -1,5 +1,5 @@
 //! Deterministic, dimension-aware arithmetic for native CAD parameters.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dimension { Scalar, Length, Angle }
@@ -20,6 +20,27 @@ pub fn evaluate_quantity(source: &str, variables: &BTreeMap<String, ExpressionQu
     if p.cursor != source.len() { return p.fail("unexpected trailing input"); }
     if !q.value.is_finite() { return p.fail("expression result is not finite"); }
     Ok(q)
+}
+
+/// Extract named parameter references without treating supported unit suffixes as names.
+pub fn referenced_identifiers(source: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    let mut token = String::new();
+    for ch in source.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            token.push(ch);
+        } else if !token.is_empty() {
+            if !matches!(token.as_str(), "mm" | "cm" | "m" | "in" | "ft" | "deg" | "rad") {
+                names.insert(std::mem::take(&mut token));
+            } else {
+                token.clear();
+            }
+        }
+    }
+    if !token.is_empty() && !matches!(token.as_str(), "mm" | "cm" | "m" | "in" | "ft" | "deg" | "rad") {
+        names.insert(token);
+    }
+    names
 }
 
 /// Backwards-compatible scalar-only evaluator.
