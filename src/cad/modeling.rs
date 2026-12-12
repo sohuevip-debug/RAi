@@ -60,6 +60,25 @@ pub struct FeatureTreeEntry {
     pub is_suppressed: bool,
 }
 
+/// Machine-readable result for one downstream persistent-topology binding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TopologyReferenceHealth {
+    Valid,
+    MissingSourceOutput,
+    StaleOrAmbiguous,
+    UnsupportedVertex,
+}
+
+/// One owner-attributed topology reference in a source feature's impact set.
+/// The report is read-only and never evaluates geometry or invents replacements.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TopologyReferenceImpactEntry {
+    pub owner_feature: FeatureId,
+    pub reference: TopologyReference,
+    pub health: TopologyReferenceHealth,
+    pub detail: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeatureTreeSnapshot {
     pub document_revision: u64,
@@ -3330,6 +3349,35 @@ impl NativeModelingSession {
         source_feature: &FeatureId,
     ) -> Vec<(FeatureId, TopologyReference)> {
         self.document.topology_reference_bindings_for_source(source_feature)
+    }
+
+    /// Build a deterministic, owner-aware impact report for every downstream
+    /// topology binding that references a source feature. No recompute, mutation,
+    /// automatic repair, or geometric-guess fallback is performed.
+    pub fn topology_reference_impact_for_source(
+        &self,
+        source_feature: &FeatureId,
+    ) -> Vec<TopologyReferenceImpactEntry> {
+        self.document.topology_reference_bindings_for_source(source_feature)
+            .into_iter()
+            .map(|(owner_feature, reference)| {
+                let (health, detail) = if reference.kind == TopologyReferenceKind::Vertex {
+                    (TopologyReferenceHealth::UnsupportedVertex, Some(
+                        "Vertex lineage is not exposed by the current OCCT adapter; no replacement was guessed.".into()
+                    ))
+                } else if self.cached_feature_solid(source_feature).is_none() {
+                    (TopologyReferenceHealth::MissingSourceOutput, Some(
+                        "Source feature has no cached OCCT solid; recompute is required before validation.".into()
+                    ))
+                } else {
+                    match self.validate_topology_reference_binding(&owner_feature, &reference) {
+                        Ok(()) => (TopologyReferenceHealth::Valid, None),
+                        Err(error) => (TopologyReferenceHealth::StaleOrAmbiguous, Some(error)),
+                    }
+                };
+                TopologyReferenceImpactEntry { owner_feature, reference, health, detail }
+            })
+            .collect()
     }
 
     /// Return a cloned cached OCCT solid for inspection without triggering evaluation.
