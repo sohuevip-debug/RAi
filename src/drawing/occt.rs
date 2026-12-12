@@ -1,8 +1,8 @@
 //! Revision-bound integration of cadrum's native OCCT HLR producer.
 //!
-//! This deliberately retains exact TopoDS_Edge handles. Converting those
-//! handles into serializable Curve2 records is a separate extraction step;
-//! no tessellated fallback is used here.
+//! Exact TopoDS_Edge handles are converted into serializable Curve2 records
+//! through cadrum's exact OCCT curve-basis extraction; no tessellated fallback
+//! is used here.
 use super::projection::{
     Curve2, CurveRole, CurveVisibility, Point2, Point3, ProjectedCurve,
     ProjectionFrame, ProjectionResult,
