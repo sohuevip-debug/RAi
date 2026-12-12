@@ -1466,6 +1466,35 @@ mod tests {
     }
 
     #[test]
+    fn native_hole_evaluator_cuts_occt_solid_and_respects_depth() {
+        let target_id = FeatureId::new("base-solid");
+        let target = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
+        let original_volume = target.volume();
+        let inputs = HashMap::from([(target_id.clone(), FeatureOutput::Solid(target))]);
+        let feature = FeatureNode {
+            id: FeatureId::new("hole-through-face"),
+            body: BodyId::new("body-main"),
+            name: "Hole Ø6".into(),
+            definition: FeatureDefinition::Hole {
+                target: target_id,
+                center: [10.0, 10.0],
+                diameter: ParameterValue::Scalar { value: 6.0, unit: ParameterUnit::Millimeter },
+                depth: ParameterValue::Scalar { value: 5.0, unit: ParameterUnit::Millimeter },
+                extent: PocketExtent::Blind,
+            },
+            suppressed: false,
+            state: FeatureState::Dirty,
+            last_error: None,
+        };
+        let output = evaluate_hole(&feature, &inputs, &CadrumKernel).unwrap();
+        let FeatureOutput::Solid(result) = output else { panic!("Hole must produce an OCCT solid"); };
+        assert!(result.is_valid());
+        assert!(result.volume() < original_volume);
+        let expected_removed = std::f64::consts::PI * 3.0_f64.powi(2) * 5.0;
+        assert!((original_volume - result.volume() - expected_removed).abs() < 1.0e-3);
+    }
+
+    #[test]
     fn fillet_evaluator_reports_stale_topology_with_feature_and_source_identity() {
         let source_id = FeatureId::new("extrude-main");
         let original = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
