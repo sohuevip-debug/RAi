@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::sketch::SketchDefinition;
+use super::sketch::{SketchDefinition, SketchPlane};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -416,6 +416,36 @@ mod tests {
         assert!(invalid_center.validate().is_err());
         let unsupported_extent = FeatureDefinition::Hole { extent: PocketExtent::UpToFace, ..hole };
         assert!(unsupported_extent.validate().is_err());
+    }
+
+    #[test]
+    fn hole_placed_plane_is_validated_and_legacy_documents_default_to_global_xy() {
+        let hole = FeatureDefinition::Hole {
+            target: FeatureId::new("base"),
+            plane: SketchPlane::Placed {
+                origin: [20.0, 0.0, 0.0],
+                u_axis: [0.0, 1.0, 0.0],
+                v_axis: [0.0, 0.0, 1.0],
+            },
+            center: [10.0, 10.0],
+            diameter: ParameterValue::Scalar { value: 6.0, unit: ParameterUnit::Millimeter },
+            depth: ParameterValue::Scalar { value: 5.0, unit: ParameterUnit::Millimeter },
+            extent: PocketExtent::Blind,
+        };
+        assert!(hole.validate().is_ok());
+        let mut legacy = serde_json::to_value(&hole).unwrap();
+        legacy.as_object_mut().unwrap().remove("plane");
+        let restored: FeatureDefinition = serde_json::from_value(legacy).unwrap();
+        assert!(matches!(restored, FeatureDefinition::Hole { plane: SketchPlane::GlobalXy, .. }));
+        let invalid = FeatureDefinition::Hole {
+            plane: SketchPlane::Placed {
+                origin: [0.0, 0.0, 0.0],
+                u_axis: [2.0, 0.0, 0.0],
+                v_axis: [0.0, 1.0, 0.0],
+            },
+            ..hole
+        };
+        assert!(invalid.validate().is_err());
     }
 
     #[test]
