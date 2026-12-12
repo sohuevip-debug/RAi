@@ -6109,8 +6109,8 @@ impl eframe::App for RaiApp {
                                     format!("孔：Ø{diameter:?} · 深度 {depth:?} · 范围 {extent:?}"),
                                 cad::FeatureDefinition::Counterbore { diameter, depth, .. } =>
                                     format!("沉孔：Ø{diameter:?} · 深度 {depth:?}"),
-                                cad::FeatureDefinition::Countersink { hole_diameter, outer_diameter, included_angle, .. } =>
-                                    format!("沉头孔：底孔 Ø{hole_diameter:?} · 大端 Ø{outer_diameter:?} · 全角 {included_angle:?}"),
+                                cad::FeatureDefinition::Countersink { hole_diameter, hole_depth, outer_diameter, included_angle, .. } =>
+                                    format!("沉头孔：底孔 Ø{hole_diameter:?} × 深 {hole_depth:?} · 大端 Ø{outer_diameter:?} · 全角 {included_angle:?}"),
                                 cad::FeatureDefinition::LinearPocketPattern { depth, count, spacing, direction, .. } =>
                                     format!("线性阵列：{count} 个 · 间距 {spacing:?} · 深度 {depth:?} · 方向 {direction:?}"),
                                 cad::FeatureDefinition::CircularPocketPattern { depth, count, center, .. } =>
