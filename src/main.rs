@@ -4298,6 +4298,57 @@ fn ribbon_button(ui: &mut egui::Ui, label: &str, tip: &str) -> bool {
 }
 
 impl RaiApp {
+    fn accept_agent_modeling_plan(&mut self, plan: ai::FeaturePlan) {
+        let purpose = plan.request.source_text.clone();
+        let envelope = match &plan.request.intent {
+            ai::ModelingIntent::RectangularExtrusion { width_mm, height_mm, depth_mm }
+            | ai::ModelingIntent::RectangularExtrusionWithThroughAllPocket { width_mm, height_mm, depth_mm, .. }
+            | ai::ModelingIntent::RectangularExtrusionWithCircularPocket { width_mm, height_mm, depth_mm, .. }
+            | ai::ModelingIntent::RectangularExtrusionWithMultiplePockets { width_mm, height_mm, depth_mm, .. }
+            | ai::ModelingIntent::RectangularExtrusionWithRectangularPocket { width_mm, height_mm, depth_mm, .. }
+            | ai::ModelingIntent::RectangularExtrusionWithCounterborePocket { width_mm, height_mm, depth_mm, .. }
+            | ai::ModelingIntent::RectangularExtrusionWithSlotPocket { width_mm, height_mm, depth_mm, .. }
+            | ai::ModelingIntent::RectangularExtrusionWithBooleanTool { width_mm, height_mm, depth_mm, .. } =>
+                Some(ai::Envelope { x: *width_mm, y: *height_mm, z: *depth_mm, unit: ai::RequirementUnit::Millimeter }),
+            ai::ModelingIntent::CircularExtrusion { radius_mm, depth_mm } =>
+                Some(ai::Envelope { x: radius_mm * 2.0, y: radius_mm * 2.0, z: *depth_mm, unit: ai::RequirementUnit::Millimeter }),
+            ai::ModelingIntent::LoftedRectangularSections { sections, .. } if !sections.is_empty() => {
+                let max_x = sections.iter().map(|section| section.width_mm).fold(0.0_f64, f64::max);
+                let max_y = sections.iter().map(|section| section.height_mm).fold(0.0_f64, f64::max);
+                let min_z = sections.iter().map(|section| section.z_mm).fold(f64::INFINITY, f64::min);
+                let max_z = sections.iter().map(|section| section.z_mm).fold(f64::NEG_INFINITY, f64::max);
+                Some(ai::Envelope { x: max_x, y: max_y, z: max_z - min_z, unit: ai::RequirementUnit::Millimeter })
+            }
+            _ => None,
+        };
+        let id = format!("design-{}", std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
+        let requirements = ai::EngineeringRequirements {
+            purpose,
+            envelope,
+            acceptance_criteria: vec![
+                "OCCT B-Rep 必须有效且实体体积为正数".into(),
+                "最终几何必须通过隔离预览并与用户确认的原生命令计划一致".into(),
+            ],
+            ..Default::default()
+        };
+        let mut session = ai::DesignSession::new(id, "AI 机械设计".into(), requirements);
+        match session.submit_for_review() {
+            Ok(()) => self.design_session_error = Some("AI 已生成原生 Feature 计划并提交工程评审；请先批准设计要求，再检查预览并应用。".into()),
+            Err(errors) => self.design_session_error = Some(errors.join("；")),
+        }
+        if let Err(error) = self.design_session_store.save_snapshot(&session) {
+            self.design_session_error = Some(format!("设计会话已创建，但自动保存失败：{error}"));
+        }
+        self.design_session = Some(session);
+        self.ai_plan = Some(plan);
+        self.ai_plan_error = None;
+        self.ai_preview = None;
+        self.agent_response = "已生成 RAi 原生建模计划。计划尚未修改当前文档；请检查 Feature 步骤、批准工程要求，再执行隔离预览。".into();
+        self.agent_status = Some("原生 Feature 计划已生成；等待用户工程审批与隔离预览。".into());
+        self.log("AI Agent 已生成原生 Feature 计划；未提交几何。");
+    }
+
     fn start_agent_provider_request(&mut self, messages: Vec<serde_json::Value>) {
         if self.agent_provider_busy { return; }
         let (sender, receiver) = mpsc::channel();
@@ -4330,7 +4381,7 @@ impl RaiApp {
         self.agent_messages = vec![
             serde_json::json!({
                 "role": "system",
-                "content": "你是 RAi 原生机械 CAD 设计 Agent。必须以当前 RAi 原生文档和 Feature Tree 为事实来源；OCCT 是唯一几何内核。先检查模型再提出有依据的参数修改。尺寸必须有明确单位，不得猜测。只能调用提供的原生 CAD 工具；不得声称未执行的修改已经完成。修改工具只创建待审批提案，必须等待用户在 RAi 界面明确批准。"
+                "content": "你是 RAi 原生机械 CAD 设计 Agent。必须以当前 RAi 原生文档和 Feature Tree 为事实来源；OCCT 是唯一几何内核。先检查模型再提出有依据的参数修改。尺寸必须有明确单位，不得猜测。只能调用提供的原生 CAD 工具；不得声称未执行的修改已经完成。修改工具只创建待审批提案，必须等待用户在 RAi 界面明确批准。用户要求新建几何时，使用 propose_native_modeling_plan，request_text 必须严格遵循 RAi 中文语法并为每个尺寸显式写 mm/cm/m，例如“长方体 宽=80mm 高=60mm 深=20mm”或“长方体 宽=80mm 高=60mm 深=20mm 贯穿孔 半径=5mm”；支持圆柱、矩形拉伸、Pocket/孔、阵列、沉孔、长圆孔、Boolean、Loft 等解析器已支持的意图。不要编造解析器不支持的命令；不确定时先问用户。该工具只生成经过依赖图校验的计划，不会建模。用户要求修改已有参数时才用 propose_feature_parameter_batch。"
             }),
             serde_json::json!({
                 "role": "user",
@@ -4382,11 +4433,14 @@ impl RaiApp {
             }
         };
         let mut proposal = None;
+        let mut modeling_plan = None;
         for result in &run.results {
             let content = match &result.response {
                 Ok(response) => {
-                    if let ai::NativeAgentToolResponse::FeatureBatchProposal(batch) = response {
-                        proposal = Some(batch.clone());
+                    match response {
+                        ai::NativeAgentToolResponse::FeatureBatchProposal(batch) => proposal = Some(batch.clone()),
+                        ai::NativeAgentToolResponse::ModelingPlanProposal { plan, .. } => modeling_plan = Some(plan.clone()),
+                        _ => {}
                     }
                     response.to_provider_json().unwrap_or_else(|error| {
                         serde_json::json!({ "serialization_error": error }).to_string()
@@ -4401,8 +4455,13 @@ impl RaiApp {
             }));
         }
         if run.status == ai::NativeAgentRunStatus::AwaitingUserApproval {
-            self.agent_proposal = proposal;
-            self.agent_status = Some("模型提出了原生 Feature 参数修改，等待用户审批；当前模型尚未修改。".into());
+            if let Some(plan) = modeling_plan {
+                self.agent_proposal = None;
+                self.accept_agent_modeling_plan(plan);
+            } else {
+                self.agent_proposal = proposal;
+                self.agent_status = Some("模型提出了原生 Feature 参数修改，等待用户审批；当前模型尚未修改。".into());
+            }
             return;
         }
         if self.agent_rounds >= 5 {
