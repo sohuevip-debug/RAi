@@ -1449,6 +1449,73 @@ impl NativeModelingSession {
         self.create_revolve(sketch, axis, angle_degrees)
     }
 
+    /// Create the first OCCT solid from an existing native Sketch Feature.
+    /// The Sketch remains the single source of profile geometry in the Feature Tree.
+    pub fn create_extrude_from_sketch_feature(
+        &mut self,
+        body_id: &BodyId,
+        sketch_feature_id: &FeatureId,
+        distance_mm: f64,
+        symmetric: bool,
+    ) -> Result<Solid, String> {
+        validate_depth(distance_mm)?;
+        let sketch_node = self.document.features.get(sketch_feature_id)
+            .ok_or_else(|| format!("Sketch Feature '{}' 不存在。", sketch_feature_id.0))?;
+        if &sketch_node.body != body_id {
+            return Err(format!("Sketch Feature '{}' 不属于 Body '{}'。", sketch_feature_id.0, body_id.0));
+        }
+        let FeatureDefinition::Sketch { sketch } = &sketch_node.definition else {
+            return Err(format!("Feature '{}' 不是 Sketch，不能作为 Extrude 轮廓。", sketch_feature_id.0));
+        };
+        let resolved = self.resolve_sketch_plane(sketch)?;
+        evaluate_profile(&resolved)?;
+        let body = self.document.bodies.get(body_id)
+            .ok_or_else(|| format!("Body '{}' 不存在。", body_id.0))?;
+        if body.tip.is_some() || self.document.features.values().any(|node| {
+            &node.body == body_id && !matches!(&node.definition, FeatureDefinition::Sketch { .. })
+        }) {
+            return Err(format!("Body '{}' 已有实体特征；Extrude 只能作为首个实体特征。", body_id.0));
+        }
+        let extrude_id = self.next_pocket_feature_id(&format!("{}-extrude", body_id.0));
+        let before = self.document.clone();
+        let result = (|| {
+            self.document.features.insert(extrude_id.clone(), FeatureNode {
+                id: extrude_id.clone(),
+                body: body_id.clone(),
+                name: format!("{} 拉伸（{distance_mm:.3} mm）", body_id.0),
+                definition: FeatureDefinition::Extrude {
+                    profile: sketch_feature_id.clone(),
+                    distance: ParameterValue::Scalar { value: distance_mm, unit: ParameterUnit::Millimeter },
+                    symmetric,
+                },
+                suppressed: false,
+                state: FeatureState::Dirty,
+                last_error: None,
+            });
+            self.document.bodies.get_mut(body_id)
+                .ok_or_else(|| format!("Body '{}' 不存在。", body_id.0))?.tip = Some(extrude_id);
+            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.validate().map_err(|error| error.to_string())?;
+            let solids = self.rebuild_current_body_solids()?;
+            self.mark_recomputed_features()?;
+            solids.get(body_id).cloned()
+                .ok_or_else(|| format!("Body '{}' 的 Extrude 未生成 OCCT 实体。", body_id.0))
+        })();
+        match result {
+            Ok(solid) => {
+                self.undo.push(before);
+                self.redo.clear();
+                self.active_body_id = Some(body_id.clone());
+                Ok(solid)
+            }
+            Err(error) => {
+                self.document = before;
+                self.output_cache.borrow_mut().clear();
+                Err(error)
+            }
+        }
+    }
+
     /// Create a Revolve as the first solid-producing feature of an explicitly selected Body.
     /// The resulting B-Rep is built by the same OCCT evaluator as the legacy single-Body path.
     pub fn create_revolve_on_body(
