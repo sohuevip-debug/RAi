@@ -127,13 +127,14 @@ pub fn write_drawing_pdf(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proje
             pdf_text(&mut c,v.bounds_mm[0],v.bounds_mm[3]+3.0,2.5,&format!("{}  {}:{}",v.view_id,v.scale.numerator,v.scale.denominator))?;
         }
         for d in plan.dimensions.iter().filter(|d|d.sheet_number==sheet.number){
-            if !matches!(d.kind,DimensionKind::Linear|DimensionKind::Coordinate){return Err(format!("PDF dimension '{}' is not supported by the current renderer",d.dimension_id));}
+            if !matches!(d.kind,DimensionKind::Linear|DimensionKind::Coordinate|DimensionKind::Radius|DimensionKind::Diameter){return Err(format!("PDF dimension '{}' is not supported by the current renderer",d.dimension_id));}
             let [a,b]=d.witness_points_mm;let mid=[(a[0]+b[0])/2.0,(a[1]+b[1])/2.0];let off=[d.anchor_mm[0]-mid[0],d.anchor_mm[1]-mid[1]];
             let p0=[a[0]+off[0],a[1]+off[1]];let p1=[b[0]+off[0],b[1]+off[1]];let n=off[0].hypot(off[1]).max(1e-9);let e=[off[0]/n*1.5,off[1]/n*1.5];
             line(&mut c,a,[p0[0]+e[0],p0[1]+e[1]],0.15);line(&mut c,b,[p1[0]+e[0],p1[1]+e[1]],0.15);line(&mut c,p0,p1,0.18);
             let angle=(p1[1]-p0[1]).atan2(p1[0]-p0[0]);let len=2.0;
             for (tip,sign) in [(p0,1.0),(p1,-1.0)]{let a1=angle+sign*0.45;let a2=angle-sign*0.45;line(&mut c,tip,[tip[0]+len*a1.cos(),tip[1]+len*a1.sin()],0.18);line(&mut c,tip,[tip[0]+len*a2.cos(),tip[1]+len*a2.sin()],0.18);}
-            pdf_text(&mut c,(p0[0]+p1[0])/2.0,(p0[1]+p1[1])/2.0+1.8,2.5,&d.formatted_text)?;
+            let pdf_label=d.formatted_text.replace("⌀","DIA ").replace("−","-");
+            pdf_text(&mut c,(p0[0]+p1[0])/2.0,(p0[1]+p1[1])/2.0+1.8,2.5,&pdf_label)?;
         }
         let tx=(sheet.width_mm-160.0).max(12.0);
         let mut ny=14.0;
