@@ -409,28 +409,6 @@ mod tests {
         assert!(audit_gdt_annotations(&spec,&plan,&gdt,&placed).iter()
             .any(|problem|problem.code==DrawingProblemCode::AnnotationCollision));
     }
-}
-
-/// Export every sheet with the same validated GD&T overlay. Any sheet failure
-/// aborts the batch rather than returning a partial drawing set.
-pub fn write_drawing_svg_sheets_with_gdt(
-    spec: &DrawingSpec,
-    plan: &DrawingPlan,
-    projections: &[super::projection::ProjectionResult],
-    options: super::svg::SvgExportOptions,
-    gdt: &GdtIntent,
-    placed: &PlannedGdtAnnotations,
-) -> Result<Vec<(u8,String)>,String> {
-    let mut sheets=plan.sheets.iter().collect::<Vec<_>>();
-    sheets.sort_by_key(|sheet|sheet.number);
-    let mut outputs=Vec::with_capacity(sheets.len());
-    for sheet in sheets {
-        outputs.push((sheet.number,write_sheet_svg_with_gdt(spec,plan,projections,sheet.number,options,gdt,placed)?));
-    }
-    if outputs.is_empty() { return Err("drawing plan contains no sheets".into()); }
-    Ok(outputs)
-}
-
     #[test]
     fn full_gdt_svg_export_runs_both_drawing_and_gdt_audits() {
         use crate::drawing::projection::{Curve2,CurveRole,CurveVisibility,Point2,Point3,ProjectedCurve,ProjectionFrame,ProjectionResult};
@@ -454,3 +432,26 @@ pub fn write_drawing_svg_sheets_with_gdt(
         assert!(svg.contains("class=\"gdt-frame\""));
         assert!(svg.ends_with("</svg>"));
     }
+
+}
+
+/// Export every sheet with the same validated GD&T overlay. Any sheet failure
+/// aborts the batch rather than returning a partial drawing set.
+pub fn write_drawing_svg_sheets_with_gdt(
+    spec: &DrawingSpec,
+    plan: &DrawingPlan,
+    projections: &[super::projection::ProjectionResult],
+    options: super::svg::SvgExportOptions,
+    gdt: &GdtIntent,
+    placed: &PlannedGdtAnnotations,
+) -> Result<Vec<(u8,String)>,String> {
+    let mut sheets=plan.sheets.iter().collect::<Vec<_>>();
+    sheets.sort_by_key(|sheet|sheet.number);
+    let mut outputs=Vec::with_capacity(sheets.len());
+    for sheet in sheets {
+        outputs.push((sheet.number,write_sheet_svg_with_gdt(spec,plan,projections,sheet.number,options,gdt,placed)?));
+    }
+    if outputs.is_empty() { return Err("drawing plan contains no sheets".into()); }
+    Ok(outputs)
+}
+
