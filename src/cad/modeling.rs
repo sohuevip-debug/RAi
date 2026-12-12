@@ -1185,6 +1185,57 @@ impl NativeModelingSession {
         }
     }
 
+    /// Create a Pocket from an existing first-class Sketch Feature.
+    /// Unlike create_pocket_on_body, this does not clone/reinsert the sketch;
+    /// the Pocket references the exact Sketch node already visible in the Feature Tree.
+    pub fn create_pocket_from_sketch_feature(
+        &mut self,
+        body_id: &BodyId,
+        sketch_feature_id: &FeatureId,
+        depth_mm: f64,
+        extent: PocketExtent,
+        termination_face: Option<TopologyReference>,
+    ) -> Result<Solid, String> {
+        if extent != PocketExtent::UpToFace { validate_depth(depth_mm)?; }
+        let sketch_node = self.document.features.get(sketch_feature_id)
+            .ok_or_else(|| format!("Sketch Feature '{}' 不存在。", sketch_feature_id.0))?;
+        if &sketch_node.body != body_id {
+            return Err(format!("Sketch Feature '{}' 不属于 Body '{}'。", sketch_feature_id.0, body_id.0));
+        }
+        let FeatureDefinition::Sketch { sketch } = &sketch_node.definition else {
+            return Err(format!("Feature '{}' 不是 Sketch，不能作为 Pocket 轮廓。", sketch_feature_id.0));
+        };
+        let resolved = self.resolve_sketch_plane(sketch)?;
+        evaluate_profile(&resolved)?;
+        let target = self.document.bodies.get(body_id)
+            .and_then(|body| body.tip.clone())
+            .ok_or_else(|| format!("Body '{}' 没有可切除的实体 Tip。", body_id.0))?;
+        if target == *sketch_feature_id {
+            return Err("Sketch Feature 不能同时作为实体 Tip 和 Pocket 输入轮廓。".into());
+        }
+        if let Some(face) = &termination_face {
+            if extent != PocketExtent::UpToFace || face.source_feature != target
+                || face.kind != TopologyReferenceKind::Face {
+                return Err("Pocket 终止面必须是目标 Body 当前 Tip 的持久化 Face 引用。".into());
+            }
+        } else if extent == PocketExtent::UpToFace {
+            return Err("Up To Face 必须提供持久化终止面引用。".into());
+        }
+        let pocket_id = self.next_pocket_feature_id(&format!("{}-pocket", body_id.0));
+        self.append_feature_to_body(
+            body_id,
+            pocket_id,
+            format!("{} Pocket（引用 {}）", body_id.0, sketch_feature_id.0),
+            FeatureDefinition::Pocket {
+                target,
+                profile: sketch_feature_id.clone(),
+                depth: ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter },
+                extent,
+                termination_face,
+            },
+        )
+    }
+
     /// Boolean two independently modeled Bodies through the OCCT evaluator.
     /// The target Body receives the Boolean feature; the tool Body and its
     /// original feature history remain independently addressable and visible.
