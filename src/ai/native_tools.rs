@@ -751,7 +751,7 @@ impl NativeSketchSolidProposal {
         let sketch_feature_id = sketch_feature_id.into();
         let operation = operation.into();
         if !value.is_finite() || value <= 0.0 {
-            return Err("Extrude 距离、Revolve 角度或 Pocket 深度必须是有限正数。".into());
+            return Err("Extrude/Revolve/Pocket/Hole 参数或 Countersink 全角必须是有限正数。".into());
         }
         let body = crate::cad::BodyId::new(body_id.clone());
         let feature = FeatureId::new(sketch_feature_id.clone());
