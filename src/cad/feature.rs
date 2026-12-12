@@ -305,6 +305,15 @@ impl FeatureDefinition {
             }
             _ => {}
         }
+        if changed > 0 && source_feature != result_feature {
+            match &mut candidate {
+                Self::Hole { target, .. } | Self::Pocket { target, .. } if target == source_feature =>
+                    *target = result_feature.clone(),
+                Self::Fillet { source, .. } | Self::Chamfer { source, .. } | Self::Shell { source, .. }
+                    if source == source_feature => *source = result_feature.clone(),
+                _ => {}
+            }
+        }
         candidate.validate()?;
         *self = candidate;
         Ok(changed)
