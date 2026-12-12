@@ -4780,7 +4780,23 @@ impl eframe::App for RaiApp {
                                 self.design_session_error = None;
                             }
                         }
-                        if let Some(session) = &mut self.design_session {
+                        if ui.button("恢复最近设计会话").clicked() {
+                            match self.design_session_store.list_session_ids() {
+                                Ok(mut ids) => {
+                                    ids.sort();
+                                    if let Some(id) = ids.pop() {
+                                        match self.design_session_store.load_latest(&id) {
+                                            Ok(session) => { self.design_session = Some(session); self.design_session_error = None; }
+                                            Err(error) => self.design_session_error = Some(error),
+                                        }
+                                    } else {
+                                        self.design_session_error = Some("尚无已保存的设计会话。".into());
+                                    }
+                                }
+                                Err(error) => self.design_session_error = Some(error),
+                            }
+                        }
+                        if let Some(session) = &self.design_session {
                             if ui.button("保存会话快照").clicked() {
                                 match self.design_session_store.save_snapshot(session) {
                                     Ok(path) => self.design_session_error = Some(format!("会话快照已保存：{}", path.display())),
