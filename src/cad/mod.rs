@@ -27,6 +27,7 @@ pub use topology::{
     transfer_face_reference_through_history, transfer_edge_reference_through_history,
     transfer_vertex_reference_through_history, transfer_face_references_through_history,
     transfer_edge_references_through_history, transfer_topology_references_through_history,
+    transfer_topology_references_to_predecessor, transfer_topology_references_from_predecessor,
     TopologyResolutionError,
 };
 
