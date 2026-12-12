@@ -374,9 +374,9 @@ impl NativeModelingSession {
         let recompute_result = (|| {
             if history_sensitive {
                 self.recompute_and_migrate_edited_feature(feature_id, old_feature_output.as_ref())?;
-                if !self.document.features.get(feature_id).is_some_and(|node| node.suppressed) {
-                    self.recompute_downstream_topology_chain(feature_id, &affected_for_history)?;
-                }
+            }
+            if !self.document.features.get(feature_id).is_some_and(|node| node.suppressed) {
+                self.recompute_downstream_topology_chain(feature_id, &affected_for_history)?;
             }
             let solids = self.rebuild_current_body_solids()?;
             self.mark_recomputed_features()?;
@@ -506,7 +506,11 @@ impl NativeModelingSession {
             self.document.validate().map_err(|error| error.to_string())?;
             if let Some(feature_id) = history_edits.first() {
                 self.recompute_and_migrate_edited_feature(feature_id, old_feature_output.as_ref())?;
-                self.recompute_downstream_topology_chain(feature_id, &affected_for_history)?;
+            }
+            if let Some(feature_id) = history_edits.first().or_else(|| changes.first().map(|(id, _, _)| id)) {
+                if !self.document.features.get(feature_id).is_some_and(|node| node.suppressed) {
+                    self.recompute_downstream_topology_chain(feature_id, &affected_for_history)?;
+                }
             }
             let solids = self.rebuild_current_body_solids()?;
             self.mark_recomputed_features()?;
@@ -1177,7 +1181,11 @@ impl NativeModelingSession {
 
             if let Some(feature_id) = history_edits.first() {
                 self.recompute_and_migrate_edited_feature(feature_id, old_feature_output.as_ref())?;
-                self.recompute_downstream_topology_chain(feature_id, &affected_for_history)?;
+            }
+            if let Some(feature_id) = history_edits.first().or_else(|| changes.first().map(|(id, _)| id)) {
+                if !self.document.features.get(feature_id).is_some_and(|node| node.suppressed) {
+                    self.recompute_downstream_topology_chain(feature_id, &affected_for_history)?;
+                }
             }
             let solids = self.rebuild_current_body_solids()?;
             self.mark_recomputed_features()?;
