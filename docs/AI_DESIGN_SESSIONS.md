@@ -243,3 +243,11 @@ The current agent supports two distinct proposal classes:
 
 No model-generated source code, shell commands, arbitrary file operations, or
 raw B-Rep payloads are accepted by this tool surface.
+
+
+After the user approves the generated design session and applies the isolated
+native preview, RAi resumes the same provider conversation with the new native
+document ID/revision. The agent is instructed to inspect the updated Feature
+Tree and validation evidence rather than replaying the previous plan. A pending
+model-generated plan disables starting a competing provider turn; clearing the
+plan explicitly releases that local guard.
