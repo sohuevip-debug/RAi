@@ -1378,6 +1378,27 @@ mod tests {
 
 
     #[test]
+    fn feature_output_cache_clone_preserves_occt_tshape_and_builder_history() {
+        use cadrum::{DVec3, Solid};
+        let source = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
+        let result = source.fillet_edges(1.0, std::iter::once(source.iter_edge().next().unwrap())).unwrap();
+        let expected_history = result.iter_history().collect::<Vec<_>>();
+        let expected_id = result.id();
+        let feature_id = FeatureId::new("cache-history-solid");
+        let mut cache = FeatureOutputCache::default();
+        cache.entries.insert(feature_id.clone(), CachedFeatureOutput {
+            fingerprint: 42,
+            output: FeatureOutput::Solid(result),
+        });
+
+        let cloned = cache.clone();
+        let cloned_solid = cloned.get_solid(&feature_id).unwrap();
+        assert_eq!(cloned_solid.id(), expected_id, "cache snapshots must preserve exact TShape identity");
+        assert_eq!(cloned_solid.iter_history().collect::<Vec<_>>(), expected_history,
+            "cache snapshots must preserve OCCT Builder History tokens");
+    }
+
+    #[test]
     fn target_only_recompute_updates_one_feature_and_retains_downstream_cache_entries() {
         let body_id = BodyId::new("body-target-only");
         let sketch_id = FeatureId::new("sketch-target-only");
