@@ -66,7 +66,6 @@ pub enum TopologyReferenceHealth {
     Valid,
     MissingSourceOutput,
     StaleOrAmbiguous,
-    UnsupportedVertex,
 }
 
 /// One owner-attributed topology reference in a source feature's impact set.
