@@ -5196,6 +5196,36 @@ fn rectangle_dimensions(sketch: &SketchDefinition) -> Result<(f64, f64), String>
 mod tests {
     use super::*;
     #[test]
+    fn hole_and_countersink_expressions_participate_in_parameter_invalidation() {
+        let hole = FeatureDefinition::Hole {
+            target: FeatureId::new("base-solid"),
+            plane: SketchPlane::GlobalXy,
+            center: [0.0, 0.0],
+            diameter: ParameterValue::Expression("pilot_diameter".into()),
+            depth: ParameterValue::Expression("pilot_depth".into()),
+            extent: PocketExtent::Blind,
+            termination_face: None,
+        };
+        assert_eq!(
+            feature_parameter_expressions(&hole),
+            vec!["pilot_diameter", "pilot_depth"]
+        );
+        let countersink = FeatureDefinition::Countersink {
+            target: FeatureId::new("pilot-hole"),
+            plane: SketchPlane::GlobalXy,
+            center: [0.0, 0.0],
+            hole_diameter: ParameterValue::Scalar { value: 4.0, unit: ParameterUnit::Millimeter },
+            hole_depth: ParameterValue::Scalar { value: 8.0, unit: ParameterUnit::Millimeter },
+            outer_diameter: ParameterValue::Expression("head_diameter".into()),
+            included_angle: ParameterValue::Expression("head_angle".into()),
+        };
+        assert_eq!(
+            feature_parameter_expressions(&countersink),
+            vec!["head_diameter", "head_angle"]
+        );
+    }
+
+    #[test]
     fn pocket_extent_can_switch_between_blind_and_through_all_transactionally() {
         let mut session = NativeModelingSession::new();
         let base = session.create_rectangle_extrusion(RectExtrudeParameters { width: 80.0, height: 50.0, depth: 30.0 }).unwrap();
