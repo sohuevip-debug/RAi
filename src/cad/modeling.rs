@@ -1372,6 +1372,52 @@ impl NativeModelingSession {
         )
     }
 
+    /// Add a counterbore that is parametrically derived from the current blind Hole feature.
+    /// The seat inherits the pilot hole's placement; callers cannot accidentally create
+    /// an eccentric or undersized counterbore through this API.
+    pub fn create_counterbore_for_hole(
+        &mut self,
+        body_id: &BodyId,
+        hole_feature_id: &FeatureId,
+        diameter_mm: f64,
+        depth_mm: f64,
+    ) -> Result<Solid, String> {
+        let current_tip = self.document.bodies.get(body_id)
+            .and_then(|body| body.tip.as_ref())
+            .ok_or_else(|| format!("Body '{}' 没有实体 Tip。", body_id.0))?;
+        if current_tip != hole_feature_id {
+            return Err("沉孔必须直接建立在指定的当前 Hole 特征之后；请先检查 Body Tip。".into());
+        }
+        let hole = self.document.features.get(hole_feature_id)
+            .ok_or_else(|| format!("Hole Feature '{}' 不存在。", hole_feature_id.0))?;
+        if &hole.body != body_id {
+            return Err("指定的 Hole Feature 不属于目标 Body。".into());
+        }
+        let (plane, center, hole_diameter, hole_depth) = match &hole.definition {
+            FeatureDefinition::Hole {
+                plane, center,
+                diameter: ParameterValue::Scalar { value: hole_diameter, unit: ParameterUnit::Millimeter },
+                depth: ParameterValue::Scalar { value: hole_depth, unit: ParameterUnit::Millimeter },
+                extent: PocketExtent::Blind,
+                ..
+            } => (plane.clone(), *center, *hole_diameter, *hole_depth),
+            FeatureDefinition::Hole { extent: PocketExtent::ThroughAll, .. } =>
+                return Err("当前沉孔关联 API 暂只接受 Blind Hole；Through All 孔没有可验证的盲孔深度关系。".into()),
+            FeatureDefinition::Hole { .. } =>
+                return Err("关联沉孔要求 Hole 的直径和深度为已求值的毫米数值，且必须是 Blind。".into()),
+            _ => return Err("指定的前序 Feature 不是原生 Hole。".into()),
+        };
+        validate_depth(diameter_mm)?;
+        validate_depth(depth_mm)?;
+        if !diameter_mm.is_finite() || diameter_mm <= hole_diameter + 1.0e-9 {
+            return Err(format!("沉孔直径必须大于底孔直径 {:.6} mm。", hole_diameter));
+        }
+        if !depth_mm.is_finite() || depth_mm >= hole_depth - 1.0e-9 {
+            return Err(format!("沉孔深度必须小于底孔深度 {:.6} mm。", hole_depth));
+        }
+        self.create_counterbore_on_body(body_id, plane, center, diameter_mm, depth_mm)
+    }
+
     /// Add a native counterbore seat cut to the current Body Tip.
     /// Geometry is evaluated through the existing OCCT Pocket kernel path.
     pub fn create_counterbore_on_body(
@@ -7340,6 +7386,41 @@ mod tests {
         ));
         session.undo_bodies().unwrap();
         assert_eq!(session.document.resolved_datum_plane("datum-only").unwrap().origin, [0.0, 0.0, 10.0]);
+    }
+
+    #[test]
+    fn counterbore_for_hole_inherits_placement_and_enforces_standard_geometry_relation() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 10.0, depth: 8.0,
+        }).unwrap();
+        let body_id = BodyId::new(BODY_ID);
+        session.create_hole_on_body(
+            &body_id, [10.0, 5.0], 4.0, 6.0, PocketExtent::Blind,
+        ).unwrap();
+        let hole_id = session.document.bodies[&body_id].tip.clone().unwrap();
+        let before = session.current_body_solid(&body_id).unwrap();
+        let counterbored = session.create_counterbore_for_hole(
+            &body_id, &hole_id, 8.0, 2.0,
+        ).unwrap();
+        assert!(counterbored.is_valid());
+        assert!(counterbored.volume() < before.volume());
+        let counterbore_id = session.document.bodies[&body_id].tip.clone().unwrap();
+        assert!(matches!(
+            &session.document.features[&counterbore_id].definition,
+            FeatureDefinition::Counterbore { target, plane: SketchPlane::GlobalXy, center, .. }
+                if target == &hole_id && *center == [10.0, 5.0]
+        ));
+        assert!(session.create_counterbore_for_hole(
+            &body_id, &counterbore_id, 8.0, 1.0,
+        ).is_err());
+        session.undo_bodies().unwrap();
+        assert!(session.create_counterbore_for_hole(
+            &body_id, &hole_id, 4.0, 2.0,
+        ).is_err());
+        assert!(session.create_counterbore_for_hole(
+            &body_id, &hole_id, 8.0, 6.0,
+        ).is_err());
     }
 
     #[test]
