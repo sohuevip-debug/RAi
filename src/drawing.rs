@@ -12,6 +12,9 @@
 pub mod projection;
 pub mod occt;
 pub mod dxf;
+pub mod layout;
+
+pub use layout::plan_projection_layout;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -215,7 +218,7 @@ pub struct DrawingProblem {
 }
 
 impl DrawingProblem {
-    fn error(code: DrawingProblemCode, item_id: Option<&str>, message: impl Into<String>) -> Self {
+    pub(crate) fn error(code: DrawingProblemCode, item_id: Option<&str>, message: impl Into<String>) -> Self {
         Self { code, severity: ProblemSeverity::Error, item_id: item_id.map(str::to_owned), message: message.into() }
     }
 }
