@@ -129,3 +129,10 @@ and lets the native evaluator recompute downstream features through OCCT.
 A failed native recompute follows the existing rollback path. This does not
 introduce a second sketch/document model or claim that underconstrained sketches
 are fully defined; solver diagnostics remain visible to the caller.
+
+
+## Provider-neutral agent context brief
+
+`NativeAgentBrief` compacts a captured native context into deterministic, revision-stamped prompt material. It includes document identity/unit, active Bodies, Feature Tree dependencies and downstream links, sketch solver status, named parameters, and explicit context issues. It flags missing Bodies/active Body, solver failures, suppressed features, and dangling feature dependencies so an agent can request clarification rather than inventing targets.
+
+The brief is a read-only projection. It is not a CAD document, does not resolve expressions or generate geometry, and must be refreshed after every document revision. Blocking issues are surfaced to the caller; they do not silently mutate or repair the model.
