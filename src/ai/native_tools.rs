@@ -540,3 +540,78 @@ impl NativeSketchGeometryProposal {
         NativeCadContextSnapshot::capture(session)
     }
 }
+
+
+/// Proposal for creating a new native Sketch feature on an existing Body.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativeSketchCreationProposal {
+    pub document_id: String,
+    pub expected_revision: u64,
+    pub body_id: String,
+    pub feature_id: String,
+    pub name: String,
+    pub sketch: SketchDefinition,
+    pub solve_report: crate::cad::solver::SketchSolveReport,
+    approved: bool,
+}
+
+impl NativeSketchCreationProposal {
+    pub fn new(
+        session: &NativeModelingSession,
+        body_id: impl Into<String>,
+        feature_id: impl Into<String>,
+        name: impl Into<String>,
+        sketch: SketchDefinition,
+    ) -> Result<Self, String> {
+        let body_id = body_id.into();
+        let feature_id = feature_id.into();
+        let name = name.into();
+        if body_id.trim().is_empty() || feature_id.trim().is_empty() || name.trim().is_empty() {
+            return Err("Body ID、Sketch Feature ID 和名称不能为空。".into());
+        }
+        if !session.document.bodies.contains_key(&crate::cad::BodyId::new(body_id.clone())) {
+            return Err(format!("Body '{}' 不存在。", body_id));
+        }
+        if session.document.features.contains_key(&FeatureId::new(feature_id.clone())) {
+            return Err(format!("Feature ID '{}' 已存在。", feature_id));
+        }
+        if sketch.entities.is_empty() {
+            return Err("新建 Sketch 至少需要一个几何实体。".into());
+        }
+        sketch.validate()?;
+        let (_, solve_report) = crate::cad::solver::solve_sketch(&sketch)?;
+        Ok(Self {
+            document_id: session.document.id.clone(),
+            expected_revision: session.document.revision,
+            body_id,
+            feature_id,
+            name,
+            sketch,
+            solve_report,
+            approved: false,
+        })
+    }
+
+    pub fn approve(&mut self) { self.approved = true; }
+    pub fn is_approved(&self) -> bool { self.approved }
+
+    pub fn apply(
+        &self,
+        session: &mut NativeModelingSession,
+    ) -> Result<NativeCadContextSnapshot, String> {
+        if !self.approved {
+            return Err("新建 Sketch 提案尚未获得用户批准，拒绝执行。".into());
+        }
+        if session.document.id != self.document_id
+            || session.document.revision != self.expected_revision {
+            return Err("原生文档已变化，新建 Sketch 提案已过期。".into());
+        }
+        session.create_sketch_on_body(
+            &crate::cad::BodyId::new(self.body_id.clone()),
+            FeatureId::new(self.feature_id.clone()),
+            self.name.clone(),
+            self.sketch.clone(),
+        )?;
+        NativeCadContextSnapshot::capture(session)
+    }
+}
