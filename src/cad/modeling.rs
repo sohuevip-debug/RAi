@@ -6795,4 +6795,37 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn create_sketch_on_body_is_a_native_undoable_feature_tree_transaction() {
+        let mut session = NativeModelingSession::new();
+        let body_id = session.create_body("body-ai-sketch", "AI 草图零件").unwrap();
+        let before_revision = session.document.revision;
+        let sketch_id = FeatureId::new("sketch-ai-created");
+        session.create_sketch_on_body(
+            &body_id,
+            sketch_id.clone(),
+            "AI 轮廓草图",
+            SketchDefinition {
+                plane: SketchPlane::GlobalXy,
+                entities: vec![SketchEntity {
+                    id: "origin-point".into(),
+                    geometry: SketchEntityGeometry::Point { position: [0.0, 0.0] },
+                }],
+                constraints: Vec::new(),
+            },
+        ).unwrap();
+        assert_eq!(session.document.revision, before_revision + 1);
+        assert!(matches!(
+            &session.document.features[&sketch_id].definition,
+            FeatureDefinition::Sketch { .. }
+        ));
+        assert!(session.document.bodies[&body_id].tip.is_none());
+        assert_eq!(session.feature_tree_snapshot_for_body(&body_id).unwrap().entries.len(), 1);
+        session.undo_bodies().unwrap();
+        assert!(!session.document.features.contains_key(&sketch_id));
+        assert!(session.document.bodies.contains_key(&body_id));
+    }
+
+
 }
