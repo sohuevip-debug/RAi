@@ -396,23 +396,13 @@ The independent serialized-plan audit now checks dimension label rectangles agai
 The same audit also checks each note's estimated text rectangle against the title block and previously placed note rows. This catches long notes that would otherwise run into the title block even when the note count and vertical band limits are valid. The check is conservative and uses the documented scalar-width estimate; renderer-specific font metrics still require a future font-aware layout pass.
 
 
-## Angle-dimension contract hardening
+## Angle-dimension contract hardening (superseded)
 
-Angle intents are now validated at the authoring boundary: they must carry exactly
-two distinct persistent OCCT Edge references. Vertex pairs are rejected because
-they do not identify the two analytic curve directions needed for an angular
-measurement. This is an input-contract improvement only: geometric angle
-resolution, shared-vertex/tangent validation, angular-arc placement, and native
-DXF/SVG/PDF angular rendering remain explicitly unsupported until they can land
-as one end-to-end capability. The planner continues to fail closed for Angle.
-
-
-Angle plans are also rejected by the independent release audit, and the PDF
-renderer explicitly refuses to serialize an Angle as a straight dimension.
-This closes a dangerous mismatch where an externally supplied plan could carry
-an unsupported angular kind but be drawn as an ordinary linear annotation.
-SVG already rejects unsupported dimension kinds before composing a sheet; DXF
-likewise has no angular entity mapping yet.
+The initial authoring-boundary validation and fail-closed export protections
+were intermediate safeguards. They have since been superseded by the native
+angular-dimension implementation below, which resolves exact shared OCCT
+vertices and exports explicit arc geometry. Unsupported edge relationships
+continue to fail closed.
 
 
 ## Native angular dimensions (implemented)
