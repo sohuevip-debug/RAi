@@ -159,6 +159,15 @@ pub enum FeatureDefinition {
         diameter: ParameterValue,
         depth: ParameterValue,
     },
+    /// Conical countersink seat cut, derived from a native pilot Hole.
+    Countersink {
+        target: FeatureId,
+        plane: SketchPlane,
+        center: [f64; 2],
+        hole_diameter: ParameterValue,
+        outer_diameter: ParameterValue,
+        included_angle: ParameterValue,
+    },
     /// Removes material from the target solid along the inward normal of its
     /// sketch plane. GlobalXY preserves the legacy top-face (-Z) behavior.
     Pocket {
@@ -210,6 +219,8 @@ impl FeatureDefinition {
             Revolve { angle, .. } => vec![angle],
             Pocket { depth, .. } | CircularPocketPattern { depth, .. } => vec![depth],
             Hole { diameter, depth, .. } | Counterbore { diameter, depth, .. } => vec![diameter, depth],
+            Countersink { hole_diameter, outer_diameter, included_angle, .. } =>
+                vec![hole_diameter, outer_diameter, included_angle],
             LinearPocketPattern { depth, spacing, .. } => vec![depth, spacing],
             Fillet { radius, .. } => vec![radius],
             Chamfer { distance, .. } => vec![distance],
@@ -227,7 +238,8 @@ impl FeatureDefinition {
             Self::Sketch { .. } => Vec::new(),
             Self::Extrude { profile, .. } | Self::Revolve { profile, .. } =>
                 vec![profile.clone()],
-            Self::Hole { target, .. } | Self::Counterbore { target, .. } => vec![target.clone()],
+            Self::Hole { target, .. } | Self::Counterbore { target, .. } | Self::Countersink { target, .. } =>
+                vec![target.clone()],
             Self::Pocket { target, profile, .. } | Self::LinearPocketPattern { target, profile, .. } | Self::CircularPocketPattern { target, profile, .. } =>
                 vec![target.clone(), profile.clone()],
             Self::Sweep { profile, path } => vec![profile.clone(), path.clone()],
@@ -276,6 +288,44 @@ impl FeatureDefinition {
                 }
                 diameter.validate_positive("counterbore diameter")?;
                 depth.validate_positive("counterbore depth")
+            }
+            Self::Countersink { plane, center, hole_diameter, outer_diameter, included_angle, .. } => {
+                plane.validate()?;
+                if center.iter().any(|value| !value.is_finite()) {
+                    return Err("Countersink center coordinates must be finite.".into());
+                }
+                hole_diameter.validate_positive("countersink pilot-hole diameter")?;
+                outer_diameter.validate_positive("countersink outer diameter")?;
+                included_angle.validate_positive("countersink included angle")?;
+                for (label, value) in [
+                    ("pilot-hole diameter", hole_diameter),
+                    ("outer diameter", outer_diameter),
+                    ("included angle", included_angle),
+                ] {
+                    if let ParameterValue::Scalar { value, unit } = value {
+                        let expected = if label == "included angle" { ParameterUnit::Degree } else { ParameterUnit::Millimeter };
+                        if *unit != expected || !value.is_finite() {
+                            return Err(format!("Countersink {label} has an invalid unit or value."));
+                        }
+                    } else if matches!(value, ParameterValue::Expression(_)) {
+                        return Err(format!("Countersink {label} expression must be evaluated before recompute."));
+                    }
+                }
+                let (pilot, outer, angle) = match (hole_diameter, outer_diameter, included_angle) {
+                    (
+                        ParameterValue::Scalar { value: pilot, .. },
+                        ParameterValue::Scalar { value: outer, .. },
+                        ParameterValue::Scalar { value: angle, .. },
+                    ) => (*pilot, *outer, *angle),
+                    _ => return Err("Countersink dimensions must be scalar values.".into()),
+                };
+                if outer <= pilot + 1.0e-9 {
+                    return Err("Countersink outer diameter must exceed pilot-hole diameter.".into());
+                }
+                if !(0.0 < angle && angle < 180.0) {
+                    return Err("Countersink included angle must be between 0 and 180 degrees.".into());
+                }
+                Ok(())
             }
             Self::Pocket { target, depth, extent, termination_face, .. } => {
                 depth.validate_positive("pocket depth")?;
@@ -555,6 +605,31 @@ mod tests {
         let restored: FeatureDefinition = serde_json::from_str(&json).unwrap();
         assert_eq!(restored, definition);
     }
+    #[test]
+    fn countersink_definition_validates_dimensions_angle_and_plane() {
+        let valid = FeatureDefinition::Countersink {
+            target: FeatureId::new("pilot-hole"),
+            plane: SketchPlane::GlobalXy,
+            center: [5.0, 6.0],
+            hole_diameter: ParameterValue::Scalar { value: 4.0, unit: ParameterUnit::Millimeter },
+            outer_diameter: ParameterValue::Scalar { value: 8.0, unit: ParameterUnit::Millimeter },
+            included_angle: ParameterValue::Scalar { value: 90.0, unit: ParameterUnit::Degree },
+        };
+        assert!(valid.validate().is_ok());
+        assert!(FeatureDefinition::Countersink {
+            outer_diameter: ParameterValue::Scalar { value: 3.0, unit: ParameterUnit::Millimeter },
+            ..valid.clone()
+        }.validate().is_err());
+        assert!(FeatureDefinition::Countersink {
+            included_angle: ParameterValue::Scalar { value: 180.0, unit: ParameterUnit::Degree },
+            ..valid.clone()
+        }.validate().is_err());
+        assert!(FeatureDefinition::Countersink {
+            included_angle: ParameterValue::Scalar { value: 90.0, unit: ParameterUnit::Millimeter },
+            ..valid
+        }.validate().is_err());
+    }
+
     #[test]
     fn counterbore_definition_validates_plane_dimensions_and_finite_center() {
         let valid = FeatureDefinition::Counterbore {
