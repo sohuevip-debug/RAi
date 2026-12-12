@@ -7053,6 +7053,15 @@ mod tests {
         assert!(session.document.features.contains_key(&FeatureId::new(CHAMFER_ID)));
         assert!(session.document.features.contains_key(&FeatureId::new(FILLET_ID)));
 
+        // The base Extrude has no direct topology selections. Its changed output
+        // must still cascade through the downstream Pocket -> Chamfer -> Fillet chain.
+        let base_rebuilt = session.set_feature_parameter_expression_and_recompute(
+            &FeatureId::new(EXTRUDE_ID), "distance", "35mm",
+        ).unwrap();
+        let base_solid = base_rebuilt.get(&BodyId::new(BODY_ID)).unwrap();
+        assert!(base_solid.is_valid());
+        assert!((base_solid.volume() - modified.volume()).abs() < 1.0e-5);
+
         // Invalid upstream edits must not disturb the accepted downstream chain/history.
         let accepted = session.document.clone();
         let undo_len = session.undo.len();
