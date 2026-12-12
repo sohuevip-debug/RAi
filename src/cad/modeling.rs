@@ -260,6 +260,8 @@ impl NativeModelingSession {
             (FeatureDefinition::Hole { depth, .. }, "depth") => depth,
             (FeatureDefinition::Counterbore { diameter, .. }, "diameter") => diameter,
             (FeatureDefinition::Counterbore { depth, .. }, "depth") => depth,
+            (FeatureDefinition::Countersink { outer_diameter, .. }, "outer_diameter") => outer_diameter,
+            (FeatureDefinition::Countersink { included_angle, .. }, "included_angle") => included_angle,
             (FeatureDefinition::LinearPocketPattern { spacing, .. }, "spacing") => spacing,
             (FeatureDefinition::Fillet { radius, .. }, "radius") => radius,
             (FeatureDefinition::Chamfer { distance, .. }, "distance") => distance,
@@ -336,6 +338,7 @@ impl NativeModelingSession {
                 | (FeatureDefinition::CircularPocketPattern { .. }, "depth")
                 | (FeatureDefinition::Hole { .. }, "diameter" | "depth")
                 | (FeatureDefinition::Counterbore { .. }, "diameter" | "depth")
+                | (FeatureDefinition::Countersink { .. }, "outer_diameter" | "included_angle")
                 | (FeatureDefinition::Fillet { .. }, "radius")
                 | (FeatureDefinition::Chamfer { .. }, "distance")
                 | (FeatureDefinition::Shell { .. }, "thickness")
@@ -362,6 +365,8 @@ impl NativeModelingSession {
                     (FeatureDefinition::Hole { depth, .. }, "depth") => depth,
                     (FeatureDefinition::Counterbore { diameter, .. }, "diameter") => diameter,
                     (FeatureDefinition::Counterbore { depth, .. }, "depth") => depth,
+                    (FeatureDefinition::Countersink { outer_diameter, .. }, "outer_diameter") => outer_diameter,
+                    (FeatureDefinition::Countersink { included_angle, .. }, "included_angle") => included_angle,
                     (FeatureDefinition::LinearPocketPattern { spacing, .. }, "spacing") => spacing,
                     (FeatureDefinition::Fillet { radius, .. }, "radius") => radius,
                     (FeatureDefinition::Chamfer { distance, .. }, "distance") => distance,
@@ -3891,7 +3896,9 @@ impl NativeModelingSession {
             FeatureDefinition::Extrude { .. } => "Extrude",
             FeatureDefinition::Revolve { .. } => "Revolve",
             FeatureDefinition::Pocket { .. } => "Pocket",
+            FeatureDefinition::Hole { .. } => "Hole",
             FeatureDefinition::Counterbore { .. } => "Counterbore",
+            FeatureDefinition::Countersink { .. } => "Countersink",
             FeatureDefinition::LinearPocketPattern { .. } => "Linear Pattern",
             FeatureDefinition::CircularPocketPattern { .. } => "Circular Pattern",
             FeatureDefinition::Fillet { .. } => "Fillet",
@@ -4442,7 +4449,9 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
             matches!(&node.definition,
                 FeatureDefinition::Boolean { .. }
                 | FeatureDefinition::Pocket { .. }
+                | FeatureDefinition::Hole { .. }
                 | FeatureDefinition::Counterbore { .. }
+                | FeatureDefinition::Countersink { .. }
                 | FeatureDefinition::Fillet { .. }
                 | FeatureDefinition::Chamfer { .. }
                 | FeatureDefinition::Shell { .. })
@@ -4453,7 +4462,9 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
             match definition {
                 FeatureDefinition::Boolean { target, .. }
                 | FeatureDefinition::Pocket { target, .. }
-                | FeatureDefinition::Counterbore { target, .. } => Some(target.clone()),
+                | FeatureDefinition::Hole { target, .. }
+                | FeatureDefinition::Counterbore { target, .. }
+                | FeatureDefinition::Countersink { target, .. } => Some(target.clone()),
                 FeatureDefinition::Fillet { source, .. }
                 | FeatureDefinition::Chamfer { source, .. }
                 | FeatureDefinition::Shell { source, .. } => Some(source.clone()),
