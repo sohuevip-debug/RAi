@@ -449,6 +449,32 @@ mod tests {
     }
 
     #[test]
+    fn native_modeling_plan_dispatch_returns_validated_plan_without_mutating_document() {
+        let session = NativeModelingSession::new();
+        let revision = session.document.revision;
+        let response = dispatch_native_agent_tool(
+            &session,
+            NativeAgentToolRequest::ProposeNativeModelingPlan {
+                request_text: "长方体 宽=80mm 高=60mm 深=20mm".into(),
+            },
+        ).unwrap();
+        match response {
+            NativeAgentToolResponse::ModelingPlanProposal { plan, graph } => {
+                assert_eq!(plan.request.source_text, "长方体 宽=80mm 高=60mm 深=20mm");
+                assert_eq!(graph.nodes.len(), 2);
+                let json: serde_json::Value = serde_json::from_str(
+                    &NativeAgentToolResponse::ModelingPlanProposal { plan, graph }
+                        .to_provider_json().unwrap()
+                ).unwrap();
+                assert_eq!(json["requires_native_preview"], true);
+                assert_eq!(json["applied"], false);
+            }
+            other => panic!("unexpected response: {other:?}"),
+        }
+        assert_eq!(session.document.revision, revision);
+    }
+
+    #[test]
     fn agent_turn_enforces_tool_call_budget_before_dispatch() {
         let session = NativeModelingSession::new();
         let calls = (0..=MAX_NATIVE_AGENT_TOOL_CALLS_PER_TURN).map(|index| {
