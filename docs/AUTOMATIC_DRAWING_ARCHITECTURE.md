@@ -96,3 +96,18 @@ Add drawing workspace commands, editable spec/plan inspection, regeneration on m
 ## Acceptance gate
 
 A production drawing slice is complete only when a native RAi part can be recomputed by OCCT, projected with exact visible/hidden edges, dimensioned from persistent references, laid out without clipping/collision, rendered to vector output, reopened with its source revision, and audited with no silently dropped required items.
+
+
+## OCCT HLR producer integration (landed)
+
+The pinned `cadrum` dependency now exposes `Solid::hidden_line_removal`,
+backed by OCCT `HLRBRep_Algo` / `HLRBRep_HLRToShape`. A single OCCT algorithm
+pass produces three native edge sets: visible, hidden, and visible outline.
+The Rust result retains `TopoDS_Edge` handles rather than tessellating them.
+RAi's `drawing::occt::OcctHlrView` binds that computation to document ID,
+model revision, view ID, projection frame, and requested tolerance.
+
+Current boundary: this integration is a real HLR geometry producer and
+revision-bound edge result, but not yet a serialized `ProjectionResult`.
+Exact curve extraction (line/conic/NURBS) and source-topology lineage transfer
+remain the next adapter step. No mesh fallback is permitted.
