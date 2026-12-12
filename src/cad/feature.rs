@@ -151,6 +151,14 @@ pub enum FeatureDefinition {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         termination_face: Option<TopologyReference>,
     },
+    /// Shallow, larger-diameter seat cut on a planar frame.
+    Counterbore {
+        target: FeatureId,
+        plane: SketchPlane,
+        center: [f64; 2],
+        diameter: ParameterValue,
+        depth: ParameterValue,
+    },
     /// Removes material from the target solid along the inward normal of its
     /// sketch plane. GlobalXY preserves the legacy top-face (-Z) behavior.
     Pocket {
@@ -219,7 +227,7 @@ impl FeatureDefinition {
             Self::Sketch { .. } => Vec::new(),
             Self::Extrude { profile, .. } | Self::Revolve { profile, .. } =>
                 vec![profile.clone()],
-            Self::Hole { target, .. } => vec![target.clone()],
+            Self::Hole { target, .. } | Self::Counterbore { target, .. } => vec![target.clone()],
             Self::Pocket { target, profile, .. } | Self::LinearPocketPattern { target, profile, .. } | Self::CircularPocketPattern { target, profile, .. } =>
                 vec![target.clone(), profile.clone()],
             Self::Sweep { profile, path } => vec![profile.clone(), path.clone()],
@@ -260,6 +268,14 @@ impl FeatureDefinition {
                     (_, Some(_)) => Err("Only Up To Face Hole may store a termination face.".into()),
                     (_, None) => Ok(()),
                 }
+            }
+            Self::Counterbore { plane, center, diameter, depth, .. } => {
+                plane.validate()?;
+                if center.iter().any(|value| !value.is_finite()) {
+                    return Err("Counterbore center coordinates must be finite.".into());
+                }
+                diameter.validate_positive("counterbore diameter")?;
+                depth.validate_positive("counterbore depth")
             }
             Self::Pocket { target, depth, extent, termination_face, .. } => {
                 depth.validate_positive("pocket depth")?;
