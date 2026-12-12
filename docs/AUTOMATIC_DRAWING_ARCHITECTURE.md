@@ -108,10 +108,10 @@ curves at the requested tolerance before returning. The Rust result retains `Top
 RAi's `drawing::occt::OcctHlrView` binds that computation to document ID,
 model revision, view ID, projection frame, and requested tolerance.
 
-Current boundary: this integration is a real HLR geometry producer and
-revision-bound edge result, but not yet a serialized `ProjectionResult`.
-Exact curve extraction (line/conic/NURBS) and source-topology lineage transfer
-remain the next adapter step. No mesh fallback is permitted.
+At this stage the producer returns revision-bound native OCCT edges. The
+serializable `ProjectionResult` transfer is implemented below; source-topology
+lineage and semantic edge-role classification remain explicit follow-up work.
+No mesh fallback is permitted.
 
 
 ## Exact HLR curve transfer
@@ -124,7 +124,7 @@ non-rational B-spline bases. This is basis conversion, not tessellation.
 
 Projected control poles are transformed into the drawing frame while knots,
 multiplicities, degree, rational weights, periodicity, trim interval, and edge
-orientation are retained. HLR visibility is retained; outline edges are marked
+orientation are retained as an explicit `reversed` flag in the curve schema. HLR visibility is retained; outline edges are marked
 as silhouettes. Generated HLR edges currently have no proven source-topology
 lineage, so `source_edges` remains empty. Unsupported OCCT curve families
 cause an explicit conversion error; they are never silently approximated.
