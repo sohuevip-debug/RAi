@@ -1138,24 +1138,7 @@ impl NativeModelingSession {
             self.document.validate().map_err(|error| error.to_string())?;
 
             if let Some(feature_id) = topology_edits.first() {
-                let suppressed = self.document.features.get(feature_id).map(|node| node.suppressed).unwrap_or(false);
-                if !suppressed {
-                    let has_downstream_bindings = self.document.topology_reference_bindings_for_source(feature_id)
-                        .into_iter().any(|(owner, _)| owner != *feature_id);
-                    if has_downstream_bindings {
-                        let old_solid = old_topology_output.as_ref().ok_or_else(|| format!(
-                            "无法编辑拓扑特征 '{}'：存在下游拓扑引用，但缺少修改前的 OCCT 输出缓存；拒绝猜测迁移。", feature_id.0
-                        ))?;
-                        {
-                            let mut cache = self.output_cache.borrow_mut();
-                            super::evaluator::recompute_feature_output_with_cache(&self.document, feature_id, &mut cache)?;
-                        }
-                        let new_solid = self.cached_feature_solid_shallow(feature_id).ok_or_else(||
-                            format!("拓扑修改特征 '{}' 没有产生 OCCT Solid。", feature_id.0)
-                        )?;
-                        self.apply_topology_history_for_feature(feature_id, feature_id, old_solid, &new_solid)?;
-                    }
-                }
+                self.recompute_and_migrate_edited_modifier(feature_id, old_topology_output.as_ref())?;
             }
             let solids = self.rebuild_current_body_solids()?;
             self.mark_recomputed_features()?;
@@ -3475,6 +3458,34 @@ impl NativeModelingSession {
                 "Vertex references are not yet resolvable: OCCT vertex naming/history support is required.".into()
             ),
         }
+    }
+
+    /// Re-evaluate one edited topology modifier in isolation, then migrate all
+    /// downstream persistent selections through that exact OCCT Builder History.
+    /// The caller owns the surrounding document/cache transaction and rollback.
+    fn recompute_and_migrate_edited_modifier(
+        &mut self,
+        feature_id: &FeatureId,
+        old_solid: Option<&Solid>,
+    ) -> Result<(), String> {
+        let node = self.document.features.get(feature_id)
+            .ok_or_else(|| format!("拓扑修改特征 '{}' 不存在。", feature_id.0))?;
+        if node.suppressed { return Ok(()); }
+        let has_downstream_bindings = self.document.topology_reference_bindings_for_source(feature_id)
+            .into_iter().any(|(owner, _)| owner != *feature_id);
+        if !has_downstream_bindings { return Ok(()); }
+        let old_solid = old_solid.ok_or_else(|| format!(
+            "无法编辑拓扑特征 '{}'：存在下游拓扑引用，但缺少修改前的 OCCT 输出缓存；拒绝猜测迁移。", feature_id.0
+        ))?;
+        {
+            let mut cache = self.output_cache.borrow_mut();
+            super::evaluator::recompute_feature_output_with_cache(&self.document, feature_id, &mut cache)?;
+        }
+        let new_solid = self.cached_feature_solid_shallow(feature_id).ok_or_else(||
+            format!("拓扑修改特征 '{}' 没有产生 OCCT Solid。", feature_id.0)
+        )?;
+        self.apply_topology_history_for_feature(feature_id, feature_id, old_solid, &new_solid)?;
+        Ok(())
     }
 
     /// Apply an OCCT history map inside an already-open modeling transaction.
