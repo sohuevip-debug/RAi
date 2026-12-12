@@ -72,3 +72,11 @@ The AI modeling workspace now exposes the first user-facing session lifecycle co
 - Store data under the per-user application data root (`%APPDATA%/RAi/design-sessions` on Windows, with a home/temp fallback elsewhere).
 
 Approval currently authorizes the engineering requirements only. It does **not** automatically authorize geometry application, and the session is not yet marked Applied by the existing AI command executor. That final link must bind the actual native document revision and a SHA-256 calculated from the exact serialized model snapshot; do not substitute a placeholder hash.
+
+### CAD plan binding and approval gate
+
+Parsing a supported native modeling request now creates a corresponding design session automatically. Where the parsed intent provides a known envelope (rectangular/circular extrusion, pocket variants, Boolean base, or loft sections), the session records that envelope in millimetres. The session also receives explicit geometry acceptance criteria and is snapshotted automatically.
+
+The native Apply action is now gated on the active session being explicitly approved. A merely parsed or previewed plan cannot be committed through that action. Unsupported/selection-dependent intents do not receive fabricated envelope dimensions.
+
+The final applied-state binding remains intentionally incomplete: the application must still expose a stable native document identity and hash the exact serialized model snapshot before calling mark_applied. Until that exists, RAi does not manufacture a placeholder SHA-256 or claim that validation evidence is attached.
