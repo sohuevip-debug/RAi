@@ -220,8 +220,8 @@ impl FeatureDefinition {
             Revolve { angle, .. } => vec![angle],
             Pocket { depth, .. } | CircularPocketPattern { depth, .. } => vec![depth],
             Hole { diameter, depth, .. } | Counterbore { diameter, depth, .. } => vec![diameter, depth],
-            Countersink { hole_diameter, outer_diameter, included_angle, .. } =>
-                vec![hole_diameter, outer_diameter, included_angle],
+            Countersink { hole_diameter, hole_depth, outer_diameter, included_angle, .. } =>
+                vec![hole_diameter, hole_depth, outer_diameter, included_angle],
             LinearPocketPattern { depth, spacing, .. } => vec![depth, spacing],
             Fillet { radius, .. } => vec![radius],
             Chamfer { distance, .. } => vec![distance],
@@ -290,7 +290,7 @@ impl FeatureDefinition {
                 diameter.validate_positive("counterbore diameter")?;
                 depth.validate_positive("counterbore depth")
             }
-            Self::Countersink { plane, center, hole_diameter, outer_diameter, included_angle, .. } => {
+            Self::Countersink { plane, center, hole_diameter, hole_depth, outer_diameter, included_angle, .. } => {
                 plane.validate()?;
                 if center.iter().any(|value| !value.is_finite()) {
                     return Err("Countersink center coordinates must be finite.".into());
