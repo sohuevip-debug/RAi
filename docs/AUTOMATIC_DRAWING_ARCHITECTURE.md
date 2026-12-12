@@ -463,24 +463,11 @@ drawing package is required to detect deletion of trailing events. This
 mechanism remains tamper-evident rather than signer-authenticated.
 
 
-## Structured GD&T intent (semantic contract landed)
+## Structured GD&T intent and projection integration
 
-`src/drawing/gdt.rs` introduces serializable, topology-bound datum feature
-symbols and feature-control-frame intent. Datum symbols bind a unique A-Z
-datum label and view to a persistent OCCT Face or Edge reference. A feature
-control frame binds its characteristic, positive finite tolerance, tolerance
-zone, material-condition modifier, ordered primary/secondary/tertiary datum
-references, and controlled OCCT Face/Edge reference.
+`src/drawing/gdt.rs` defines serializable datum-feature and feature-control-frame intent bound to persistent OCCT Face/Edge references. `DrawingSpec::validate_for_model_with_gdt` validates these objects against declared views, model identity/revision, and drawing-wide identifier uniqueness.
 
-The validator rejects duplicate IDs/labels, missing views, invalid topology
-references, unresolved or repeated datum labels, more than three datum
-references, and unsupported tolerance-zone/characteristic combinations.
-`DrawingSpec::validate_for_model_with_gdt` now runs this validation against the drawing's declared view IDs and combines its findings with ordinary model/revision validation. This remains a semantic authoring and validation layer only: it does not claim
-that OCCT has verified datum geometry, nor that GD&T symbols are laid out or
-rendered in SVG/PDF/DXF. The next integration step is to add GDT intent to
-DrawingSpec/DrawingPlan, resolve datum suitability through OCCT, and include
-frames/leaders in the shared annotation layout and renderer audit.
-
+The additive `gdt_layout` stage now resolves these intents only when supplied exact OCCT-projected sheet-space attachments. It plans datum symbols and segmented feature-control frames, audits their placement, and renders them through the GD&T-aware SVG export path described below. This is not yet full ISO 1101 / ASME Y14.5 conformance, and geometry-specific datum suitability still requires OCCT validation.
 
 ## GD&T projection layout and SVG export
 
