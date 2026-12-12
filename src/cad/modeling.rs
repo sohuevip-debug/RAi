@@ -438,9 +438,17 @@ impl NativeModelingSession {
         let history_edits: Vec<_> = changes.iter().filter_map(|(feature_id, _, _)| {
             self.document.topology_reference_bindings_for_source(feature_id)
                 .into_iter().any(|(owner, _)| owner != *feature_id).then_some(feature_id.clone())
-        }).collect();
-        if history_edits.len() > 1 || (!history_edits.is_empty() && changes.len() > 1) {
-            return Err("一个参数批量事务只能修改一个带下游拓扑引用的特征；请拆分操作，确保每次迁移对应唯一的 OCCT Builder History。".into());
+        }).collect::<BTreeSet<_>>().into_iter().collect();
+        if history_edits.len() > 1 {
+            return Err("一个参数批量事务暂只接受一个拓扑历史根；多个独立历史根需要分别提交，避免混合 OCCT Builder History。".into());
+        }
+        if let Some(root) = history_edits.first() {
+            if changes.iter().any(|(changed, _, _)| changed != root && self.feature_depends_on(root, changed)) {
+                return Err(format!(
+                    "批量事务同时修改了拓扑历史根 '{}' 的上游输入；旧/新 Builder History 不再共享同一输入 TShape，必须分开提交。",
+                    root.0
+                ));
+            }
         }
         let old_feature_output = history_edits.first()
             .and_then(|feature_id| self.cached_feature_solid_shallow(feature_id));
@@ -1159,9 +1167,17 @@ impl NativeModelingSession {
         let history_edits: Vec<_> = changes.iter().filter_map(|(id, _)| {
             self.document.topology_reference_bindings_for_source(id)
                 .into_iter().any(|(owner, _)| owner != *id).then_some(id.clone())
-        }).collect();
-        if history_edits.len() > 1 || (!history_edits.is_empty() && changes.len() > 1) {
-            return Err("一个特征定义事务只能编辑一个带下游拓扑引用的特征；请拆分批量操作，确保每次迁移对应唯一的 OCCT Builder History。".into());
+        }).collect::<BTreeSet<_>>().into_iter().collect();
+        if history_edits.len() > 1 {
+            return Err("一个特征定义事务暂只接受一个拓扑历史根；多个独立历史根需要分别提交，避免混合 OCCT Builder History。".into());
+        }
+        if let Some(root) = history_edits.first() {
+            if changes.iter().any(|(changed, _)| changed != root && self.feature_depends_on(root, changed)) {
+                return Err(format!(
+                    "特征定义事务同时修改了拓扑历史根 '{}' 的上游输入；旧/新 Builder History 不再共享同一输入 TShape，必须分开提交。",
+                    root.0
+                ));
+            }
         }
         let old_feature_output = history_edits.first()
             .and_then(|feature_id| self.cached_feature_solid_shallow(feature_id));
@@ -3540,6 +3556,31 @@ impl NativeModelingSession {
             node.last_error = None;
         }
         Ok(())
+    }
+
+    /// Return true when a feature transitively consumes a candidate dependency.
+    /// Reject batches that change a history root's input TShapes while trying to
+    /// compose the root's old and new OCCT Builder History.
+    fn feature_depends_on(
+        &self,
+        feature_id: &FeatureId,
+        possible_dependency: &FeatureId,
+    ) -> bool {
+        let mut pending = self.document.features.get(feature_id)
+            .map(|node| node.definition.dependencies())
+            .unwrap_or_default();
+        let mut visited = BTreeSet::new();
+        while let Some(dependency) = pending.pop() {
+            if &dependency == possible_dependency {
+                return true;
+            }
+            if visited.insert(dependency.clone()) {
+                if let Some(node) = self.document.features.get(&dependency) {
+                    pending.extend(node.definition.dependencies());
+                }
+            }
+        }
+        false
     }
 
     /// Recompute topology-sensitive descendants in native dependency order.
