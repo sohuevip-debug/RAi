@@ -48,6 +48,65 @@ pub enum NativeAgentToolResponse {
     Validation(NativeValidationReport),
 }
 
+/// Parse an untrusted provider tool-call payload into the closed typed request set.
+/// This is the enforcement layer; JSON Schema advertised to providers is advisory only.
+pub fn parse_native_agent_tool_call(
+    name: &str,
+    arguments_json: &str,
+) -> Result<NativeAgentToolRequest, String> {
+    let value: serde_json::Value = serde_json::from_str(arguments_json)
+        .map_err(|error| format!("工具参数不是有效 JSON：{error}"))?;
+    let object = value.as_object()
+        .ok_or_else(|| "工具参数根节点必须是 JSON object。".to_string())?;
+    match name {
+        "inspect_native_model" | "validate_native_document" => {
+            if !object.is_empty() {
+                return Err(format!("工具 '{}' 不接受任何参数。", name));
+            }
+            if name == "inspect_native_model" {
+                Ok(NativeAgentToolRequest::InspectNativeModel)
+            } else {
+                Ok(NativeAgentToolRequest::ValidateNativeDocument)
+            }
+        }
+        "propose_feature_parameter_batch" => {
+            if object.len() != 1 || !object.contains_key("changes") {
+                return Err("批量修改工具只接受 changes 字段。".into());
+            }
+            let items = object["changes"].as_array()
+                .ok_or_else(|| "changes 必须是数组。".to_string())?;
+            if items.is_empty() {
+                return Err("changes 至少需要一项修改。".into());
+            }
+            let mut changes = Vec::with_capacity(items.len());
+            for (index, item) in items.iter().enumerate() {
+                let entry = item.as_object()
+                    .ok_or_else(|| format!("changes[{}] 必须是 object。", index))?;
+                if entry.len() != 3
+                    || !entry.contains_key("feature_id")
+                    || !entry.contains_key("field")
+                    || !entry.contains_key("expression") {
+                    return Err(format!("changes[{}] 只接受 feature_id、field、expression。", index));
+                }
+                let feature_id = entry["feature_id"].as_str()
+                    .filter(|value| !value.trim().is_empty())
+                    .ok_or_else(|| format!("changes[{}].feature_id 必须是非空字符串。", index))?;
+                let field = entry["field"].as_str()
+                    .ok_or_else(|| format!("changes[{}].field 必须是字符串。", index))?;
+                if !matches!(field, "distance" | "angle" | "depth" | "spacing" | "radius" | "thickness") {
+                    return Err(format!("changes[{}].field '{}' 不在允许列表中。", index, field));
+                }
+                let expression = entry["expression"].as_str()
+                    .filter(|value| !value.trim().is_empty())
+                    .ok_or_else(|| format!("changes[{}].expression 必须是非空字符串。", index))?;
+                changes.push((feature_id.to_string(), field.to_string(), expression.to_string()));
+            }
+            Ok(NativeAgentToolRequest::ProposeFeatureParameterBatch { changes })
+        }
+        _ => Err(format!("未知原生 CAD Agent 工具：'{}'。", name)),
+    }
+}
+
 pub fn dispatch_native_agent_tool(
     session: &NativeModelingSession,
     request: NativeAgentToolRequest,
