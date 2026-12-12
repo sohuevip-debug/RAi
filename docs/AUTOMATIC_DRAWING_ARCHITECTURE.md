@@ -53,6 +53,29 @@ The user-specified [Draftwright repository](https://github.com/sohuevip-debug/dr
 
 This is the document/contract foundation, not a claim that automatic projection or PDF/DXF output is already implemented.
 
+## Exact projection interchange contract (landed)
+
+`src/drawing/projection.rs` defines the typed boundary between OCCT HLR/section
+computation and RAi drawing planning:
+
+- A right-handed orthonormal projection frame with explicit world origin, right,
+  up, and view direction; orthographic point projection preserves model units.
+- Exact line, circle, circular arc, ellipse, and rational/non-rational NURBS
+  payloads. NURBS control points, weights, knots, multiplicities, degree, and
+  parameter range are retained rather than flattened to polylines.
+- Independent visibility and semantic-role classifications (visible/hidden/
+  section and silhouette/sharp edge/seam/iso-line/section boundary).
+- Model document ID, model revision, view ID, and geometric tolerance on every
+  projection result; validation rejects stale results, invalid bases, duplicate
+  curve IDs, non-finite/degenerate geometry, and malformed NURBS payloads.
+- Optional source-edge lineage supports one-to-many/many-to-one HLR provenance;
+  consumers must report missing lineage when traceability is a release
+  requirement.
+
+This is the consumer-side contract and validation gate. It does **not** claim
+that cadrum currently produces HLR results; the OCCT HLR producer remains D1
+work and must populate this contract without a mesh fallback.
+
 ## Delivery sequence
 
 ### D1 — OCCT projection adapter
