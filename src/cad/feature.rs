@@ -555,4 +555,28 @@ mod tests {
         let restored: FeatureDefinition = serde_json::from_str(&json).unwrap();
         assert_eq!(restored, definition);
     }
+    #[test]
+    fn counterbore_definition_validates_plane_dimensions_and_finite_center() {
+        let valid = FeatureDefinition::Counterbore {
+            target: FeatureId::new("hole-feature"),
+            plane: SketchPlane::GlobalXy,
+            center: [4.0, 5.0],
+            diameter: ParameterValue::Scalar { value: 10.0, unit: ParameterUnit::Millimeter },
+            depth: ParameterValue::Scalar { value: 2.0, unit: ParameterUnit::Millimeter },
+        };
+        assert!(valid.validate().is_ok());
+        assert!(FeatureDefinition::Counterbore {
+            center: [f64::NAN, 0.0], ..valid.clone()
+        }.validate().is_err());
+        assert!(FeatureDefinition::Counterbore {
+            diameter: ParameterValue::Scalar { value: 0.0, unit: ParameterUnit::Millimeter },
+            ..valid.clone()
+        }.validate().is_err());
+        assert!(FeatureDefinition::Counterbore {
+            depth: ParameterValue::Scalar { value: -1.0, unit: ParameterUnit::Millimeter },
+            ..valid
+        }.validate().is_err());
+    }
+
+
 }
