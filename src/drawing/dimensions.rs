@@ -325,8 +325,8 @@ mod tests {
     #[test]
     fn resolves_linear_dimension_from_unique_occt_vertex_references() {
         use crate::cad::{
-            capture_vertex_reference, BodyId, CadLengthUnit, FeatureDefinition, FeatureNode,
-            ParameterUnit, ParameterValue, FeatureState,
+            capture_vertex_reference, BodyId, CadLengthUnit, FeatureDefinition,
+            ParameterUnit, ParameterValue,
         };
         use super::super::projection::{Curve2, CurveRole, CurveVisibility, ProjectedCurve, ProjectionFrame};
         use super::super::{DrawingStandard, DrawingUnits, SheetPolicy, TitleBlock, ViewIntent, ViewKind};
