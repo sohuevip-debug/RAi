@@ -7978,4 +7978,40 @@ mod tests {
         assert!((restored.volume() - before.volume()).abs() < 1.0e-6);
     }
 
+
+    #[test]
+    fn undo_and_redo_keep_the_rebuilt_feature_cache_in_the_live_session() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 10.0, depth: 8.0,
+        }).unwrap();
+
+        session.rename_feature(&FeatureId::new(EXTRUDE_ID), "Renamed Extrusion").unwrap();
+
+        let undone = session.undo().unwrap().unwrap();
+        assert!(undone.is_valid());
+        let undo_stats = session.recompute_cache_stats();
+        assert_eq!(undo_stats.retained_outputs, 2);
+        assert_eq!(undo_stats.misses, 2);
+        assert_eq!(undo_stats.hits, 0);
+
+        // The next read must reuse the exact cache built during undo.
+        session.current_solid().unwrap();
+        let warm_undo_stats = session.recompute_cache_stats();
+        assert_eq!(warm_undo_stats.hits, 2);
+        assert_eq!(warm_undo_stats.misses, 0);
+
+        let redone = session.redo().unwrap().unwrap();
+        assert!(redone.is_valid());
+        let redo_stats = session.recompute_cache_stats();
+        assert_eq!(redo_stats.retained_outputs, 2);
+        assert_eq!(redo_stats.misses, 2);
+        assert_eq!(redo_stats.hits, 0);
+
+        session.current_solid().unwrap();
+        let warm_redo_stats = session.recompute_cache_stats();
+        assert_eq!(warm_redo_stats.hits, 2);
+        assert_eq!(warm_redo_stats.misses, 0);
+    }
+
 }
