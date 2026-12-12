@@ -260,6 +260,56 @@ impl FeatureDefinition {
         }
     }
 
+    /// Atomically rebind persistent topology selections after an OCCT history transfer.
+    /// Every reference sourced from `source_feature` must have one explicit replacement;
+    /// missing, wrong-kind, or foreign replacements reject the whole feature edit.
+    pub fn remap_topology_references(
+        &mut self,
+        source_feature: &FeatureId,
+        result_feature: &FeatureId,
+        replacements: &std::collections::BTreeMap<String, TopologyReference>,
+    ) -> Result<usize, String> {
+        fn remap_one(
+            reference: &mut TopologyReference,
+            source_feature: &FeatureId,
+            result_feature: &FeatureId,
+            replacements: &std::collections::BTreeMap<String, TopologyReference>,
+        ) -> Result<bool, String> {
+            if &reference.source_feature != source_feature { return Ok(false); }
+            let replacement = replacements.get(&reference.persistent_name)
+                .ok_or_else(|| format!("OCCT topology history has no unique replacement for '{}'", reference.persistent_name))?;
+            if replacement.source_feature != *result_feature
+                || replacement.kind != reference.kind
+                || replacement.persistent_name.trim().is_empty()
+            {
+                return Err("OCCT topology replacement has a foreign feature, wrong kind, or empty persistent name.".into());
+            }
+            *reference = replacement.clone();
+            Ok(true)
+        }
+
+        let mut candidate = self.clone();
+        let mut changed = 0usize;
+        let mut apply = |reference: &mut TopologyReference| -> Result<(), String> {
+            changed += usize::from(remap_one(reference, source_feature, result_feature, replacements)?);
+            Ok(())
+        };
+        match &mut candidate {
+            Self::Hole { termination_face: Some(face), .. }
+            | Self::Pocket { termination_face: Some(face), .. } => apply(face)?,
+            Self::Fillet { edges, .. } | Self::Chamfer { edges, .. } => {
+                for edge in edges { apply(edge)?; }
+            }
+            Self::Shell { faces, .. } => {
+                for face in faces { apply(face)?; }
+            }
+            _ => {}
+        }
+        candidate.validate()?;
+        *self = candidate;
+        Ok(changed)
+    }
+
     pub fn dependencies(&self) -> Vec<FeatureId> {
         match self {
             Self::Sketch { .. } => Vec::new(),
