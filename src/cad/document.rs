@@ -818,6 +818,89 @@ mod tests {
     }
 
     #[test]
+    fn recompute_plan_keeps_suppressed_solid_modifier_as_pass_through_node() {
+        let mut document = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
+        let body = add_body(&mut document, "body-a", "pocket-downstream");
+        document.features.insert(FeatureId::new("base-sketch"), sketch_node("base-sketch", &body));
+        document.features.insert(FeatureId::new("profile-a"), sketch_node("profile-a", &body));
+        document.features.insert(FeatureId::new("profile-b"), sketch_node("profile-b", &body));
+        document.features.insert(FeatureId::new("extrude-a"), extrude_node("extrude-a", &body, "base-sketch"));
+        let mut suppressed = FeatureNode {
+            id: FeatureId::new("pocket-suppressed"),
+            body: body.clone(),
+            name: "Suppressed Pocket".into(),
+            definition: FeatureDefinition::Pocket {
+                target: FeatureId::new("extrude-a"),
+                profile: FeatureId::new("profile-a"),
+                depth: ParameterValue::Scalar { value: 2.0, unit: ParameterUnit::Millimeter },
+                extent: super::feature::PocketExtent::Blind,
+                termination_face: None,
+            },
+            suppressed: true,
+            state: FeatureState::Suppressed,
+            last_error: None,
+        };
+        suppressed.suppressed = true;
+        document.features.insert(suppressed.id.clone(), suppressed);
+        document.features.insert(FeatureId::new("pocket-downstream"), FeatureNode {
+            id: FeatureId::new("pocket-downstream"),
+            body,
+            name: "Downstream Pocket".into(),
+            definition: FeatureDefinition::Pocket {
+                target: FeatureId::new("pocket-suppressed"),
+                profile: FeatureId::new("profile-b"),
+                depth: ParameterValue::Scalar { value: 1.0, unit: ParameterUnit::Millimeter },
+                extent: super::feature::PocketExtent::Blind,
+                termination_face: None,
+            },
+            suppressed: false,
+            state: FeatureState::UpToDate,
+            last_error: None,
+        });
+
+        let plan = document.recompute_plan().unwrap();
+        assert_eq!(plan.ordered_features, vec![
+            FeatureId::new("base-sketch"),
+            FeatureId::new("extrude-a"),
+            FeatureId::new("pocket-suppressed"),
+            FeatureId::new("pocket-downstream"),
+            FeatureId::new("profile-a"),
+            FeatureId::new("profile-b"),
+        ].into_iter().collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>());
+        assert_eq!(plan.skipped_suppressed, vec![FeatureId::new("pocket-suppressed")]);
+    }
+
+    #[test]
+    fn recompute_plan_rejects_suppressed_feature_without_solid_predecessor() {
+        let mut document = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
+        let body = add_body(&mut document, "body-a", "pocket-a");
+        document.features.insert(FeatureId::new("base-sketch"), sketch_node("base-sketch", &body));
+        document.features.insert(FeatureId::new("profile"), sketch_node("profile", &body));
+        let mut extrude = extrude_node("extrude-a", &body, "base-sketch");
+        extrude.suppressed = true;
+        extrude.state = FeatureState::Suppressed;
+        document.features.insert(extrude.id.clone(), extrude);
+        document.features.insert(FeatureId::new("pocket-a"), FeatureNode {
+            id: FeatureId::new("pocket-a"),
+            body,
+            name: "Pocket".into(),
+            definition: FeatureDefinition::Pocket {
+                target: FeatureId::new("extrude-a"),
+                profile: FeatureId::new("profile"),
+                depth: ParameterValue::Scalar { value: 2.0, unit: ParameterUnit::Millimeter },
+                extent: super::feature::PocketExtent::Blind,
+                termination_face: None,
+            },
+            suppressed: false,
+            state: FeatureState::UpToDate,
+            last_error: None,
+        });
+
+        let error = document.recompute_plan().unwrap_err();
+        assert_eq!(error.code, "FEATURE_CANNOT_BE_SUPPRESSED");
+    }
+
+    #[test]
     fn recompute_scope_rejects_missing_changed_feature() {
         let document = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
         let error = document.recompute_scope_from(&FeatureId::new("missing")).unwrap_err();
