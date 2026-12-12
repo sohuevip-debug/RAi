@@ -744,4 +744,46 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn topology_reference_rebinding_is_atomic_and_feature_scoped() {
+        let source = FeatureId::new("base");
+        let result = FeatureId::new("fillet");
+        let old_a = TopologyReference {
+            source_feature: source.clone(), kind: TopologyReferenceKind::Edge,
+            persistent_name: "rai-edge-v2:a".into(),
+        };
+        let old_b = TopologyReference { persistent_name: "rai-edge-v2:b".into(), ..old_a.clone() };
+        let mut definition = FeatureDefinition::Chamfer {
+            source: source.clone(),
+            distance: ParameterValue::Scalar { value: 1.0, unit: ParameterUnit::Millimeter },
+            edges: vec![old_a.clone(), old_b.clone()],
+        };
+        let partial = std::collections::BTreeMap::from([(
+            old_a.persistent_name.clone(), TopologyReference {
+                source_feature: result.clone(), kind: TopologyReferenceKind::Edge,
+                persistent_name: "rai-edge-v2:new-a".into(),
+            },
+        )]);
+        let original = definition.clone();
+        assert!(definition.remap_topology_references(&source, &result, &partial).is_err());
+        assert_eq!(definition, original, "a partial history transfer must not mutate the feature");
+
+        let complete = std::collections::BTreeMap::from([
+            (old_a.persistent_name.clone(), TopologyReference {
+                source_feature: result.clone(), kind: TopologyReferenceKind::Edge,
+                persistent_name: "rai-edge-v2:new-a".into(),
+            }),
+            (old_b.persistent_name.clone(), TopologyReference {
+                source_feature: result.clone(), kind: TopologyReferenceKind::Edge,
+                persistent_name: "rai-edge-v2:new-b".into(),
+            }),
+        ]);
+        assert_eq!(definition.remap_topology_references(&source, &result, &complete).unwrap(), 2);
+        assert!(matches!(&definition, FeatureDefinition::Chamfer { edges, .. }
+            if edges.iter().all(|edge| edge.source_feature == result)
+                && edges.iter().any(|edge| edge.persistent_name == "rai-edge-v2:new-a")
+                && edges.iter().any(|edge| edge.persistent_name == "rai-edge-v2:new-b")));
+    }
+
 }
