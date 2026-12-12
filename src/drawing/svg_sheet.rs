@@ -153,14 +153,14 @@ pub fn write_sheet_svg(
 #[cfg(test)]
 mod tests{
     use super::*;
-    use crate::drawing::{plan_projection_layout,DrawingStandard,DrawingUnits,SheetPolicy,TitleBlock,ViewIntent,ViewKind};
+    use crate::drawing::{plan_projection_layout,DrawingStandard,DrawingUnits,DrawingNote,NoteKind,SheetPolicy,TitleBlock,ViewIntent,ViewKind};
     use crate::drawing::projection::{CurveRole,Point3,ProjectionFrame};
     fn fixture()->(DrawingSpec,DrawingPlan,Vec<ProjectionResult>){
         let spec=DrawingSpec{schema_version:1,id:"sheet-svg".into(),model_document_id:"part".into(),model_revision:9,
-            standard:super::super::super::DrawingStandard::Iso,units:DrawingUnits::Millimeter,sheet:SheetPolicy::default(),
+            standard:DrawingStandard::Iso,units:DrawingUnits::Millimeter,sheet:SheetPolicy::default(),
             title_block:TitleBlock{drawing_number:"P-009".into(),title:"Test bracket".into(),revision:"A".into(),material:"S355".into(),..TitleBlock::default()},
             views:vec![ViewIntent{id:"front".into(),kind:ViewKind::Front,scale:None},ViewIntent{id:"top".into(),kind:ViewKind::Top,scale:None}],
-            dimensions:Vec::new(),notes:vec![super::super::DrawingNote{id:"N1".into(),text:"Deburr edges".into(),kind:super::super::NoteKind::Manufacturing,view_id:None}]};
+            dimensions:Vec::new(),notes:vec![DrawingNote{id:"N1".into(),text:"Deburr edges".into(),kind:NoteKind::Manufacturing,view_id:None}]};
         let projections=spec.views.iter().map(|v|ProjectionResult{schema_version:1,model_document_id:"part".into(),model_revision:9,view_id:v.id.clone(),
             frame:ProjectionFrame{origin:Point3{x:0.0,y:0.0,z:0.0},right:Point3{x:1.0,y:0.0,z:0.0},up:Point3{x:0.0,y:1.0,z:0.0},direction:Point3{x:0.0,y:0.0,z:1.0}},
             tolerance:1e-6,curves:vec![ProjectedCurve{id:format!("{}-edge",v.id),visibility:CurveVisibility::Visible,role:CurveRole::SharpEdge,
