@@ -86,25 +86,15 @@ impl OcctHlrView {
                     return Err(format!("{prefix} HLR edge {index} returned an incomplete exact curve basis"));
                 }
 
-                let mut poles = basis.control_points.iter().map(|point| {
+                let poles = basis.control_points.iter().map(|point| {
                     frame.project(Point3 { x: point.x, y: point.y, z: point.z })
                         .map_err(str::to_owned)
                 }).collect::<Result<Vec<Point2>, String>>()?;
-                let mut weights = basis.weights;
-                let mut knots = basis.knots;
-                let mut multiplicities = basis.multiplicities;
-                let (mut first, mut last) = (basis.first, basis.last);
-
-                // Preserve the topological edge orientation in the serialized
-                // basis by reversing its control net and parameter domain.
-                if basis.reversed {
-                    let domain_sum = knots[0] + knots[knots.len() - 1];
-                    poles.reverse();
-                    weights.reverse();
-                    knots = knots.into_iter().rev().map(|knot| domain_sum - knot).collect();
-                    multiplicities.reverse();
-                    (first, last) = (domain_sum - last, domain_sum - first);
-                }
+                let weights = basis.weights;
+                let knots = basis.knots;
+                let multiplicities = basis.multiplicities;
+                let (first, last) = (basis.first, basis.last);
+                let reversed = basis.reversed;
 
                 let multiplicities = multiplicities.into_iter().map(|value| {
                     u32::try_from(value).map_err(|_| format!("{prefix} HLR edge {index} has invalid knot multiplicity"))
@@ -114,6 +104,7 @@ impl OcctHlrView {
                     degree: basis.degree,
                     rational: !weights.is_empty(),
                     periodic: basis.periodic,
+                    reversed,
                     first,
                     last,
                     poles,
