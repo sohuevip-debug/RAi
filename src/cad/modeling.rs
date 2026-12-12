@@ -7157,6 +7157,27 @@ mod tests {
         let redone = session.redo().unwrap().unwrap();
         assert!((redone.volume() - original.volume()).abs() < 1.0e-5);
 
+        // The full-definition batch uses the same connected-chain migration path.
+        let mut pocket_definition = session.document.features[&FeatureId::new(POCKET_ID)].definition.clone();
+        if let FeatureDefinition::Pocket { depth, .. } = &mut pocket_definition {
+            *depth = ParameterValue::Expression("8mm".into());
+        } else {
+            panic!("expected Pocket definition");
+        }
+        let mut chamfer_definition = session.document.features[&FeatureId::new(CHAMFER_ID)].definition.clone();
+        if let FeatureDefinition::Chamfer { distance, .. } = &mut chamfer_definition {
+            *distance = ParameterValue::Expression("0.5mm".into());
+        } else {
+            panic!("expected Chamfer definition");
+        }
+        let definition_batch = session.edit_feature_definitions_all_bodies(vec![
+            (FeatureId::new(POCKET_ID), pocket_definition),
+            (FeatureId::new(CHAMFER_ID), chamfer_definition),
+        ]).unwrap();
+        let definition_solid = definition_batch.get(&BodyId::new(BODY_ID)).unwrap();
+        assert!(definition_solid.is_valid());
+        assert!((definition_solid.volume() - original.volume()).abs() < 1.0e-5);
+
         // Changing the Pocket's upstream Extrude input in the same transaction
         // would invalidate the common Builder input lineage and must be rejected.
         let accepted = session.document.clone();
