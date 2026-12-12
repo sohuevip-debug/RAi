@@ -9,7 +9,7 @@ use super::{
 use crate::cad::{CadDocument, FeatureState};
 use super::projection::{Point2, Point3, ProjectionResult};
 use crate::cad::{
-    resolve_vertex_reference, FeatureOutputCache, FeatureId, TopologyReferenceKind,
+    resolve_face_reference, resolve_vertex_reference, FeatureOutputCache, FeatureId, TopologyReferenceKind,
 };
 use std::collections::BTreeMap;
 
@@ -76,6 +76,60 @@ fn outward_anchor(a: [f64;2], b: [f64;2], view: &super::PlannedView) -> [f64;2] 
     let dp=(plus[0]-center[0]).powi(2)+(plus[1]-center[1]).powi(2);
     let dm=(minus[0]-center[0]).powi(2)+(minus[1]-center[1]).powi(2);
     if dp>=dm { plus } else { minus }
+}
+
+
+/// Resolve radius/diameter witnesses from an exact OCCT elementary surface.
+/// Cylinders are dimensionable as circles only in an end-on view; spheres are
+/// view-independent. No projected mesh or inferred circle fitting is involved.
+fn analytic_face_measurement(
+    surface: cadrum::Surface,
+    kind: DimensionKind,
+    view_direction: cadrum::DVec3,
+    view_right: cadrum::DVec3,
+) -> Result<(f64, [cadrum::DVec3; 2], &'static str, Option<&'static str>), String> {
+    let radius = match surface.kind {
+        cadrum::SurfaceKind::Cylinder { radius } | cadrum::SurfaceKind::Sphere { radius } => radius,
+        cadrum::SurfaceKind::Cone { .. } => return Err("conical faces do not define a constant-radius circle for this dimension".into()),
+        cadrum::SurfaceKind::Torus { .. } => return Err("torus faces require a major/minor-radius selector".into()),
+        cadrum::SurfaceKind::Plane => return Err("planar faces do not carry a radius".into()),
+    };
+    if !radius.is_finite() || radius <= 1.0e-12 || !surface.origin.is_finite() {
+        return Err("OCCT analytic surface returned an invalid center or radius".into());
+    }
+    let view = view_direction.normalize_or_zero();
+    let right = view_right.normalize_or_zero();
+    if view.length_squared() < 0.99 || right.length_squared() < 0.99 {
+        return Err("projection frame direction is degenerate".into());
+    }
+    let radial = match surface.kind {
+        cadrum::SurfaceKind::Cylinder { .. } => {
+            let axis = surface.axis_z.normalize_or_zero();
+            if axis.length_squared() < 0.99 || axis.dot(view).abs() < 1.0 - 1.0e-6 {
+                return Err("cylindrical radius/diameter requires an end-on view aligned with the cylinder axis".into());
+            }
+            surface.axis_x.normalize_or_zero()
+        }
+        cadrum::SurfaceKind::Sphere { .. } => right,
+        _ => unreachable!(),
+    };
+    if radial.length_squared() < 0.99 || radial.dot(view).abs() > 1.0e-6 {
+        return Err("OCCT surface radial direction is not visible in the selected projection".into());
+    }
+    let offset = radial * radius;
+    let witnesses = match kind {
+        DimensionKind::Radius => [surface.origin, surface.origin + offset],
+        DimensionKind::Diameter => [surface.origin - offset, surface.origin + offset],
+        _ => return Err("analytic face measurement only supports radius and diameter".into()),
+    };
+    let value = if kind == DimensionKind::Diameter { radius * 2.0 } else { radius };
+    let basis = match surface.kind {
+        cadrum::SurfaceKind::Cylinder { .. } => "OCCT cylindrical face analytic radius; end-on projection",
+        cadrum::SurfaceKind::Sphere { .. } => "OCCT spherical face analytic radius",
+        _ => unreachable!(),
+    };
+    let prefix = if kind == DimensionKind::Diameter { Some("⌀") } else { Some("R") };
+    Ok((value, witnesses, basis, prefix))
 }
 
 fn label_rect(anchor: [f64;2], text: &str) -> [f64;4] {
@@ -233,73 +287,81 @@ fn plan_projection_layout_with_lookup<'a>(
             continue;
         };
 
-        let resolved = intent.references.iter().map(|reference| {
-            if reference.kind != TopologyReferenceKind::Vertex {
-                return Err("this dimension implementation currently requires vertex topology references".to_owned());
-            }
-            let feature = document.features.get(&reference.source_feature)
-                .ok_or_else(|| format!("source feature '{}' does not exist in the live native document", reference.source_feature.0))?;
-            if feature.suppressed || feature.state != FeatureState::UpToDate {
-                return Err(format!("source feature '{}' is suppressed or not recomputed for the current revision", reference.source_feature.0));
-            }
-            let solid = get_solid(&reference.source_feature)
-                .ok_or_else(|| format!("source feature '{}' has no current OCCT solid output", reference.source_feature.0))?;
-            resolve_vertex_reference(&reference.source_feature, solid, reference)
-                .map(|vertex| vertex.point())
-                .map_err(|error| error.to_string())
-        }).collect::<Result<Vec<_>,_>>();
-
-        let points = match resolved {
-            Ok(points) => points,
+        let direction = cadrum::DVec3::new(
+            projection.frame.direction.x, projection.frame.direction.y, projection.frame.direction.z,
+        );
+        let right = cadrum::DVec3::new(
+            projection.frame.right.x, projection.frame.right.y, projection.frame.right.z,
+        );
+        let resolved: Result<(f64, [cadrum::DVec3; 2], &'static str, Option<&'static str>), String> =
+            match intent.kind {
+                DimensionKind::Radius | DimensionKind::Diameter => {
+                    if intent.references.len() != 1 || intent.references[0].kind != TopologyReferenceKind::Face {
+                        Err("Radius/diameter dimension requires exactly one persistent OCCT face reference.".into())
+                    } else {
+                        let reference = &intent.references[0];
+                        let feature = document.features.get(&reference.source_feature)
+                            .ok_or_else(|| format!("source feature '{}' does not exist in the live native document", reference.source_feature.0));
+                        match feature {
+                            Err(error) => Err(error),
+                            Ok(feature) if feature.suppressed || feature.state != FeatureState::UpToDate =>
+                                Err(format!("source feature '{}' is suppressed or not recomputed for the current revision", reference.source_feature.0)),
+                            Ok(_) => match get_solid(&reference.source_feature) {
+                                None => Err(format!("source feature '{}' has no current OCCT solid output", reference.source_feature.0)),
+                                Some(solid) => match resolve_face_reference(&reference.source_feature, solid, reference) {
+                                    Err(error) => Err(error.to_string()),
+                                    Ok(face) => match face.surface() {
+                                        None => Err("OCCT face is not an exposed elementary analytic surface".into()),
+                                        Some(surface) => analytic_face_measurement(surface, intent.kind, direction, right),
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                DimensionKind::Linear | DimensionKind::Coordinate => {
+                    let points = intent.references.iter().map(|reference| {
+                        if reference.kind != TopologyReferenceKind::Vertex {
+                            return Err("linear/coordinate dimensions require vertex topology references".to_owned());
+                        }
+                        let feature = document.features.get(&reference.source_feature)
+                            .ok_or_else(|| format!("source feature '{}' does not exist in the live native document", reference.source_feature.0))?;
+                        if feature.suppressed || feature.state != FeatureState::UpToDate {
+                            return Err(format!("source feature '{}' is suppressed or not recomputed for the current revision", reference.source_feature.0));
+                        }
+                        let solid = get_solid(&reference.source_feature)
+                            .ok_or_else(|| format!("source feature '{}' has no current OCCT solid output", reference.source_feature.0))?;
+                        resolve_vertex_reference(&reference.source_feature, solid, reference)
+                            .map(|vertex| vertex.point()).map_err(|error| error.to_string())
+                    }).collect::<Result<Vec<_>,_>>()?;
+                    match intent.kind {
+                        DimensionKind::Linear if points.len() == 2 => {
+                            let delta = points[1] - points[0];
+                            let depth_delta = delta.dot(direction);
+                            if !depth_delta.is_finite() || depth_delta.abs() > projection.tolerance {
+                                Err("Linear dimension vertices do not lie in the selected view plane; choose a compatible view.".into())
+                            } else {
+                                Ok((delta.length(), [points[0], points[1]], "OCCT unique vertex references; exact in-plane 3D distance", None))
+                            }
+                        }
+                        DimensionKind::Coordinate if points.len() == 1 => {
+                            let local = projection.frame.project(Point3 { x: points[0].x, y: points[0].y, z: points[0].z })
+                                .map_err(str::to_owned)?;
+                            let p0 = cadrum::DVec3::new(projection.frame.origin.x, projection.frame.origin.y, projection.frame.origin.z);
+                            let p1 = p0 + right * local.x;
+                            Ok((local.x, [p0, p1], "OCCT unique vertex reference; signed ordinate along view horizontal axis", None))
+                        }
+                        DimensionKind::Linear => Err("Linear dimension requires exactly two vertex references.".into()),
+                        DimensionKind::Coordinate => Err("Coordinate dimension requires exactly one vertex reference.".into()),
+                        _ => unreachable!(),
+                    }
+                }
+                _ => Err(format!("{:?} dimension still requires additional exact OCCT topology evidence.", intent.kind)),
+            };
+        let (value_mm, witness_model, basis, analytic_prefix) = match resolved {
+            Ok(value) => value,
             Err(message) => {
                 plan.problems.push(issue(DrawingProblemCode::UnresolvedTopologyReference, &intent.id, message));
-                continue;
-            }
-        };
-
-        let (value_mm, witness_model, basis) = match intent.kind {
-            DimensionKind::Linear if points.len() == 2 => {
-                let delta = points[1] - points[0];
-                let direction = cadrum::DVec3::new(
-                    projection.frame.direction.x, projection.frame.direction.y, projection.frame.direction.z,
-                );
-                let depth_delta = delta.dot(direction);
-                if !depth_delta.is_finite() || depth_delta.abs() > projection.tolerance {
-                    plan.problems.push(issue(DrawingProblemCode::UnsupportedProjection, &intent.id,
-                        "Linear dimension vertices do not lie in the selected view plane; choose a compatible view."));
-                    continue;
-                }
-                let value = delta.length();
-                (value, [points[0], points[1]], "OCCT unique vertex references; exact in-plane 3D distance")
-            }
-            DimensionKind::Coordinate if points.len() == 1 => {
-                let local = projection.frame.project(Point3 { x: points[0].x, y: points[0].y, z: points[0].z });
-                let local = match local {
-                    Ok(point) => point,
-                    Err(error) => {
-                        plan.problems.push(issue(DrawingProblemCode::UnsupportedProjection, &intent.id, error));
-                        continue;
-                    }
-                };
-                let value = local.x;
-                let p0 = cadrum::DVec3::new(projection.frame.origin.x, projection.frame.origin.y, projection.frame.origin.z);
-                let p1 = p0
-                    + cadrum::DVec3::new(projection.frame.right.x, projection.frame.right.y, projection.frame.right.z) * value;
-                (value, [p0, p1], "OCCT unique vertex reference; signed ordinate along view horizontal axis")
-            }
-            DimensionKind::Linear => {
-                plan.problems.push(issue(DrawingProblemCode::InvalidReferenceCount, &intent.id,
-                    "Linear dimension requires exactly two vertex references."));
-                continue;
-            }
-            DimensionKind::Coordinate => {
-                plan.problems.push(issue(DrawingProblemCode::InvalidReferenceCount, &intent.id,
-                    "Coordinate dimension requires exactly one vertex reference."));
-                continue;
-            }
-            _ => {
-                plan.problems.push(issue(DrawingProblemCode::UnresolvedTopologyReference, &intent.id,
-                    format!("{:?} dimension requires exact analytic OCCT curve/surface support not yet exposed by cadrum.", intent.kind)));
                 continue;
             }
         };
@@ -328,7 +390,7 @@ fn plan_projection_layout_with_lookup<'a>(
                 "Dimension witness points collapse in the selected projection."));
             continue;
         }
-        let formatted_text = format_length(value_mm, spec, intent.prefix.as_deref(), intent.suffix.as_deref());
+        let formatted_text = format_length(value_mm, spec, intent.prefix.as_deref().or(analytic_prefix), intent.suffix.as_deref());
         let Some(anchor) = choose_dimension_anchor(
             sheet_points[0], sheet_points[1], view, &plan, &formatted_text, intent.placement,
         ) else {
