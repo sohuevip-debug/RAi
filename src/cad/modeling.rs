@@ -1260,6 +1260,21 @@ impl NativeModelingSession {
             self.document.validate().map_err(|error| error.to_string())?;
             let mut solids = self.rebuild_current_body_solids()?;
             self.mark_recomputed_features()?;
+            let downstream_bindings = self.document.topology_reference_bindings_for_source(&previous_tip)
+                .into_iter().any(|(owner, _)| owner != feature_id);
+            if downstream_bindings {
+                let old_source = cache_before.get_solid(&previous_tip).cloned().ok_or_else(|| format!(
+                    "无法追加特征 '{}'：前序实体 '{}' 缺少 OCCT 缓存，不能安全迁移下游拓扑引用。",
+                    feature_id.0, previous_tip.0
+                ))?;
+                let new_result = self.cached_feature_solid(&feature_id).ok_or_else(|| format!(
+                    "新特征 '{}' 没有缓存 OCCT Solid，无法迁移下游拓扑引用。", feature_id.0
+                ))?;
+                if self.apply_topology_history_for_feature(&previous_tip, &feature_id, &old_source, &new_result)? {
+                    solids = self.rebuild_current_body_solids()?;
+                    self.mark_recomputed_features()?;
+                }
+            }
             solids.remove(body_id).ok_or_else(|| format!("Body '{}' 重算后没有 OCCT 实体。", body_id.0))
         })();
         match result {
