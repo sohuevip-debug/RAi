@@ -1366,6 +1366,41 @@ impl NativeModelingSession {
         )
     }
 
+    /// Add a native counterbore seat cut to the current Body Tip.
+    /// Geometry is evaluated through the existing OCCT Pocket kernel path.
+    pub fn create_counterbore_on_body(
+        &mut self,
+        body_id: &BodyId,
+        plane: SketchPlane,
+        center: [f64; 2],
+        diameter_mm: f64,
+        depth_mm: f64,
+    ) -> Result<Solid, String> {
+        if center.iter().any(|value| !value.is_finite()) {
+            return Err("沉孔中心坐标必须是有限数值。".into());
+        }
+        plane.validate()?;
+        validate_depth(diameter_mm)?;
+        validate_depth(depth_mm)?;
+        if diameter_mm <= 0.0 || depth_mm <= 0.0 {
+            return Err("沉孔直径和深度必须是正数。".into());
+        }
+        let target = self.document.bodies.get(body_id)
+            .and_then(|body| body.tip.clone())
+            .ok_or_else(|| format!("Body '{}' 没有实体 Tip。", body_id.0))?;
+        let id = self.next_modifier_feature_id(&format!("{}-counterbore", body_id.0));
+        self.append_feature_to_body(
+            body_id, id, format!("{} Counterbore Ø{:.3} × {:.3}", body_id.0, diameter_mm, depth_mm),
+            FeatureDefinition::Counterbore {
+                target,
+                plane,
+                center,
+                diameter: ParameterValue::Scalar { value: diameter_mm, unit: ParameterUnit::Millimeter },
+                depth: ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter },
+            },
+        )
+    }
+
     pub fn create_fillet_on_body(
         &mut self, body_id: &BodyId, edges: &[TopologyReference], radius_mm: f64,
     ) -> Result<Solid, String> {
