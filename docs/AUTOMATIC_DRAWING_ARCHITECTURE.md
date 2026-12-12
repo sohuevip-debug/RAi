@@ -446,3 +446,18 @@ signatures, and deletion of a trailing event cannot be detected without
 comparing the ledger head against an independently retained digest. The model
 revision and artifact digest make the package traceable; changing the model
 requires a new checked package rather than silently mutating the released one.
+
+
+### Release package re-verification
+
+The release ledger now exposes `verify_package`, which replays the event chain
+and independently re-hashes the supplied current `DrawingSpec`, `DrawingPlan`,
+fresh audit findings, and exact exported artifact bytes. A package therefore
+cannot be considered valid merely because its internal event hashes are
+self-consistent: callers must also verify it against the actual payload before
+distribution or manufacturing use.
+
+`head_digest` exposes the current event-chain head for anchoring in an
+independent access-controlled audit system. Retaining that digest outside the
+drawing package is required to detect deletion of trailing events. This
+mechanism remains tamper-evident rather than signer-authenticated.
