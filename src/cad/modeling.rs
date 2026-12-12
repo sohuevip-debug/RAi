@@ -257,6 +257,8 @@ impl NativeModelingSession {
             | (FeatureDefinition::CircularPocketPattern { depth, .. }, "depth") => depth,
             (FeatureDefinition::Hole { diameter, .. }, "diameter") => diameter,
             (FeatureDefinition::Hole { depth, .. }, "depth") => depth,
+            (FeatureDefinition::Counterbore { diameter, .. }, "diameter") => diameter,
+            (FeatureDefinition::Counterbore { depth, .. }, "depth") => depth,
             (FeatureDefinition::LinearPocketPattern { spacing, .. }, "spacing") => spacing,
             (FeatureDefinition::Fillet { radius, .. }, "radius") => radius,
             (FeatureDefinition::Chamfer { distance, .. }, "distance") => distance,
@@ -332,6 +334,7 @@ impl NativeModelingSession {
                 | (FeatureDefinition::LinearPocketPattern { .. }, "depth" | "spacing")
                 | (FeatureDefinition::CircularPocketPattern { .. }, "depth")
                 | (FeatureDefinition::Hole { .. }, "diameter" | "depth")
+                | (FeatureDefinition::Counterbore { .. }, "diameter" | "depth")
                 | (FeatureDefinition::Fillet { .. }, "radius")
                 | (FeatureDefinition::Chamfer { .. }, "distance")
                 | (FeatureDefinition::Shell { .. }, "thickness")
@@ -356,6 +359,8 @@ impl NativeModelingSession {
                     | (FeatureDefinition::CircularPocketPattern { depth, .. }, "depth") => depth,
                     (FeatureDefinition::Hole { diameter, .. }, "diameter") => diameter,
                     (FeatureDefinition::Hole { depth, .. }, "depth") => depth,
+                    (FeatureDefinition::Counterbore { diameter, .. }, "diameter") => diameter,
+                    (FeatureDefinition::Counterbore { depth, .. }, "depth") => depth,
                     (FeatureDefinition::LinearPocketPattern { spacing, .. }, "spacing") => spacing,
                     (FeatureDefinition::Fillet { radius, .. }, "radius") => radius,
                     (FeatureDefinition::Chamfer { distance, .. }, "distance") => distance,
@@ -3772,6 +3777,7 @@ impl NativeModelingSession {
             FeatureDefinition::Extrude { .. } => "Extrude",
             FeatureDefinition::Revolve { .. } => "Revolve",
             FeatureDefinition::Pocket { .. } => "Pocket",
+            FeatureDefinition::Counterbore { .. } => "Counterbore",
             FeatureDefinition::LinearPocketPattern { .. } => "Linear Pattern",
             FeatureDefinition::CircularPocketPattern { .. } => "Circular Pattern",
             FeatureDefinition::Fillet { .. } => "Fillet",
@@ -4322,6 +4328,7 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
             matches!(&node.definition,
                 FeatureDefinition::Boolean { .. }
                 | FeatureDefinition::Pocket { .. }
+                | FeatureDefinition::Counterbore { .. }
                 | FeatureDefinition::Fillet { .. }
                 | FeatureDefinition::Chamfer { .. }
                 | FeatureDefinition::Shell { .. })
@@ -4331,7 +4338,8 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         let source_of = |definition: &FeatureDefinition| -> Option<FeatureId> {
             match definition {
                 FeatureDefinition::Boolean { target, .. }
-                | FeatureDefinition::Pocket { target, .. } => Some(target.clone()),
+                | FeatureDefinition::Pocket { target, .. }
+                | FeatureDefinition::Counterbore { target, .. } => Some(target.clone()),
                 FeatureDefinition::Fillet { source, .. }
                 | FeatureDefinition::Chamfer { source, .. }
                 | FeatureDefinition::Shell { source, .. } => Some(source.clone()),
