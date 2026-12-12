@@ -11,7 +11,7 @@
 //! production drawing geometry.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use crate::cad::TopologyReference;
 
@@ -255,7 +255,6 @@ impl DrawingSpec {
 
         let mut ids = BTreeSet::new();
         let mut view_ids = BTreeSet::new();
-        let mut view_kinds = BTreeMap::new();
         for view in &self.views {
             if view.id.trim().is_empty() {
                 problems.push(DrawingProblem::error(DrawingProblemCode::EmptyIdentifier, Some(&view.id),
@@ -265,7 +264,6 @@ impl DrawingSpec {
                     "Drawing item identifiers must be unique."));
             }
             view_ids.insert(view.id.clone());
-            view_kinds.insert(view.id.clone(), &view.kind);
             if let Some(scale) = view.scale {
                 if scale.validate().is_err() {
                     problems.push(DrawingProblem::error(DrawingProblemCode::InvalidScale, Some(&view.id),
@@ -389,6 +387,7 @@ pub struct PlannedDimension {
 impl DrawingPlan {
     pub fn is_complete(&self) -> bool {
         !self.sheets.is_empty()
+            && !self.views.is_empty()
             && self.problems.iter().all(|problem| problem.severity != ProblemSeverity::Error)
             && self.views.iter().all(|view| {
                 view.sheet_number > 0
