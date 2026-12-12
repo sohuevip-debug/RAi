@@ -310,10 +310,9 @@ impl NativeModelingSession {
         if expression.trim().is_empty() {
             return Err("特征参数表达式不能为空。".into());
         }
-        let topology_modifier = self.document.features.get(feature_id).map(|node| matches!(
-            &node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. }
-        )).unwrap_or(false);
-        let old_topology_output = topology_modifier.then(|| self.cached_feature_solid_shallow(feature_id)).flatten();
+        let history_sensitive = self.document.topology_reference_bindings_for_source(feature_id)
+            .into_iter().any(|(owner, _)| owner != *feature_id);
+        let old_feature_output = history_sensitive.then(|| self.cached_feature_solid_shallow(feature_id)).flatten();
         let before = self.document.clone();
         let cache_before = self.output_cache.borrow().clone();
         let Some(node) = self.document.features.get_mut(feature_id) else {
@@ -375,8 +374,8 @@ impl NativeModelingSession {
             return Err(error.to_string());
         }
         let recompute_result = (|| {
-            if topology_modifier {
-                self.recompute_and_migrate_edited_modifier(feature_id, old_topology_output.as_ref())?;
+            if history_sensitive {
+                self.recompute_and_migrate_edited_feature(feature_id, old_feature_output.as_ref())?;
             }
             let solids = self.rebuild_current_body_solids()?;
             self.mark_recomputed_features()?;
@@ -435,15 +434,14 @@ impl NativeModelingSession {
             }
         }
 
-        let topology_edits: Vec<_> = changes.iter().filter_map(|(feature_id, _, _)| {
-            self.document.features.get(feature_id).and_then(|node| matches!(
-                &node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. }
-            ).then_some(feature_id.clone()))
+        let history_edits: Vec<_> = changes.iter().filter_map(|(feature_id, _, _)| {
+            self.document.topology_reference_bindings_for_source(feature_id)
+                .into_iter().any(|(owner, _)| owner != *feature_id).then_some(feature_id.clone())
         }).collect();
-        if topology_edits.len() > 1 || (!topology_edits.is_empty() && changes.len() > 1) {
-            return Err("一个表达式批量事务只能修改一个 Fillet/Chamfer/Shell 拓扑特征；请拆分操作，确保每次迁移对应唯一的 OCCT Builder History。".into());
+        if history_edits.len() > 1 || (!history_edits.is_empty() && changes.len() > 1) {
+            return Err("一个参数批量事务只能修改一个带下游拓扑引用的特征；请拆分操作，确保每次迁移对应唯一的 OCCT Builder History。".into());
         }
-        let old_topology_output = topology_edits.first()
+        let old_feature_output = history_edits.first()
             .and_then(|feature_id| self.cached_feature_solid_shallow(feature_id));
         let before = self.document.clone();
         let redo_before = self.redo.clone();
@@ -504,8 +502,8 @@ impl NativeModelingSession {
             self.document.revision = self.document.revision.checked_add(1)
                 .ok_or_else(|| "文档 revision 溢出，拒绝提交特征编辑。".to_owned())?;
             self.document.validate().map_err(|error| error.to_string())?;
-            if let Some(feature_id) = topology_edits.first() {
-                self.recompute_and_migrate_edited_modifier(feature_id, old_topology_output.as_ref())?;
+            if let Some(feature_id) = history_edits.first() {
+                self.recompute_and_migrate_edited_feature(feature_id, old_feature_output.as_ref())?;
             }
             let solids = self.rebuild_current_body_solids()?;
             self.mark_recomputed_features()?;
@@ -1151,14 +1149,14 @@ impl NativeModelingSession {
             }
             definition.validate()?;
         }
-        let topology_edits: Vec<_> = changes.iter().filter_map(|(id, definition)| {
-            matches!(definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. })
-                .then_some(id.clone())
+        let history_edits: Vec<_> = changes.iter().filter_map(|(id, _)| {
+            self.document.topology_reference_bindings_for_source(id)
+                .into_iter().any(|(owner, _)| owner != *id).then_some(id.clone())
         }).collect();
-        if topology_edits.len() > 1 || (!topology_edits.is_empty() && changes.len() > 1) {
-            return Err("一个事务只能编辑一个 Fillet/Chamfer/Shell 拓扑特征；请拆分批量操作，以保证每次迁移对应唯一的 OCCT Builder History。".into());
+        if history_edits.len() > 1 || (!history_edits.is_empty() && changes.len() > 1) {
+            return Err("一个特征定义事务只能编辑一个带下游拓扑引用的特征；请拆分批量操作，确保每次迁移对应唯一的 OCCT Builder History。".into());
         }
-        let old_topology_output = topology_edits.first()
+        let old_feature_output = history_edits.first()
             .and_then(|feature_id| self.cached_feature_solid_shallow(feature_id));
         let before = self.document.clone();
         let cache_before = self.output_cache.borrow().clone();
@@ -1172,8 +1170,8 @@ impl NativeModelingSession {
             self.document.revision = self.document.revision.saturating_add(1);
             self.document.validate().map_err(|error| error.to_string())?;
 
-            if let Some(feature_id) = topology_edits.first() {
-                self.recompute_and_migrate_edited_modifier(feature_id, old_topology_output.as_ref())?;
+            if let Some(feature_id) = history_edits.first() {
+                self.recompute_and_migrate_edited_feature(feature_id, old_feature_output.as_ref())?;
             }
             let solids = self.rebuild_current_body_solids()?;
             self.mark_recomputed_features()?;
@@ -3498,7 +3496,7 @@ impl NativeModelingSession {
     /// Re-evaluate one edited topology modifier in isolation, then migrate all
     /// downstream persistent selections through that exact OCCT Builder History.
     /// The caller owns the surrounding document/cache transaction and rollback.
-    fn recompute_and_migrate_edited_modifier(
+    fn recompute_and_migrate_edited_feature(
         &mut self,
         feature_id: &FeatureId,
         old_solid: Option<&Solid>,
