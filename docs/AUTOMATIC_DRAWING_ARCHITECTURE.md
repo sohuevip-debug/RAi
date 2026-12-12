@@ -480,3 +480,14 @@ that OCCT has verified datum geometry, nor that GD&T symbols are laid out or
 rendered in SVG/PDF/DXF. The next integration step is to add GDT intent to
 DrawingSpec/DrawingPlan, resolve datum suitability through OCCT, and include
 frames/leaders in the shared annotation layout and renderer audit.
+
+
+## GD&T projection layout and SVG export
+
+The additive `gdt_layout` path requires one `GdtAttachment` per authored datum symbol and feature-control frame. Each attachment must carry the exact persistent topology reference, its view ID, and a sheet-space anchor supplied by the OCCT projection stage. The planner rejects missing, duplicate, extra, or mismatched attachments rather than estimating a point from a screen pick.
+
+`PlannedGdtAnnotations` stores resolved datum-symbol centers, leader anchors, segmented feature-control-frame cells, and bounds. `audit_gdt_annotations` independently checks drawing-wide ID conflicts, view/sheet consistency, finite and internally consistent geometry, printable bounds, and collisions with allocated views, dimension labels, the title block, and other GD&T annotations. The GD&T-aware SVG exporters render the datum leader/circle and feature-control-frame compartments using characteristic glyphs.
+
+Release creation has a GD&T-aware variant. It commits to both authored GD&T and planned placements, combines drawing and GD&T audit findings into the check-event evidence digest, and requires `verify_package_with_gdt` for re-verification. The ordinary release verification path intentionally cannot verify a ledger containing GD&T evidence.
+
+This remains an additive SVG implementation, not a claim of complete ISO 1101 / ASME Y14.5 conformance. PDF and native DXF GD&T exporters, font/glyph conformance, and geometry-specific datum suitability checks remain separate work.
