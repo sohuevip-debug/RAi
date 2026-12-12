@@ -290,6 +290,41 @@ mod tests {
     }
 
     #[test]
+    fn batch_edit_computes_transitive_downstream_impact_and_requires_approval() {
+        let context = NativeCadContextSnapshot {
+            document_id: "doc".into(),
+            document_name: "Assembly".into(),
+            document_revision: 12,
+            length_unit: "Millimeter".into(),
+            bodies: vec![],
+            features: vec![
+                NativeFeatureContext {
+                    id: "sketch".into(), name: "Sketch".into(), kind: "Sketch".into(),
+                    dependencies: vec![], downstream: vec!["extrude".into()],
+                    is_body_tip: false, suppressed: false,
+                },
+                NativeFeatureContext {
+                    id: "extrude".into(), name: "Extrude".into(), kind: "Extrude".into(),
+                    dependencies: vec!["sketch".into()], downstream: vec!["pocket".into()],
+                    is_body_tip: false, suppressed: false,
+                },
+                NativeFeatureContext {
+                    id: "pocket".into(), name: "Pocket".into(), kind: "Pocket".into(),
+                    dependencies: vec!["extrude".into()], downstream: vec![],
+                    is_body_tip: true, suppressed: false,
+                },
+            ],
+            named_parameters: vec![],
+        };
+        let batch = NativeFeatureEditBatch::new(
+            &context,
+            vec![("extrude".into(), "distance".into(), "80 mm".into())],
+        ).unwrap();
+        assert_eq!(batch.impacted_feature_ids, vec!["extrude", "pocket"]);
+        assert!(!batch.is_approved());
+    }
+
+    #[test]
     fn empty_expressions_are_rejected_at_proposal_creation() {
         let context = NativeCadContextSnapshot {
             document_id: "doc".into(),
