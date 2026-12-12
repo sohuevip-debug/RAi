@@ -5079,7 +5079,38 @@ impl eframe::App for RaiApp {
                         match command_plan.apply_preview(&mut self.native_modeling, &preview) {
                             Ok(solid) => {
                                 self.apply_native_solid(solid);
-                                self.status = format!("AI 建模计划已确认并应用：{} 个步骤全部成功，原生文档已提交。", preview.steps.len());
+                                let lifecycle_result = if let Some(design) = self.design_session.as_mut() {
+                                    match ai::native_validation::native_snapshot_identity(&self.native_modeling) {
+                                        Ok((document_id, revision, model_sha256)) => {
+                                            match design.mark_applied(document_id, revision, model_sha256) {
+                                                Ok(()) => match ai::validate_applied_design(design, &self.native_modeling) {
+                                                    Ok(report) => Ok(format!(
+                                                        "OCCT 验证通过：{}/{} 个 Body，有效 B-Rep，总体积 {:.3} mm³，SHA-256 已绑定。",
+                                                        report.valid_body_count, report.body_count, report.total_volume_mm3
+                                                    )),
+                                                    Err(error) => Err(format!("模型已应用，但 OCCT 验证未通过：{error}")),
+                                                },
+                                                Err(error) => Err(format!("模型已应用，但设计会话应用记录失败：{error}")),
+                                            }
+                                        }
+                                        Err(error) => Err(format!("模型已应用，但原生文档快照计算失败：{error}")),
+                                    }
+                                } else {
+                                    Err("模型已应用，但未找到对应设计会话。".into())
+                                };
+                                if let Some(design) = self.design_session.as_ref() {
+                                    if let Err(error) = self.design_session_store.save_snapshot(design) {
+                                        self.design_session_error = Some(format!("设计会话快照保存失败：{error}"));
+                                    }
+                                }
+                                match lifecycle_result {
+                                    Ok(summary) => {
+                                        self.status = format!("AI 设计已应用并验证：{} 个步骤；{}", preview.steps.len(), summary);
+                                    }
+                                    Err(error) => {
+                                        self.status = format!("AI 设计已应用；验证状态未完成：{error}");
+                                    }
+                                }
                                 self.log(self.status.clone());
                                 self.ai_preview = None;
                                 self.show_ai_workspace = false;
