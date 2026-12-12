@@ -286,7 +286,7 @@ solves the candidate Sketch on a copy. The resulting proposal is revision-bound
 and inert until explicit user approval. Approval replaces the native Sketch via
 the existing document transaction and invokes downstream recompute through the
 existing evaluator/OCCT path. This does not introduce a separate sketch engine,
-and it does not yet create new Sketch features or infer constraints automatically. Geometry proposals must target an existing Sketch; creating a new native Sketch feature is a separate operation that remains in the modeling workflow.
+and it does not infer constraints automatically. This geometry-edit tool targets an existing Sketch; new native Sketch Features are created through the separate `propose_create_sketch` approval workflow.
 
 
 ## AI-created native Sketch Features
@@ -300,5 +300,6 @@ RAi validates and solves the candidate definition before it can be approved.
 The approval action calls `NativeModelingSession::create_sketch_on_body`, which
 inserts a normal `FeatureDefinition::Sketch` node into the existing Body history
 as one undoable document transaction. It does not create a second sketch store
-or produce solid geometry; subsequent Extrude/Pocket/Revolve operations use the
-native Feature Tree and existing OCCT evaluator.
+or produce solid geometry. The new Sketch is now a first-class native Feature
+Tree object; solid-producing operations remain separate native operations that
+must declare their dependencies and use the existing OCCT evaluator.
