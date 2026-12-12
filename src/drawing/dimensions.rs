@@ -78,6 +78,69 @@ fn outward_anchor(a: [f64;2], b: [f64;2], view: &super::PlannedView) -> [f64;2] 
     if dp>=dm { plus } else { minus }
 }
 
+fn label_rect(anchor: [f64;2], text: &str) -> [f64;4] {
+    let width=(text.chars().count().max(1) as f64*1.5).max(4.0);
+    [anchor[0]-width*0.5,anchor[1]-1.5,anchor[0]+width*0.5,anchor[1]+1.5]
+}
+
+fn rects_overlap(a: [f64;4], b: [f64;4]) -> bool {
+    a[0]<b[2] && a[2]>b[0] && a[1]<b[3] && a[3]>b[1]
+}
+
+/// Deterministic annotation placement. Candidate positions are evaluated in
+/// increasing leader distance; labels must remain on the printable sheet and
+/// avoid prior labels, the title block, and the reserved note band.
+fn choose_dimension_anchor(
+    a: [f64;2],
+    b: [f64;2],
+    view: &super::PlannedView,
+    plan: &DrawingPlan,
+    text: &str,
+    preference: super::PlacementPreference,
+) -> Option<[f64;2]> {
+    let sheet=plan.sheets.iter().find(|sheet|sheet.number==view.sheet_number)?;
+    let dx=b[0]-a[0]; let dy=b[1]-a[1];
+    let length=(dx*dx+dy*dy).sqrt().max(1.0e-12);
+    let tangent=[dx/length,dy/length];
+    let normal=[-tangent[1],tangent[0]];
+    let midpoint=[(a[0]+b[0])*0.5,(a[1]+b[1])*0.5];
+    let center=[(view.bounds_mm[0]+view.bounds_mm[2])*0.5,(view.bounds_mm[1]+view.bounds_mm[3])*0.5];
+    let outward=if (midpoint[0]-center[0])*normal[0]+(midpoint[1]-center[1])*normal[1]>=0.0 {1.0} else {-1.0};
+    let mut candidates=Vec::new();
+    for distance in [8.0,12.0,16.0,22.0,30.0,40.0,52.0] {
+        for side in [outward,-outward] {
+            for along in [0.0,8.0,-8.0,16.0,-16.0] {
+                candidates.push([
+                    midpoint[0]+normal[0]*distance*side+tangent[0]*along,
+                    midpoint[1]+normal[1]*distance*side+tangent[1]*along,
+                ]);
+            }
+        }
+    }
+    if preference==super::PlacementPreference::InsideView {
+        candidates.reverse();
+    }
+    let title_block=[(sheet.width_mm-160.0).max(12.0),10.0,sheet.width_mm-10.0,38.0];
+    let note_band=[12.0,10.0,(sheet.width_mm-160.0).max(12.0),38.0];
+    let existing:Vec<[f64;4]>=plan.dimensions.iter()
+        .filter(|d|d.sheet_number==view.sheet_number)
+        .map(|d|label_rect(d.anchor_mm,&d.formatted_text)).collect();
+    for anchor in candidates {
+        let rect=label_rect(anchor,text);
+        if rect[0]<12.0 || rect[1]<12.0 || rect[2]>sheet.width_mm-12.0 || rect[3]>sheet.height_mm-12.0 {continue;}
+        if rects_overlap(rect,title_block) || rects_overlap(rect,note_band) {continue;}
+        if existing.iter().any(|other|rects_overlap(rect,*other)){continue;}
+        let intersects_view=rects_overlap(rect,view.bounds_mm);
+        match preference {
+            super::PlacementPreference::OutsideView if intersects_view => continue,
+            super::PlacementPreference::InsideView if !intersects_view => continue,
+            _=>{}
+        }
+        return Some(anchor);
+    }
+    None
+}
+
 /// Resolve dimensions using the live OCCT outputs retained by the native evaluator.
 /// Linear dimensions require two unique vertices; coordinate dimensions require one.
 /// Unsupported analytic dimension kinds remain explicit errors until their OCCT
@@ -227,13 +290,20 @@ fn plan_projection_layout_with_lookup<'a>(
                 "Dimension witness points collapse in the selected projection."));
             continue;
         }
-        let anchor = outward_anchor(sheet_points[0], sheet_points[1], view);
+        let formatted_text = format_length(value_mm, spec, intent.prefix.as_deref(), intent.suffix.as_deref());
+        let Some(anchor) = choose_dimension_anchor(
+            sheet_points[0], sheet_points[1], view, &plan, &formatted_text, intent.placement,
+        ) else {
+            plan.problems.push(issue(DrawingProblemCode::AnnotationCollision, &intent.id,
+                "No collision-free dimension label position fits the printable sheet and requested placement preference."));
+            continue;
+        };
         plan.dimensions.push(PlannedDimension {
             dimension_id: intent.id.clone(),
             view_id: intent.view_id.clone(),
             sheet_number: view.sheet_number,
             value_mm,
-            formatted_text: format_length(value_mm, spec, intent.prefix.as_deref(), intent.suffix.as_deref()),
+            formatted_text,
             anchor_mm: anchor,
             witness_points_mm: sheet_points,
             kind: intent.kind,
@@ -246,6 +316,51 @@ fn plan_projection_layout_with_lookup<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_anchor_avoids_existing_dimension_labels() {
+        let sheet=super::super::PlannedSheet {
+            number:1,size:super::super::SheetSize::A3,orientation:super::super::SheetOrientation::Landscape,
+            width_mm:420.0,height_mm:297.0,
+        };
+        let view=super::super::PlannedView {
+            view_id:"front".into(),sheet_number:1,center_mm:[210.0,150.0],
+            bounds_mm:[100.0,80.0,320.0,220.0],
+            scale:super::super::DrawingScale{numerator:1,denominator:1},basis:"test".into(),
+        };
+        let mut plan=DrawingPlan {
+            drawing_id:"d".into(),model_document_id:"m".into(),model_revision:1,
+            sheets:vec![sheet],views:vec![view.clone()],
+            dimensions:vec![PlannedDimension{
+                dimension_id:"first".into(),view_id:"front".into(),sheet_number:1,value_mm:10.0,
+                formatted_text:"10.00 mm".into(),anchor_mm:[210.0,72.0],witness_points_mm:[[180.0,60.0],[240.0,60.0]],
+                kind:DimensionKind::Linear,basis:"test".into(),
+            }],problems:Vec::new(),
+        };
+        let chosen=choose_dimension_anchor([180.0,60.0],[240.0,60.0],&view,&plan,"20.00 mm",super::super::PlacementPreference::Automatic).unwrap();
+        assert!(!rects_overlap(label_rect(chosen,"20.00 mm"),label_rect([210.0,72.0],"10.00 mm")));
+        plan.dimensions.clear();
+        assert!(choose_dimension_anchor([180.0,60.0],[240.0,60.0],&view,&plan,"20.00 mm",super::super::PlacementPreference::Automatic).is_some());
+    }
+
+    #[test]
+    fn inside_view_preference_keeps_label_inside_view_bounds() {
+        let sheet=super::super::PlannedSheet {
+            number:1,size:super::super::SheetSize::A3,orientation:super::super::SheetOrientation::Landscape,
+            width_mm:420.0,height_mm:297.0,
+        };
+        let view=super::super::PlannedView {
+            view_id:"front".into(),sheet_number:1,center_mm:[210.0,150.0],
+            bounds_mm:[100.0,80.0,320.0,220.0],
+            scale:super::super::DrawingScale{numerator:1,denominator:1},basis:"test".into(),
+        };
+        let plan=DrawingPlan {
+            drawing_id:"d".into(),model_document_id:"m".into(),model_revision:1,
+            sheets:vec![sheet],views:vec![view.clone()],dimensions:Vec::new(),problems:Vec::new(),
+        };
+        let anchor=choose_dimension_anchor([180.0,140.0],[240.0,140.0],&view,&plan,"20.00 mm",super::super::PlacementPreference::InsideView).unwrap();
+        assert!(rects_overlap(label_rect(anchor,"20.00 mm"),view.bounds_mm));
+    }
 
     #[test]
     fn length_formatting_respects_drawing_units_and_prefix_suffix() {
