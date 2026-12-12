@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use crate::cad::TopologyReference;
-use super::{DrawingPlan, DrawingProblem, DrawingProblemCode, DrawingSpec, ProblemSeverity};
+use super::{DrawingPlan, DrawingProblem, DrawingProblemCode, DrawingSpec};
 use super::gdt::{DatumModifier, GdtCharacteristic, GdtIntent, ToleranceZone};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -105,6 +105,13 @@ pub fn plan_gdt_annotations(
     if spec.id != plan.drawing_id || spec.model_document_id != plan.model_document_id || spec.model_revision != plan.model_revision {
         return Err("GD&T layout requires matching drawing and plan identity/revision".into());
     }
+    if !plan.is_complete() {
+        return Err("GD&T layout requires a complete base drawing plan".into());
+    }
+    let base_findings = spec.validate_for_model(&plan.model_document_id, plan.model_revision);
+    if base_findings.iter().any(|finding| finding.severity == super::ProblemSeverity::Error) {
+        return Err("GD&T layout requires valid base drawing intent".into());
+    }
     let mut by_id = BTreeMap::new();
     for attachment in attachments {
         if attachment.item_id.trim().is_empty() || by_id.insert(attachment.item_id.as_str(), attachment).is_some() {
@@ -172,10 +179,6 @@ pub fn audit_gdt_annotations(
     placed: &PlannedGdtAnnotations,
 ) -> Vec<DrawingProblem> {
     let mut out = spec.validate_for_model_with_gdt(&plan.model_document_id, plan.model_revision, gdt);
-    let known = spec.views.iter().map(|v| v.id.clone()).collect::<BTreeSet<_>>();
-    for problem in gdt.validate(&known) {
-        out.push(DrawingProblem::error(DrawingProblemCode::InvalidGdtIntent, Some(&problem.item_id), problem.message));
-    }
     let mut ids = BTreeSet::new();
     let mut occupied: BTreeMap<u8, Vec<(String,[f64;4])>> = BTreeMap::new();
     for datum in &placed.datums {
