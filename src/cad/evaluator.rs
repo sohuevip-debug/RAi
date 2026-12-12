@@ -1605,10 +1605,7 @@ mod tests {
         // the Body's existing OCCT output chain remains reusable.
         if let FeatureDefinition::Sketch { sketch } =
             &mut document.features.get_mut(&orphan_sketch_id).unwrap().definition {
-            let SketchEntityGeometry::Line { end, .. } = &mut sketch.entities[0].geometry else {
-                panic!("expected line geometry");
-            };
-            end[0] = 41.0;
+            sketch.plane = SketchPlane::GlobalYz;
         }
         let locally_updated = recompute_document_bodies_from_changes_with_cache(
             &document, &[orphan_sketch_id.clone()], &mut cache,
