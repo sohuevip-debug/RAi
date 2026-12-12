@@ -438,7 +438,8 @@ impl NativeModelingSession {
                 }
             }
             sync_countersink_source_parameters(&mut self.document);
-            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.revision = self.document.revision.checked_add(1)
+                .ok_or_else(|| "文档 revision 溢出，拒绝提交特征编辑。".to_owned())?;
             self.document.validate().map_err(|error| error.to_string())?;
             let solids = self.rebuild_current_body_solids()?;
             self.mark_recomputed_features()?;
@@ -1081,6 +1082,7 @@ impl NativeModelingSession {
             definition.validate()?;
         }
         let before = self.document.clone();
+        let cache_before = self.output_cache.borrow().clone();
         let result = (|| {
             for (feature_id, definition) in &changes {
                 self.document.features.get_mut(feature_id)
@@ -1102,7 +1104,7 @@ impl NativeModelingSession {
             }
             Err(error) => {
                 self.document = before;
-                self.output_cache.borrow_mut().clear();
+                *self.output_cache.borrow_mut() = cache_before;
                 Err(error)
             }
         }
