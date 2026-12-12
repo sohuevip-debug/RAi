@@ -197,7 +197,12 @@ fn mark_parameter_affected_features(document: &mut CadDocument, before: &CadDocu
     }
     for id in affected {
         if let Some(feature) = document.features.get_mut(&id) {
-            if !feature.suppressed { feature.state = FeatureState::Dirty; }
+            if feature.suppressed {
+                feature.state = FeatureState::Suppressed;
+            } else {
+                feature.state = FeatureState::Dirty;
+                feature.last_error = None;
+            }
         }
     }
     Ok(())
@@ -289,8 +294,12 @@ impl NativeModelingSession {
             _ => return Err(format!("特征 '{}' 不支持参数字段 '{}'.", feature_id.0, field)),
         };
         *value = ParameterValue::Expression(expression.trim().to_string());
-        node.state = FeatureState::Dirty;
-        node.last_error = None;
+        if node.suppressed {
+            node.state = FeatureState::Suppressed;
+        } else {
+            node.state = FeatureState::Dirty;
+            node.last_error = None;
+        }
         sync_countersink_source_parameters(&mut self.document);
         let mut affected = BTreeSet::from([feature_id.clone()]);
         loop {
@@ -305,7 +314,12 @@ impl NativeModelingSession {
         }
         for id in affected {
             if let Some(candidate) = self.document.features.get_mut(&id) {
-                if !candidate.suppressed { candidate.state = FeatureState::Dirty; }
+                if candidate.suppressed {
+                    candidate.state = FeatureState::Suppressed;
+                } else {
+                    candidate.state = FeatureState::Dirty;
+                    candidate.last_error = None;
+                }
             }
         }
         self.document.revision = self.document.revision.saturating_add(1);
@@ -395,8 +409,12 @@ impl NativeModelingSession {
                     _ => unreachable!("validated feature parameter target"),
                 };
                 *value = ParameterValue::Expression(expression.trim().to_string());
-                node.state = FeatureState::Dirty;
-                node.last_error = None;
+                if node.suppressed {
+                    node.state = FeatureState::Suppressed;
+                } else {
+                    node.state = FeatureState::Dirty;
+                    node.last_error = None;
+                }
                 affected.insert(feature_id.clone());
             }
             loop {
@@ -411,7 +429,12 @@ impl NativeModelingSession {
             }
             for id in affected {
                 if let Some(node) = self.document.features.get_mut(&id) {
-                    if !node.suppressed { node.state = FeatureState::Dirty; }
+                    if node.suppressed {
+                        node.state = FeatureState::Suppressed;
+                    } else {
+                        node.state = FeatureState::Dirty;
+                        node.last_error = None;
+                    }
                 }
             }
             sync_countersink_source_parameters(&mut self.document);
@@ -5246,6 +5269,44 @@ fn rectangle_dimensions(sketch: &SketchDefinition) -> Result<(f64, f64), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn parameter_invalidation_preserves_suppression_and_clears_stale_active_errors() {
+        let mut before = CadDocument::new("doc", "part", CadLengthUnit::Millimeter);
+        before.parameters.insert("pilot_diameter".into(), "4 mm".into());
+        let mut document = before.clone();
+        document.parameters.insert("pilot_diameter".into(), "5 mm".into());
+
+        for (id, suppressed) in [("hole-active", false), ("hole-suppressed", true)] {
+            let feature_id = FeatureId::new(id);
+            document.features.insert(feature_id.clone(), FeatureNode {
+                id: feature_id,
+                body: BodyId::new("body-main"),
+                name: id.into(),
+                definition: FeatureDefinition::Hole {
+                    target: FeatureId::new("base-solid"),
+                    plane: SketchPlane::GlobalXy,
+                    center: [0.0, 0.0],
+                    diameter: ParameterValue::Expression("pilot_diameter".into()),
+                    depth: ParameterValue::Scalar { value: 8.0, unit: ParameterUnit::Millimeter },
+                    extent: PocketExtent::Blind,
+                    termination_face: None,
+                },
+                suppressed,
+                state: if suppressed { FeatureState::Suppressed } else { FeatureState::Failed },
+                last_error: Some("stale evaluation error".into()),
+            });
+        }
+
+        mark_parameter_affected_features(&mut document, &before).unwrap();
+
+        let active = &document.features[&FeatureId::new("hole-active")];
+        assert_eq!(active.state, FeatureState::Dirty);
+        assert!(active.last_error.is_none());
+        let suppressed = &document.features[&FeatureId::new("hole-suppressed")];
+        assert!(suppressed.suppressed);
+        assert_eq!(suppressed.state, FeatureState::Suppressed);
+    }
+
     #[test]
     fn hole_and_countersink_expressions_participate_in_parameter_invalidation() {
         let hole = FeatureDefinition::Hole {
