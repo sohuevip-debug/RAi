@@ -1224,9 +1224,9 @@ mod tests {
             r#"{"body_id":"body-main","sketch_feature_id":"hole-circle","operation":"hole","value":8.0,"symmetric":false,"axis_origin":null,"axis_direction":null,"local_axis_origin":null,"local_axis_direction":null,"pocket_extent":"blind"}"#,
         ).unwrap();
         assert!(matches!(request, NativeAgentToolRequest::ProposeSketchSolidFeature {
-            operation, value: 8.0, symmetric: false, axis: None,
+            operation, value, symmetric: false, axis: None,
             pocket_extent: Some(crate::cad::PocketExtent::Blind), ..
-        } if operation == "hole"));
+        } if operation == "hole" && value == 8.0));
         assert!(parse_native_agent_tool_call(
             "propose_sketch_solid_feature",
             r#"{"body_id":"body-main","sketch_feature_id":"hole-circle","operation":"hole","value":8.0,"symmetric":false,"axis_origin":null,"axis_direction":null,"local_axis_origin":null,"local_axis_direction":null,"pocket_extent":null}"#,
@@ -1245,8 +1245,8 @@ mod tests {
             r#"{"body_id":"body-main","sketch_feature_id":"countersink-diameter","operation":"countersink","value":90.0,"symmetric":false,"axis_origin":null,"axis_direction":null,"local_axis_origin":null,"local_axis_direction":null,"pocket_extent":null}"#,
         ).unwrap();
         assert!(matches!(request, NativeAgentToolRequest::ProposeSketchSolidFeature {
-            operation, value: 90.0, symmetric: false, axis: None, pocket_extent: None, ..
-        } if operation == "countersink"));
+            operation, value, symmetric: false, axis: None, pocket_extent: None, ..
+        } if operation == "countersink" && value == 90.0));
         assert!(parse_native_agent_tool_call(
             "propose_sketch_solid_feature",
             r#"{"body_id":"body-main","sketch_feature_id":"countersink-diameter","operation":"countersink","value":90.0,"symmetric":false,"axis_origin":null,"axis_direction":null,"local_axis_origin":null,"local_axis_direction":null,"pocket_extent":"blind"}"#,
