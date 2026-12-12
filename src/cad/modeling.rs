@@ -4611,12 +4611,14 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
                     if center.iter().any(|value| !value.is_finite()) {
                         return Err("Hole 中心坐标无效。".into());
                     }
-                    match (diameter, depth) {
-                        (
-                            ParameterValue::Scalar { value: diameter, unit: ParameterUnit::Millimeter },
-                            ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter },
-                        ) if diameter.is_finite() && *diameter > 0.0 && depth.is_finite() && *depth > 0.0 => {}
-                        _ => return Err("Hole 孔径和深度必须是有效的正毫米数值。".into()),
+                    let valid_dimension = |value: &ParameterValue| match value {
+                        ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } =>
+                            value.is_finite() && *value > 0.0,
+                        ParameterValue::Expression(source) => !source.trim().is_empty(),
+                        _ => false,
+                    };
+                    if !valid_dimension(diameter) || !valid_dimension(depth) {
+                        return Err("Hole 孔径和深度必须是正毫米数值或有效参数表达式。".into());
                     }
                 }
                 FeatureDefinition::Counterbore { target, plane, center, diameter, depth } => {
@@ -4628,12 +4630,14 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
                         SketchPlane::Datum(id) => { self.document.resolved_datum_plane(id)?; }
                         _ => plane.validate()?,
                     }
-                    match (diameter, depth) {
-                        (
-                            ParameterValue::Scalar { value: diameter, unit: ParameterUnit::Millimeter },
-                            ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter },
-                        ) if diameter.is_finite() && *diameter > 0.0 && depth.is_finite() && *depth > 0.0 => {}
-                        _ => return Err("Counterbore 直径和深度必须是有效的正毫米数值。".into()),
+                    let valid_dimension = |value: &ParameterValue| match value {
+                        ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter } =>
+                            value.is_finite() && *value > 0.0,
+                        ParameterValue::Expression(source) => !source.trim().is_empty(),
+                        _ => false,
+                    };
+                    if !valid_dimension(diameter) || !valid_dimension(depth) {
+                        return Err("Counterbore 直径和深度必须是正毫米数值或有效参数表达式。".into());
                     }
                 }
                 FeatureDefinition::Countersink {
@@ -4653,15 +4657,19 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
                         || source_diameter != hole_diameter || source_depth != hole_depth {
                         return Err("Countersink 的底孔参数、中心和平面必须与上游 Hole 保持一致；请删除并重新创建失配的沉头特征。".into());
                     }
-                    let pilot = match (hole_diameter, hole_depth) {
-                        (
-                            ParameterValue::Scalar { value: pilot, unit: ParameterUnit::Millimeter },
-                            ParameterValue::Scalar { value: pilot_depth, unit: ParameterUnit::Millimeter },
-                        ) if pilot.is_finite() && *pilot > 0.0 && pilot_depth.is_finite() && *pilot_depth > 0.0 =>
-                            Some((*pilot, *pilot_depth)),
-                        (ParameterValue::Expression(_), ParameterValue::Expression(_)) => None,
-                        _ => return Err("Countersink 来源孔径和孔深必须同时是毫米数值或匹配表达式。".into()),
+                    let pilot_diameter = match hole_diameter {
+                        ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
+                            if value.is_finite() && *value > 0.0 => Some(*value),
+                        ParameterValue::Expression(source) if !source.trim().is_empty() => None,
+                        _ => return Err("Countersink 来源孔径必须是正毫米数值或有效表达式。".into()),
                     };
+                    let pilot_depth = match hole_depth {
+                        ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
+                            if value.is_finite() && *value > 0.0 => Some(*value),
+                        ParameterValue::Expression(source) if !source.trim().is_empty() => None,
+                        _ => return Err("Countersink 来源孔深必须是正毫米数值或有效表达式。".into()),
+                    };
+                    let pilot = pilot_diameter.zip(pilot_depth);
                     match (outer_diameter, included_angle) {
                         (
                             ParameterValue::Scalar { value: outer, unit: ParameterUnit::Millimeter },
