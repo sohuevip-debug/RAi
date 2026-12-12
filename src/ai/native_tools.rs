@@ -898,6 +898,8 @@ impl NativeTopologyModifierProposal {
                 crate::cad::resolve_edge_references(&source, &solid, &references).map_err(|e| format!("Edge 引用无法完整解析：{e}"))?,
             crate::cad::TopologyReferenceKind::Face =>
                 crate::cad::resolve_face_references(&source, &solid, &references).map_err(|e| format!("Face 引用无法完整解析：{e}"))?,
+            crate::cad::TopologyReferenceKind::Vertex =>
+                return Err("当前拓扑修改工具不接受 Vertex 引用。".into()),
         };
         Ok(Self {
             document_id: session.document.id.clone(),
