@@ -185,3 +185,33 @@ worker thread rather than the egui frame thread.
 This transport is a first real provider connection layer, not yet a complete
 autonomous agent loop or UI-managed provider settings screen. Model-generated
 edits remain proposals and cannot bypass explicit user approval.
+
+
+## AI workspace provider integration
+
+The AI modeling workspace now has a `发送给 AI 模型` action. It captures the
+current native Feature Tree context, submits the request on a background thread,
+and processes returned tool calls through the strict native dispatcher. The
+provider loop is bounded to five model/tool rounds per submitted request and
+provider-side parallel tool calls are disabled so an approval barrier cannot
+silently strand sibling calls.
+
+Read-only inspection and OCCT validation results are returned to the model.
+A proposed feature-parameter batch is displayed in the workspace with its
+changed fields, impacted downstream Features, and source document revision.
+The user can explicitly approve-and-apply it through the native transactional
+batch API, or reject it. After approval, the model receives a fresh-revision
+notice and may continue; stale proposals are rejected by the native API.
+Network I/O runs off the egui frame thread. Native CAD dispatch and approved
+model recomputation remain on the application thread.
+
+Configure the process environment before launching RAi:
+- `RAI_AI_API_KEY`: provider API key (required).
+- `RAI_AI_MODEL`: model identifier (required).
+- `RAI_AI_BASE_URL`: optional API base URL; defaults to
+  `https://api.openai.com/v1`. Use an HTTPS endpoint for remote providers;
+  localhost HTTP is allowed for local inference servers.
+
+This is an initial single-user provider workflow. It does not yet include
+streaming tokens, persisted conversation history, provider selection UI,
+automatic design approval, or arbitrary CAD/script execution.
