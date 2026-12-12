@@ -25,7 +25,7 @@ pub fn native_agent_tool_schema(name: &str) -> Option<&'static str> {
     match name {
         "inspect_native_model" => Some(r#"{"type":"object","properties":{},"required":[],"additionalProperties":false}"#),
         "propose_feature_parameter_batch" => Some(r#"{"type":"object","properties":{"changes":{"type":"array","minItems":1,"items":{"type":"object","properties":{"feature_id":{"type":"string","minLength":1},"field":{"type":"string","enum":["distance","angle","depth","spacing","radius","thickness"]},"expression":{"type":"string","minLength":1}},"required":["feature_id","field","expression"],"additionalProperties":false}}},"required":["changes"],"additionalProperties":false}"#),
-        "propose_sketch_constraint" => Some(r#"{"type":"object","properties":{"feature_id":{"type":"string","minLength":1},"constraint_id":{"type":"string","minLength":1},"kind":{"type":"string","enum":["coincident","horizontal","vertical","distance","radius","diameter","angle","parallel","perpendicular","equal","tangent","concentric","fixed"]},"entities":{"type":"array","minItems":1,"maxItems":2,"items":{"type":"string","minLength":1}},"value":{"type":"number"},"unit":{"type":"string","enum":["mm","cm","m","deg","rad"]}},"required":["feature_id","constraint_id","kind","entities"],"additionalProperties":false}"#),
+        "propose_sketch_constraint" => Some(r#"{"type":"object","properties":{"feature_id":{"type":"string","minLength":1},"constraint_id":{"type":"string","minLength":1},"kind":{"type":"string","enum":["coincident","horizontal","vertical","distance","radius","diameter","angle","parallel","perpendicular","equal","tangent","concentric","fixed"]},"entities":{"type":"array","minItems":1,"maxItems":2,"items":{"type":"string","minLength":1}},"value":{"type":["number","null"]},"unit":{"type":["string","null"],"enum":["mm","cm","m","deg","rad",null]}},"required":["feature_id","constraint_id","kind","entities","value","unit"],"additionalProperties":false}"#),
         "propose_native_modeling_plan" => Some(r#"{"type":"object","properties":{"request_text":{"type":"string","minLength":1}},"required":["request_text"],"additionalProperties":false}"#),
         "validate_native_document" => Some(r#"{"type":"object","properties":{},"additionalProperties":false}"#),
         _ => None,
@@ -191,11 +191,11 @@ pub fn parse_native_agent_tool_call(
             if !matches!(kind.as_str(), "coincident"|"horizontal"|"vertical"|"distance"|"radius"|"diameter"|"angle"|"parallel"|"perpendicular"|"equal"|"tangent"|"concentric"|"fixed") {
                 return Err(format!("不支持的草图约束类型：{kind}"));
             }
-            let value = object.get("value").map(|value| value.as_f64()
+            let value = object.get("value").filter(|value| !value.is_null()).map(|value| value.as_f64()
                 .filter(|value| value.is_finite())
-                .ok_or_else(|| "value 必须是有限数值。".to_string())).transpose()?;
-            let unit = object.get("unit").map(|value| value.as_str()
-                .map(str::to_string).ok_or_else(|| "unit 必须是字符串。".to_string())).transpose()?;
+                .ok_or_else(|| "value 必须是有限数值或 null。".to_string())).transpose()?;
+            let unit = object.get("unit").filter(|value| !value.is_null()).map(|value| value.as_str()
+                .map(str::to_string).ok_or_else(|| "unit 必须是字符串或 null。".to_string())).transpose()?;
             let dimensional = matches!(kind.as_str(), "distance"|"radius"|"diameter"|"angle");
             if dimensional != value.is_some() || dimensional != unit.is_some() {
                 return Err("Distance/Radius/Diameter/Angle 必须同时提供 value 和 unit；其他约束不得提供。".into());
@@ -277,8 +277,7 @@ pub fn dispatch_native_agent_tool(
             Ok(NativeAgentToolResponse::FeatureBatchProposal(proposal))
         }
         NativeAgentToolRequest::ProposeSketchConstraint { feature_id, constraint_id, kind, entities, value, unit } => {
-            use crate::cad::feature::{ParameterUnit, ParameterValue};
-            use crate::cad::sketch::{SketchConstraint, SketchConstraintKind};
+            use crate::cad::{ParameterUnit, ParameterValue, SketchConstraint, SketchConstraintKind};
             let kind = match kind.as_str() {
                 "coincident" => SketchConstraintKind::Coincident,
                 "horizontal" => SketchConstraintKind::Horizontal,
@@ -444,6 +443,7 @@ pub fn execute_native_agent_turn(
         let requires_approval = matches!(
             response,
             Ok(NativeAgentToolResponse::FeatureBatchProposal(_)
+                | NativeAgentToolResponse::SketchConstraintProposal(_)
                 | NativeAgentToolResponse::ModelingPlanProposal { .. })
         );
         results.push(NativeAgentToolResult {
