@@ -626,6 +626,19 @@ impl CadDocument {
         if replacements.is_empty() {
             return Err(fail("TOPOLOGY_REMAP_EMPTY", "OCCT history transfer produced no replacement references.".into()));
         }
+        let affected_owners: BTreeSet<_> = self.topology_reference_bindings_for_source(source_feature)
+            .into_iter().filter(|(owner, _)| owner != result_feature)
+            .map(|(owner, _)| owner).collect();
+        let chained_owners: Vec<_> = affected_owners.iter().filter(|owner| {
+            self.topology_reference_bindings_for_source(owner)
+                .iter().any(|(downstream, _)| downstream != *owner)
+        }).map(|owner| owner.0.clone()).collect();
+        if !chained_owners.is_empty() {
+            return Err(fail("TOPOLOGY_REMAP_CHAIN_UNSUPPORTED", format!(
+                "Topology remap would change downstream feature outputs {:?}; multi-stage history composition is not available.",
+                chained_owners
+            )));
+        }
 
         let mut candidate = self.clone();
         let mut changed_features = Vec::new();
