@@ -153,7 +153,7 @@ pub fn plan_gdt_annotations(
             bounds_mm: [origin[0], origin[1]-3.5, origin[0]+width, origin[1]+3.5],
         });
     }
-    if by_id.keys().any(|id| !required.contains(id)) {
+    if by_id.keys().any(|id| !required.contains(*id)) {
         return Err("GD&T attachment set contains an item with no matching authored datum/frame".into());
     }
     Ok(output)
@@ -228,8 +228,22 @@ pub fn audit_gdt_annotations(
         }
         occupied.entry(frame.sheet_number).or_default().push((frame.frame_id.clone(), frame.bounds_mm));
     }
-    if placed.datums.len() != gdt.datums.len() || placed.frames.len() != gdt.frames.len() {
-        out.push(DrawingProblem::error(DrawingProblemCode::InvalidGdtIntent, Some(&spec.id), "planned GD&T annotation coverage differs from authored intent"));
+    let mut attachment_ids = BTreeSet::new();
+    for attachment in &placed.attachments {
+        if !attachment_ids.insert(attachment.item_id.as_str()) {
+            out.push(DrawingProblem::error(DrawingProblemCode::DuplicateIdentifier, Some(&attachment.item_id), "duplicate serialized GD&T attachment ID"));
+        }
+        if !gdt.datums.iter().any(|d| d.id == attachment.item_id)
+            && !gdt.frames.iter().any(|f| f.id == attachment.item_id) {
+            out.push(DrawingProblem::error(DrawingProblemCode::InvalidGdtIntent, Some(&attachment.item_id), "serialized GD&T attachment has no authored datum/frame"));
+        }
+        if !attachment.anchor_mm.iter().all(|v| v.is_finite()) {
+            out.push(DrawingProblem::error(DrawingProblemCode::LayoutOverflow, Some(&attachment.item_id), "serialized OCCT attachment anchor is non-finite"));
+        }
+    }
+    if placed.attachments.len() != gdt.datums.len() + gdt.frames.len()
+        || placed.datums.len() != gdt.datums.len() || placed.frames.len() != gdt.frames.len() {
+        out.push(DrawingProblem::error(DrawingProblemCode::InvalidGdtIntent, Some(&spec.id), "planned GD&T annotation/attachment coverage differs from authored intent"));
     }
     for (sheet_number, items) in &occupied {
         let Some(sheet) = plan.sheets.iter().find(|s| s.number == *sheet_number) else {
