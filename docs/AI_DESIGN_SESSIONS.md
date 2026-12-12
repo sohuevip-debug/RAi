@@ -57,6 +57,13 @@ Edits are represented as inert proposals bound to the exact document ID and revi
 
 The adapter intentionally does not expose arbitrary document JSON mutation, raw B-Rep mutation, shell commands, filesystem access, or an independent geometry executor. A stale proposal is rejected rather than rebased silently. This is a local in-process tool contract; a network-facing agent protocol, provider integration, permission UI, and audit log are not implied by this module.
 
+
+### Atomic multi-feature edits
+
+The native modeling session now accepts a batch of feature parameter-expression changes. It validates every target before mutation, rejects duplicate field edits, computes the transitive downstream dependency closure, marks affected features dirty, increments the document revision once, and performs one document-wide native recompute. The batch creates one undo entry. If validation or OCCT recompute fails, the entire document is restored and redo history is preserved.
+
+The AI adapter exposes this as `NativeFeatureEditBatch`: it captures the document ID/revision, reports the changed features plus their downstream impact, requires explicit approval, rejects stale proposals, and delegates to the native batch API. It does not bypass the native evaluator or provide arbitrary FeatureDefinition replacement. This is the first atomic edit path; mixed named-parameter and feature-definition edits, UI review diffs, and provider-driven autonomous planning remain future work.
+
 ## OCCT geometry evidence
 
 The AI apply path uses `NativeModelingSession::current_body_solids()`, which routes through RAi's existing document-body evaluator and OCCT-backed feature outputs. It does not create a parallel kernel.
