@@ -77,7 +77,7 @@ pub fn write_sheet_svg(
         if intent.view_id!=d.view_id||intent.kind!=d.kind||view.sheet_number!=d.sheet_number{
             return Err(format!("dimension '{}' is inconsistent with its intent or sheet placement",d.dimension_id));
         }
-        if !matches!(d.kind,DimensionKind::Linear|DimensionKind::Coordinate|DimensionKind::Radius|DimensionKind::Diameter){
+        if !matches!(d.kind,DimensionKind::Linear|DimensionKind::Coordinate|DimensionKind::Radius|DimensionKind::Diameter|DimensionKind::HoleCallout){
             return Err(format!("dimension '{}' is not yet supported by SVG sheet renderer",d.dimension_id));
         }
     }
