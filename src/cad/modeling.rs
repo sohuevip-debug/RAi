@@ -4558,6 +4558,63 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
                         _ => return Err("Pocket 深度必须是有效的正毫米数值。".into()),
                     }
                 }
+                FeatureDefinition::Hole { target, plane, center, diameter, depth, .. } => {
+                    let target_node = self.document.features.get(target).ok_or("Hole 目标特征不存在")?;
+                    if target_node.body != primary_body.id {
+                        return Err("Hole 必须引用同一主 Body 的前一步实体。".into());
+                    }
+                    plane.validate()?;
+                    if center.iter().any(|value| !value.is_finite()) {
+                        return Err("Hole 中心坐标无效。".into());
+                    }
+                    match (diameter, depth) {
+                        (
+                            ParameterValue::Scalar { value: diameter, unit: ParameterUnit::Millimeter },
+                            ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter },
+                        ) if diameter.is_finite() && *diameter > 0.0 && depth.is_finite() && *depth > 0.0 => {}
+                        _ => return Err("Hole 孔径和深度必须是有效的正毫米数值。".into()),
+                    }
+                }
+                FeatureDefinition::Counterbore { target, plane, center, diameter, depth } => {
+                    let target_node = self.document.features.get(target).ok_or("Counterbore 目标特征不存在")?;
+                    if target_node.body != primary_body.id || center.iter().any(|value| !value.is_finite()) {
+                        return Err("Counterbore 必须引用同一主 Body 的前一步实体，且中心坐标有效。".into());
+                    }
+                    plane.validate()?;
+                    match (diameter, depth) {
+                        (
+                            ParameterValue::Scalar { value: diameter, unit: ParameterUnit::Millimeter },
+                            ParameterValue::Scalar { value: depth, unit: ParameterUnit::Millimeter },
+                        ) if diameter.is_finite() && *diameter > 0.0 && depth.is_finite() && *depth > 0.0 => {}
+                        _ => return Err("Counterbore 直径和深度必须是有效的正毫米数值。".into()),
+                    }
+                }
+                FeatureDefinition::Countersink {
+                    target, plane, center, hole_diameter, outer_diameter, included_angle,
+                } => {
+                    let target_node = self.document.features.get(target).ok_or("Countersink 目标 Hole 不存在")?;
+                    if target_node.body != primary_body.id {
+                        return Err("Countersink 必须引用同一主 Body 的前一步 Hole。".into());
+                    }
+                    let FeatureDefinition::Hole {
+                        plane: hole_plane, center: hole_center, diameter: source_diameter, ..
+                    } = &target_node.definition else {
+                        return Err("Countersink 的直接上游必须是原生 Hole 特征。".into());
+                    };
+                    if plane != hole_plane || center != hole_center || source_diameter != hole_diameter {
+                        return Err("Countersink 的底孔参数、中心和平面必须与上游 Hole 保持一致。".into());
+                    }
+                    match (hole_diameter, outer_diameter, included_angle) {
+                        (
+                            ParameterValue::Scalar { value: hole_diameter, unit: ParameterUnit::Millimeter },
+                            ParameterValue::Scalar { value: outer_diameter, unit: ParameterUnit::Millimeter },
+                            ParameterValue::Scalar { value: angle, unit: ParameterUnit::Degree },
+                        ) if hole_diameter.is_finite() && *hole_diameter > 0.0
+                            && outer_diameter.is_finite() && *outer_diameter > *hole_diameter
+                            && angle.is_finite() && (60.0..=120.0).contains(angle) => {}
+                        _ => return Err("Countersink 底孔/大端直径或全角参数无效。".into()),
+                    }
+                }
                 FeatureDefinition::Boolean { target, tool, .. } => {
                     let target_node = self.document.features.get(target).ok_or("Boolean 目标特征不存在")?;
                     let tool_node = self.document.features.get(tool).ok_or("Boolean 工具体征不存在")?;
@@ -4646,8 +4703,12 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
         let has_modifier = self.document.features.values().any(|node| matches!(
             &node.definition, FeatureDefinition::Fillet { .. } | FeatureDefinition::Chamfer { .. } | FeatureDefinition::Shell { .. }
         ));
+        let has_hole_features = self.document.features.values().any(|node| matches!(
+            &node.definition,
+            FeatureDefinition::Hole { .. } | FeatureDefinition::Counterbore { .. } | FeatureDefinition::Countersink { .. }
+        ));
         let has_shell = self.document.features.values().any(|node| matches!(&node.definition, FeatureDefinition::Shell { .. }));
-        if has_boolean || (has_pocket && has_modifier) || has_shell {
+        if has_boolean || has_hole_features || (has_pocket && has_modifier) || has_shell {
             return self.validate_boolean_document();
         }
         if self.document.features.is_empty() && self.document.bodies.is_empty() { return Ok(()); }
