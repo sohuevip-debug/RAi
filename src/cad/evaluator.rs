@@ -428,8 +428,10 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                         | FeatureDefinition::Countersink { plane, .. } => Some(plane),
                         _ => None,
                     };
-                    if let Some(SketchPlane::Datum(datum_id)) = plane {
-                        *plane = document.resolved_datum_plane(datum_id)?.sketch_plane();
+                    if let Some(plane_ref) = plane {
+                        if let SketchPlane::Datum(datum_id) = plane_ref {
+                            *plane_ref = document.resolved_datum_plane(datum_id)?.sketch_plane();
+                        }
                     }
                     evaluator(&resolved_feature, &outputs, self.kernel)?
                 }
