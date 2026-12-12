@@ -183,7 +183,8 @@ fn build_pdf(pages:Vec<(f64,f64,String)>,drawing_id:&str,revision:u64)->Result<V
 #[cfg(test)]
 mod tests{
     use super::*;
-    #[test]fn pdf_literal_escapes_delimiters(){let mut s=String::new();pdf_text(&mut s,1.0,2.0,3.0,"A (B) \\ C").unwrap();assert!(s.contains(r"(A \(B\) \\\\ C) Tj"));}
+    #[test]fn pdf_literal_escapes_delimiters(){let mut s=String::new();pdf_text(&mut s,1.0,2.0,3.0,"A (B) \\ C").unwrap();assert!(s.contains(r"(A \(B\) \\ C) Tj"));}
     #[test]fn rejects_non_ascii_text_without_embedded_unicode_font(){let mut s=String::new();assert!(pdf_text(&mut s,0.0,0.0,3.0,"孔").is_err());}
     #[test]fn emits_pdf_header_and_xref(){let pdf=build_pdf(vec![(100.0,80.0,"0 0 m 1 1 l S\n".into())],"D-1",2).unwrap();assert!(pdf.starts_with(b"%PDF-1.4"));assert!(pdf.ends_with(b"%%EOF\n"));assert!(std::str::from_utf8(&pdf).unwrap().contains("xref\n"));}
+    #[test]fn creates_a_single_document_with_multiple_pages(){let pdf=build_pdf(vec![(100.0,80.0,String::new()),(200.0,140.0,String::new())],"D-2",3).unwrap();let text=std::str::from_utf8(&pdf).unwrap();assert!(text.contains("/Count 2"));assert!(text.contains("/MediaBox [0 0 566.9291 396.8504]"));}
 }
