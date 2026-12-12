@@ -6813,6 +6813,29 @@ mod tests {
     }
 
     #[test]
+    fn native_hole_feature_updates_body_tip_and_undo_restores_solid() {
+        let mut session = NativeModelingSession::new();
+        let original = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 20.0, depth: 10.0,
+        }).unwrap();
+        let original_volume = original.volume();
+        let body = BodyId::new(BODY_ID);
+        let drilled = session.create_hole_on_body(
+            &body, [10.0, 10.0], 6.0, 4.0, PocketExtent::Blind,
+        ).unwrap();
+        assert!(drilled.is_valid());
+        assert!(drilled.volume() < original_volume);
+        let tip = session.document.bodies[&body].tip.clone().unwrap();
+        assert!(matches!(
+            session.document.features[&tip].definition,
+            FeatureDefinition::Hole { .. }
+        ));
+        assert!(session.undo_bodies().unwrap().is_some());
+        let restored = session.current_body_solid(&body).unwrap();
+        assert!((restored.volume() - original_volume).abs() < 1.0e-6);
+    }
+
+    #[test]
     fn body_scoped_modifier_keeps_other_body_geometry_and_history_independent() {
         let mut session = NativeModelingSession::new();
         let first = session.create_rectangle_extrusion(RectExtrudeParameters {
