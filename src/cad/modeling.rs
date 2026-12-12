@@ -117,25 +117,7 @@ impl Default for NativeModelingSession {
 }
 
 fn expression_identifiers(source: &str) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-    let mut token = String::new();
-    let flush = |token: &mut String, names: &mut BTreeSet<String>| {
-        if !token.is_empty() {
-            if token.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-                && !matches!(token.as_str(), "mm" | "cm" | "m" | "in" | "ft" | "deg" | "rad") {
-                names.insert(std::mem::take(token));
-            } else { token.clear(); }
-        }
-    };
-    for ch in source.chars() {
-        if ch.is_ascii_alphanumeric() || ch == '_' {
-            token.push(ch);
-        } else {
-            flush(&mut token, &mut names);
-        }
-    }
-    flush(&mut token, &mut names);
-    names
+    super::expression::referenced_identifiers(source)
 }
 
 fn feature_parameter_expressions(definition: &FeatureDefinition) -> Vec<&str> {
