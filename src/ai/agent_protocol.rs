@@ -955,4 +955,88 @@ mod tests {
         };
         assert!(matches!(request, NativeAgentToolRequest::ProposeFeatureParameterBatch { .. }));
     }
+
+    #[test]
+    fn sketch_solid_feature_dispatch_is_inert_and_returns_approval_proposal() {
+        let mut session = NativeModelingSession::new();
+        let body = session.create_body("dispatch-body", "Dispatch Body").unwrap();
+        let sketch_id = crate::cad::FeatureId::new("dispatch-sketch");
+        let sketch = crate::cad::parse_profile_text(
+            "L,0,0,20,0\\nL,20,0,20,10\\nL,20,10,0,10\\nL,0,10,0,0"
+        ).unwrap();
+        session.create_sketch_on_body(&body, sketch_id.clone(), "Profile", sketch).unwrap();
+        let revision = session.document.revision;
+        let response = dispatch_native_agent_tool(
+            &session,
+            NativeAgentToolRequest::ProposeSketchSolidFeature {
+                body_id: body.0.clone(),
+                sketch_feature_id: sketch_id.0.clone(),
+                operation: "extrude".into(),
+                value: 15.0,
+                symmetric: false,
+                axis: None,
+                pocket_extent: None,
+            },
+        ).unwrap();
+        match response {
+            NativeAgentToolResponse::SketchSolidFeatureProposal(proposal) => {
+                assert!(!proposal.is_approved());
+                let json: serde_json::Value = serde_json::from_str(
+                    &NativeAgentToolResponse::SketchSolidFeatureProposal(proposal)
+                        .to_provider_json().unwrap()
+                ).unwrap();
+                assert_eq!(json["requires_user_approval"], true);
+                assert_eq!(json["applied"], false);
+            }
+            other => panic!("unexpected response: {other:?}"),
+        }
+        assert_eq!(session.document.revision, revision);
+        assert!(session.document.bodies[&body].tip.is_none());
+    }
+
+    #[test]
+    fn sketch_solid_feature_stops_agent_turn_before_later_mutations() {
+        let mut session = NativeModelingSession::new();
+        let body = session.create_body("barrier-body", "Barrier Body").unwrap();
+        let sketch_id = crate::cad::FeatureId::new("barrier-sketch");
+        let sketch = crate::cad::parse_profile_text(
+            "L,0,0,20,0\\nL,20,0,20,10\\nL,20,10,0,10\\nL,0,10,0,0"
+        ).unwrap();
+        session.create_sketch_on_body(&body, sketch_id.clone(), "Profile", sketch).unwrap();
+        let revision = session.document.revision;
+        let arguments = serde_json::json!({
+            "body_id": body.0,
+            "sketch_feature_id": sketch_id.0,
+            "operation": "extrude",
+            "value": 15.0,
+            "symmetric": false,
+            "axis_origin": null,
+            "axis_direction": null,
+            "local_axis_origin": null,
+            "local_axis_direction": null,
+            "pocket_extent": null
+        }).to_string();
+        let run = execute_native_agent_turn(
+            &session,
+            vec![
+                NativeAgentToolCall {
+                    id: "solid-1".into(),
+                    name: "propose_sketch_solid_feature".into(),
+                    arguments_json: arguments,
+                },
+                NativeAgentToolCall {
+                    id: "inspect-after".into(),
+                    name: "inspect_native_model".into(),
+                    arguments_json: "{}".into(),
+                },
+            ],
+        ).unwrap();
+        assert_eq!(run.status, NativeAgentRunStatus::AwaitingUserApproval);
+        assert_eq!(run.results.len(), 1);
+        assert_eq!(run.deferred_calls.len(), 1);
+        assert_eq!(run.deferred_calls[0].id, "inspect-after");
+        assert_eq!(session.document.revision, revision);
+        assert!(session.document.bodies[&body].tip.is_none());
+    }
+
 }
