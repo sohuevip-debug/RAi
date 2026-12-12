@@ -107,6 +107,21 @@ impl NativeAgentBrief {
                 plane.attachment_offset_mm, plane.attachment_rotation_degrees
             ));
         }
+        for body_topology in &snapshot.topology {
+            lines.push(format!(
+                "TOPOLOGY body={} source_feature={} faces={} edges={}",
+                body_topology.body_id, body_topology.source_feature_id,
+                body_topology.face_references.len(), body_topology.edge_references.len()
+            ));
+            for (index, reference) in body_topology.face_references.iter().enumerate() {
+                lines.push(format!("FACE_REF body={} index={} source={} token={}",
+                    body_topology.body_id, index, reference.source_feature.0, reference.persistent_name));
+            }
+            for (index, reference) in body_topology.edge_references.iter().enumerate() {
+                lines.push(format!("EDGE_REF body={} index={} source={} token={}",
+                    body_topology.body_id, index, reference.source_feature.0, reference.persistent_name));
+            }
+        }
         for (name, expression) in &snapshot.named_parameters {
             lines.push(format!("PARAM {} = {}", name, expression));
         }
@@ -141,7 +156,8 @@ mod tests {
         NativeCadContextSnapshot {
             document_id: "doc-1".into(), document_name: "Bracket".into(),
             document_revision: 4, length_unit: "Millimeter".into(),
-            bodies: vec![], features: vec![], sketches: vec![], named_parameters: vec![],
+            bodies: vec![], features: vec![], sketches: vec![], datum_planes: vec![],
+            topology: vec![], named_parameters: vec![],
         }
     }
 
