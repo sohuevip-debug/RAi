@@ -6862,7 +6862,7 @@ mod tests {
         let mut session = NativeModelingSession::new();
         let body_id = session.create_body("body-turned", "车削件").unwrap();
         let sketch = crate::cad::parse_profile_text(
-            "L,10,0,30,0\\nL,30,0,30,20\\nL,30,20,10,20\\nL,10,20,10,0"
+            "L,10,0,30,0\nL,30,0,30,20\nL,30,20,10,20\nL,10,20,10,0"
         ).unwrap();
         let solid = session.create_revolve_on_body_sketch_axis(
             &body_id, sketch, [0.0, 0.0], [0.0, 1.0], 360.0,
@@ -7030,7 +7030,7 @@ mod tests {
         let body_id = session.create_body("body-revolve-existing-sketch", "已有草图旋转件").unwrap();
         let sketch_id = FeatureId::new("sketch-revolve-existing");
         let sketch = crate::cad::parse_profile_text(
-            "L,10,0,30,0\\nL,30,0,30,20\\nL,30,20,10,20\\nL,10,20,10,0"
+            "L,10,0,30,0\nL,30,0,30,20\nL,30,20,10,20\nL,10,20,10,0"
         ).unwrap();
         session.create_sketch_on_body(
             &body_id, sketch_id.clone(), "旋转轮廓", sketch,
@@ -7095,7 +7095,7 @@ mod tests {
         let body_id = session.create_body("body-extrude-existing-sketch", "草图拉伸件").unwrap();
         let sketch_id = FeatureId::new("sketch-extrude-existing");
         let sketch = crate::cad::parse_profile_text(
-            "L,0,0,20,0\\nL,20,0,20,10\\nL,20,10,0,10\\nL,0,10,0,0"
+            "L,0,0,20,0\nL,20,0,20,10\nL,20,10,0,10\nL,0,10,0,0"
         ).unwrap();
         session.create_sketch_on_body(
             &body_id, sketch_id.clone(), "矩形轮廓", sketch,
