@@ -373,6 +373,19 @@ mod tests {
     }
 
     #[test]
+    fn agent_turn_enforces_tool_call_budget_before_dispatch() {
+        let session = NativeModelingSession::new();
+        let calls = (0..=MAX_NATIVE_AGENT_TOOL_CALLS_PER_TURN).map(|index| {
+            NativeAgentToolCall {
+                id: format!("call-{index}"),
+                name: "inspect_native_model".into(),
+                arguments_json: "{}".into(),
+            }
+        }).collect();
+        assert!(execute_native_agent_turn(&session, calls).is_err());
+    }
+
+    #[test]
     fn tool_requests_are_explicit_and_closed() {
         let request = NativeAgentToolRequest::ProposeFeatureParameterBatch {
             changes: vec![("extrude".into(), "distance".into(), "40 mm".into())],
