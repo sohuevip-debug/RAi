@@ -1420,7 +1420,7 @@ impl NativeModelingSession {
 
     /// Add a native counterbore seat cut to the current Body Tip.
     /// Geometry is evaluated through the existing OCCT Pocket kernel path.
-    pub fn create_counterbore_on_body(
+    fn create_counterbore_on_body(
         &mut self,
         body_id: &BodyId,
         plane: SketchPlane,
