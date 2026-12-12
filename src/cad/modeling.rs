@@ -6945,4 +6945,69 @@ mod tests {
     }
 
 
+
+    #[test]
+    fn revolve_from_existing_sketch_feature_preserves_native_sketch_identity() {
+        let mut session = NativeModelingSession::new();
+        let body_id = session.create_body("body-revolve-existing-sketch", "已有草图旋转件").unwrap();
+        let sketch_id = FeatureId::new("sketch-revolve-existing");
+        let sketch = crate::cad::parse_profile_text(
+            "L,10,0,30,0\\nL,30,0,30,20\\nL,30,20,10,20\\nL,10,20,10,0"
+        ).unwrap();
+        session.create_sketch_on_body(
+            &body_id, sketch_id.clone(), "旋转轮廓", sketch,
+        ).unwrap();
+
+        let solid = session.create_revolve_from_sketch_feature(
+            &body_id,
+            &sketch_id,
+            crate::cad::AxisReference {
+                origin: [0.0, 0.0, 0.0],
+                direction: [0.0, 1.0, 0.0],
+                sketch_local: Some(crate::cad::SketchLocalAxis {
+                    origin: [0.0, 0.0],
+                    direction: [0.0, 1.0],
+                }),
+            },
+            360.0,
+        ).unwrap();
+
+        assert!(solid.is_valid());
+        assert!(solid.volume() > 0.0);
+        let tip = session.document.bodies[&body_id].tip.clone().unwrap();
+        assert!(matches!(
+            &session.document.features[&tip].definition,
+            FeatureDefinition::Revolve { profile, .. } if profile == &sketch_id
+        ));
+        assert_eq!(session.document.features.len(), 2);
+        session.undo_bodies().unwrap();
+        assert!(session.document.bodies[&body_id].tip.is_none());
+        assert!(session.document.features.contains_key(&sketch_id));
+    }
+
+    #[test]
+    fn pocket_from_sketch_feature_rejects_cross_body_and_non_sketch_inputs() {
+        let mut session = NativeModelingSession::new();
+        let first = session.create_body("body-pocket-a", "A").unwrap();
+        let second = session.create_body("body-pocket-b", "B").unwrap();
+        let sketch_id = FeatureId::new("sketch-pocket-wrong-body");
+        session.create_sketch_on_body(
+            &first,
+            sketch_id.clone(),
+            "独立草图",
+            SketchDefinition {
+                plane: SketchPlane::GlobalXy,
+                entities: vec![SketchEntity {
+                    id: "point".into(),
+                    geometry: SketchEntityGeometry::Point { position: [0.0, 0.0] },
+                }],
+                constraints: Vec::new(),
+            },
+        ).unwrap();
+        let error = session.create_pocket_from_sketch_feature(
+            &second, &sketch_id, 2.0, PocketExtent::Blind, None,
+        ).unwrap_err();
+        assert!(error.contains("不属于 Body"));
+        assert!(session.document.bodies[&second].tip.is_none());
+    }
 }
