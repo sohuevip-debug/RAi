@@ -3,7 +3,7 @@ use std::{cell::RefCell, collections::BTreeSet};
 use super::{
     document::{Body, CadDocument, CadLengthUnit, FeatureState},
     feature::{AxisReference, SketchLocalAxis, BodyId, FeatureDefinition, FeatureId, FeatureNode, ParameterUnit, ParameterValue, PocketExtent, TopologyReference, TopologyReferenceKind},
-    topology::{capture_edge_reference, capture_face_reference},
+    topology::{capture_edge_reference, capture_face_reference, capture_vertex_reference},
     sketch::{DatumPlane, DatumPlaneAttachment, SketchDefinition, SketchEntity, SketchEntityGeometry, SketchPlane},
     profile::{evaluate_profile, polygon_points, polygon_sketch, profile_to_text, validate_polygon},
 };
