@@ -29,7 +29,7 @@ pub use svg::{write_projection_svg, SvgExportOptions};
 pub use svg_sheet::{write_drawing_svg_sheets, write_sheet_svg};
 pub use validation::audit_drawing_plan;
 pub use pdf::{write_drawing_pdf, write_drawing_pdf_with_gdt, PdfExportOptions};
-pub use dxf::write_sheet_dxf_with_gdt;
+pub use dxf::{write_drawing_dxf_sheets_with_gdt, write_sheet_dxf_with_gdt};
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
