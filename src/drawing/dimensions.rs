@@ -276,7 +276,8 @@ mod tests {
             }],
         };
         let cache = FeatureOutputCache::default();
-        let document = CadDocument::new("m", "Model", crate::cad::CadLengthUnit::Millimeter);
+        let mut document = CadDocument::new("m", "Model", crate::cad::CadLengthUnit::Millimeter);
+        document.revision = 2;
         let plan = plan_projection_layout_with_cache(&spec, &[projection], &document, &cache);
         assert!(!plan.is_complete());
         assert!(plan.problems.iter().any(|problem|
