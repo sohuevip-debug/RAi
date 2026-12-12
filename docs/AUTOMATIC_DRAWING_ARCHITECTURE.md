@@ -329,10 +329,11 @@ loaded from external serialized sources.
 
 The release audit now rejects non-finite dimension anchor coordinates explicitly.
 This matters because comparisons against NaN are false and a bounds-only check
-could otherwise let a malformed annotation through. The audit also checks the
-reserved note-band rectangle independently of the title block, matching the
-planner's placement constraints. Focused regression coverage verifies that
-NaN and infinity are not accepted as valid annotation points.
+could otherwise let a malformed annotation through. Focused regression
+coverage verifies that NaN and infinity are not accepted as valid annotation
+points. The planner continues to reserve the note band and title block during
+candidate placement; the renderer-independent audit's independent leader and
+note-band geometry checks remain follow-up work.
 
 The audit remains intentionally conservative: it validates serialized plans
 without claiming to reconstruct OCCT leader topology. Candidate leader crossing
