@@ -45,7 +45,17 @@ pub struct NativeCadContextSnapshot {
     pub features: Vec<NativeFeatureContext>,
     pub sketches: Vec<NativeSketchContext>,
     pub datum_planes: Vec<NativeDatumPlaneContext>,
+    pub topology: Vec<NativeBodyTopologyContext>,
     pub named_parameters: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativeBodyTopologyContext {
+    pub body_id: String,
+    pub source_feature_id: String,
+    /// Opaque persistent references, never transient viewport indices.
+    pub face_references: Vec<crate::cad::TopologyReference>,
+    pub edge_references: Vec<crate::cad::TopologyReference>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -109,6 +119,27 @@ impl NativeCadContextSnapshot {
                 solve_error,
             })
         }).collect();
+        // Give the agent real persistent topology tokens for downstream
+        // feature proposals. Viewport indices are intentionally not persisted.
+        let mut topology = Vec::new();
+        for body in document.bodies.values() {
+            let Some(source_feature_id) = body.tip.as_ref() else { continue };
+            let solid = session.current_body_solid(&body.id)?;
+            let face_count = solid.iter_face().count();
+            let edge_count = solid.iter_edge().count();
+            let face_references = if face_count == 0 { Vec::new() } else {
+                session.capture_body_face_references(&body.id, &(0..face_count).collect::<Vec<_>>())?
+            };
+            let edge_references = if edge_count == 0 { Vec::new() } else {
+                session.capture_body_edge_references(&body.id, &(0..edge_count).collect::<Vec<_>>())?
+            };
+            topology.push(NativeBodyTopologyContext {
+                body_id: body.id.0.clone(),
+                source_feature_id: source_feature_id.0.clone(),
+                face_references,
+                edge_references,
+            });
+        }
         let datum_planes = document.datum_planes.iter().filter_map(|(id, _)| {
             let resolved = match document.resolved_datum_plane(id) {
                 Ok(plane) => plane,
@@ -135,6 +166,7 @@ impl NativeCadContextSnapshot {
             features,
             sketches,
             datum_planes,
+            topology,
             named_parameters: document.parameters.iter().map(|(name, expression)| {
                 (name.clone(), expression.clone())
             }).collect(),
