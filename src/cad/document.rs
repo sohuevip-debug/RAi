@@ -579,11 +579,9 @@ impl CadDocument {
         replacements: &BTreeMap<String, super::feature::TopologyReference>,
     ) -> Result<usize, CadDocumentError> {
         let fail = |code, message: String| CadDocumentError { code, message };
-        if source_feature == result_feature || !self.features.contains_key(source_feature)
-            || !self.features.contains_key(result_feature)
-        {
+        if !self.features.contains_key(source_feature) || !self.features.contains_key(result_feature) {
             return Err(fail("TOPOLOGY_REMAP_FEATURE_INVALID", format!(
-                "Topology remap requires distinct existing source '{}' and result '{}' features.",
+                "Topology remap requires existing source '{}' and result '{}' features.",
                 source_feature.0, result_feature.0
             )));
         }
