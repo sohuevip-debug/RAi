@@ -33,7 +33,7 @@ pub fn native_agent_tool_schema(name: &str) -> Option<&'static str> {
 }
 
 /// Typed requests after provider JSON has been parsed and schema-checked.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum NativeAgentToolRequest {
     InspectNativeModel,
     ProposeFeatureParameterBatch { changes: Vec<(String, String, String)> },
