@@ -133,7 +133,7 @@ pub fn write_drawing_pdf(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proje
             line(&mut c,a,[p0[0]+e[0],p0[1]+e[1]],0.15);line(&mut c,b,[p1[0]+e[0],p1[1]+e[1]],0.15);line(&mut c,p0,p1,0.18);
             let angle=(p1[1]-p0[1]).atan2(p1[0]-p0[0]);let len=2.0;
             for (tip,sign) in [(p0,1.0),(p1,-1.0)]{let a1=angle+sign*0.45;let a2=angle-sign*0.45;line(&mut c,tip,[tip[0]+len*a1.cos(),tip[1]+len*a1.sin()],0.18);line(&mut c,tip,[tip[0]+len*a2.cos(),tip[1]+len*a2.sin()],0.18);}
-            let pdf_label=d.formatted_text.replace("⌀","DIA ").replace("−","-");
+            let pdf_label=d.formatted_text.replace("⌀","DIA ").replace("−","-").replace("×"," x ");
             pdf_text(&mut c,(p0[0]+p1[0])/2.0,(p0[1]+p1[1])/2.0+1.8,2.5,&pdf_label)?;
         }
         let tx=(sheet.width_mm-160.0).max(12.0);
