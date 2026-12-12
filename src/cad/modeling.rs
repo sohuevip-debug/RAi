@@ -7127,6 +7127,49 @@ mod tests {
     }
 
     #[test]
+    fn batch_parameter_edit_cascades_one_connected_multi_modifier_history_chain() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let profile = crate::cad::parse_profile_text(
+            "L,10,10,30,10\nL,30,10,30,30\nL,30,30,10,30\nL,10,30,10,10"
+        ).unwrap();
+        session.create_pocket(profile, 8.0).unwrap();
+        let chamfer_edges = session.capture_current_edge_references(&[0]).unwrap();
+        session.create_chamfer_from_references(&chamfer_edges, 0.5).unwrap();
+        let fillet_edges = session.capture_current_edge_references(&[0]).unwrap();
+        let original = session.create_fillet_from_references(&fillet_edges, 0.25).unwrap();
+        let undo_before = session.undo.len();
+
+        // Pocket and Chamfer both own downstream topology references, but belong
+        // to one connected chain. The Pocket root migrates the chain in one undo step.
+        let rebuilt = session.set_feature_parameter_expressions_batch_and_recompute(vec![
+            (FeatureId::new(POCKET_ID), "depth".into(), "8mm".into()),
+            (FeatureId::new(CHAMFER_ID), "distance".into(), "0.5mm".into()),
+        ]).unwrap();
+        let solid = rebuilt.get(&BodyId::new(BODY_ID)).unwrap();
+        assert!(solid.is_valid());
+        assert!((solid.volume() - original.volume()).abs() < 1.0e-5);
+        assert_eq!(session.undo.len(), undo_before + 1);
+
+        let undone = session.undo().unwrap().unwrap();
+        assert!((undone.volume() - original.volume()).abs() < 1.0e-5);
+        let redone = session.redo().unwrap().unwrap();
+        assert!((redone.volume() - original.volume()).abs() < 1.0e-5);
+
+        // Changing the Pocket's upstream Extrude input in the same transaction
+        // would invalidate the common Builder input lineage and must be rejected.
+        let accepted = session.document.clone();
+        let undo_len = session.undo.len();
+        let rejected = session.set_feature_parameter_expressions_batch_and_recompute(vec![
+            (FeatureId::new(EXTRUDE_ID), "distance".into(), "35mm".into()),
+            (FeatureId::new(POCKET_ID), "depth".into(), "8mm".into()),
+        ]);
+        assert!(rejected.is_err());
+        assert_eq!(session.document, accepted);
+        assert_eq!(session.undo.len(), undo_len);
+    }
+
+    #[test]
     fn failed_pocket_does_not_change_document_or_history() {
         let mut session = NativeModelingSession::new();
         session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
