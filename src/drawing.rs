@@ -17,12 +17,14 @@ pub mod dimensions;
 pub mod svg;
 pub mod svg_sheet;
 pub mod validation;
+pub mod pdf;
 
 pub use layout::plan_projection_layout;
 pub use dimensions::{plan_projection_layout_with_cache, plan_projection_layout_with_solids};
 pub use svg::{write_projection_svg, SvgExportOptions};
 pub use svg_sheet::{write_drawing_svg_sheets, write_sheet_svg};
 pub use validation::audit_drawing_plan;
+pub use pdf::{write_drawing_pdf, PdfExportOptions};
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
