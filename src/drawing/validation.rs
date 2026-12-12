@@ -61,8 +61,24 @@ pub fn audit_drawing_plan(spec:&DrawingSpec,plan:&DrawingPlan,projections:&[Proj
         out.push(issue(DrawingProblemCode.AnnotationCollision,Some(&items[j].0),format!("view allocation overlaps '{}' on sheet {}",items[i].0,sheet)));
     }}}}
     for i in &spec.dimensions{if !plan.dimensions.iter().any(|d|d.dimension_id==i.id){out.push(issue(DrawingProblemCode.UnresolvedTopologyReference,Some(&i.id),"authored dimension has no resolved plan item"));}}
+    let mut dimension_ids=std::collections::BTreeSet::new();
     let mut labels:BTreeMap<u8,Vec<(String,[f64;4])>>=BTreeMap::new();
     for d in &plan.dimensions{
+        if !dimension_ids.insert(d.dimension_id.as_str()){
+            out.push(issue(DrawingProblemCode::DuplicateIdentifier,Some(&d.dimension_id),"duplicate planned dimension identifier"));
+        }
+        let Some(intent)=spec.dimensions.iter().find(|i|i.id==d.dimension_id)else{
+            out.push(issue(DrawingProblemCode::UnresolvedTopologyReference,Some(&d.dimension_id),"planned dimension has no authored intent"));continue;
+        };
+        let Some(view)=plan.views.iter().find(|v|v.view_id==d.view_id)else{
+            out.push(issue(DrawingProblemCode::MissingView,Some(&d.dimension_id),"dimension references an unplaced view"));continue;
+        };
+        if intent.view_id!=d.view_id||intent.kind!=d.kind||view.sheet_number!=d.sheet_number{
+            out.push(issue(DrawingProblemCode::UnresolvedTopologyReference,Some(&d.dimension_id),"planned dimension does not match its authored intent or view placement"));
+        }
+        if !d.value_mm.is_finite()||d.formatted_text.trim().is_empty()||d.basis.trim().is_empty(){
+            out.push(issue(DrawingProblemCode::UnsupportedProjection,Some(&d.dimension_id),"dimension value, formatted text, or measurement basis is invalid"));
+        }
         let Some(s)=sheets.get(&d.sheet_number)else{out.push(issue(DrawingProblemCode.MissingView,Some(&d.dimension_id),"dimension references missing sheet"));continue;};
         let pts=d.witness_points_mm;
         let invalid=pts.iter().any(|p|!p[0].is_finite()||!p[1].is_finite()||p[0]<10.0||p[0]>s.width_mm-10.0||p[1]<10.0||p[1]>s.height_mm-10.0)
