@@ -120,6 +120,25 @@ fn expression_identifiers(source: &str) -> BTreeSet<String> {
     super::expression::referenced_identifiers(source)
 }
 
+fn sync_countersink_source_parameters(document: &mut CadDocument) {
+    let hole_parameters: std::collections::BTreeMap<FeatureId, (ParameterValue, ParameterValue)> =
+        document.features.iter().filter_map(|(id, node)| match &node.definition {
+            FeatureDefinition::Hole { diameter, depth, .. } =>
+                Some((id.clone(), (diameter.clone(), depth.clone()))),
+            _ => None,
+        }).collect();
+    for node in document.features.values_mut() {
+        if let FeatureDefinition::Countersink {
+            target, hole_diameter, hole_depth, ..
+        } = &mut node.definition {
+            if let Some((diameter, depth)) = hole_parameters.get(target) {
+                *hole_diameter = diameter.clone();
+                *hole_depth = depth.clone();
+            }
+        }
+    }
+}
+
 fn feature_parameter_expressions(definition: &FeatureDefinition) -> Vec<&str> {
     use FeatureDefinition::*;
     let values: Vec<&ParameterValue> = match definition {
@@ -272,6 +291,7 @@ impl NativeModelingSession {
         *value = ParameterValue::Expression(expression.trim().to_string());
         node.state = FeatureState::Dirty;
         node.last_error = None;
+        sync_countersink_source_parameters(&mut self.document);
         let mut affected = BTreeSet::from([feature_id.clone()]);
         loop {
             let count = affected.len();
@@ -394,6 +414,7 @@ impl NativeModelingSession {
                     if !node.suppressed { node.state = FeatureState::Dirty; }
                 }
             }
+            sync_countersink_source_parameters(&mut self.document);
             self.document.revision = self.document.revision.saturating_add(1);
             self.document.validate().map_err(|error| error.to_string())?;
             let solids = self.rebuild_current_body_solids()?;
