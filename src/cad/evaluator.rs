@@ -1050,7 +1050,7 @@ mod tests {
         resolve_feature_parameters(&mut definition, &values).unwrap();
         let FeatureDefinition::Sketch { sketch } = definition else { panic!("expected sketch"); };
         assert!(matches!(sketch.constraints[0].value.as_ref(),
-            Some(ParameterValue::Scalar { value: 12.0, unit: ParameterUnit::Millimeter }))));
+            Some(ParameterValue::Scalar { value: 12.0, unit: ParameterUnit::Millimeter })));
         assert!(matches!(sketch.constraints[1].value.as_ref(),
             Some(ParameterValue::Scalar { value, unit: ParameterUnit::Radian }) if (value - std::f64::consts::FRAC_PI_2).abs() < 1.0e-9));
     }
