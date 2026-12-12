@@ -495,7 +495,7 @@ mod tests {
             native_agent_tool_schema("propose_sketch_constraint").unwrap()
         ).unwrap();
         assert_eq!(sketch_schema["additionalProperties"], false);
-        assert_eq!(sketch_schema["required"], serde_json::json!(["feature_id","constraint_id","kind","entities"]));
+        assert_eq!(sketch_schema["required"], serde_json::json!(["feature_id","constraint_id","kind","entities","value","unit"]));
         let schema: serde_json::Value = serde_json::from_str(
             native_agent_tool_schema("propose_feature_parameter_batch").unwrap()
         ).unwrap();
