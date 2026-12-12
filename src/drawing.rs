@@ -11,6 +11,7 @@
 //! production drawing geometry.
 
 pub mod projection;
+pub mod occt;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
