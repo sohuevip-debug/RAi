@@ -232,11 +232,18 @@ pub fn resolve_face_references_through_history(
             ));
         }
     }
-    references.iter()
+    let resolved = references.iter()
         .map(|reference| resolve_face_reference_through_history(
             source_feature, source_solid, result_solid, reference,
         ))
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut descendants = std::collections::HashSet::with_capacity(resolved.len());
+    if resolved.iter().any(|face| !descendants.insert(face.id())) {
+        return Err(TopologyResolutionError::AmbiguousReference(
+            "multiple source faces converge on the same OCCT history descendant".into(),
+        ));
+    }
+    Ok(resolved)
 }
 
 fn face_fingerprints_match(actual: &FaceFingerprint, expected: &FaceFingerprint) -> bool {
@@ -414,11 +421,18 @@ pub fn resolve_edge_references_through_history(
             ));
         }
     }
-    references.iter()
+    let resolved = references.iter()
         .map(|reference| resolve_edge_reference_through_history(
             source_feature, source_solid, result_solid, reference,
         ))
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut descendants = std::collections::HashSet::with_capacity(resolved.len());
+    if resolved.iter().any(|edge| !descendants.insert(edge.id())) {
+        return Err(TopologyResolutionError::AmbiguousReference(
+            "multiple source edges converge on the same OCCT history descendant".into(),
+        ));
+    }
+    Ok(resolved)
 }
 
 /// Resolve a set atomically: a single stale/ambiguous reference rejects the
