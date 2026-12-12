@@ -834,7 +834,7 @@ impl NativeSketchSolidProposal {
                         return Err("Counterbore 圆半径必须是正毫米数值。".into()),
                     _ => return Err("Counterbore 草图必须是单圆轮廓。".into()),
                 };
-                if sketch.plane != *hole_plane || center != *hole_center {
+                if &sketch.plane != hole_plane || center != *hole_center {
                     return Err("Counterbore 圆必须与关联 Hole 使用完全相同的草图平面和中心。".into());
                 }
                 if radius_mm * 2.0 <= hole_diameter + 1.0e-9 {
