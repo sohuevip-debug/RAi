@@ -1,6 +1,6 @@
 # RAi mechanical design sessions
 
-Status: lifecycle contracts implemented in `src/ai/design.rs`; UI and persistent session storage integration are the next application-layer step.
+Status: lifecycle contracts, workbench review controls, snapshot persistence, CAD-plan binding, OCCT validation evidence, and native revision invalidation are implemented. Build/runtime verification remains pending.
 
 ## Purpose
 
@@ -84,3 +84,5 @@ The final applied-state binding remains intentionally incomplete: the applicatio
 ### Native OCCT validation evidence
 
 The AI apply path now binds the approved session to the exact native CadDocument snapshot after command-plan commit. RAi serializes the validated CadDocument using its canonical versioned JSON representation and calculates SHA-256 over those exact bytes. It then recomputes every Body through the existing OCCT-backed evaluator and checks: one resulting solid per document Body, valid B-Rep, finite positive volume, and finite non-degenerate bounds on all three axes. Passing evidence records the document ID, revision, and snapshot SHA-256 and advances the design session to Validated. A failure leaves the geometry applied but explicitly reports that validation is incomplete; it does not claim success. This validates geometric integrity and basic bounds/volume sanity, not engineering strength, fatigue, manufacturing suitability, or standards compliance.
+
+Review submissions, approvals, and rejections are now persisted immediately as append-only snapshots. The workbench also observes the tracked native document revision; when it changes after application/validation, the session is marked Stale and a new snapshot is saved. This revision check is intentionally lightweight and relies on the native document's revision counter being advanced for every committed model edit.
