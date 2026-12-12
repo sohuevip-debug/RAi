@@ -211,6 +211,18 @@ impl DrawingReleaseLedger {
         self.events.last().map(|event| event.event_sha256.as_str())
     }
 
+    /// Verify against a chain-head digest retained outside this package.
+    /// This is the required check for detecting deletion of trailing events.
+    pub fn verify_external_anchor(&self, expected_head_sha256: &str) -> Result<(), String> {
+        self.verify_integrity()?;
+        if !valid_digest(expected_head_sha256)
+            || self.head_digest() != Some(expected_head_sha256)
+        {
+            return Err("release ledger does not match the independently retained chain-head digest".into());
+        }
+        Ok(())
+    }
+
     /// Verify the ledger against the actual current inputs and exported bytes.
     pub fn verify_package(
         &self,
@@ -380,5 +392,9 @@ mod tests {
         ledger.approve("approver", "2026-12-12T11:00:00Z").unwrap();
         assert_ne!(ledger.head_digest().unwrap(), checked_head);
         assert_eq!(ledger.head_digest().unwrap(), ledger.events().last().unwrap().event_sha256);
+        assert!(ledger.verify_external_anchor(ledger.head_digest().unwrap()).is_ok());
+        ledger.events.pop();
+        assert!(ledger.verify_integrity().is_ok(), "a valid prefix is internally consistent");
+        assert!(ledger.verify_external_anchor(&checked_head).is_err(), "the external anchor detects tail truncation");
     }
 }
