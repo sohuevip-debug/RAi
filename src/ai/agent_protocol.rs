@@ -17,6 +17,7 @@ pub const NATIVE_AGENT_TOOL_NAMES: &[&str] = &[
     "propose_sketch_constraint",
     "propose_sketch_geometry",
     "propose_create_sketch",
+    "propose_sketch_solid_feature",
     "propose_native_modeling_plan",
     "validate_native_document",
 ];
@@ -44,7 +45,7 @@ pub enum NativeAgentToolRequest {
     ProposeNativeModelingPlan { request_text: String },
     ProposeSketchConstraint { feature_id: String, constraint_id: String, kind: String, entities: Vec<String>, value: Option<f64>, unit: Option<String> },
     ProposeSketchGeometry { feature_id: String, entities: Vec<crate::cad::SketchEntity> },
-    ProposeCreateSketch { body_id: String, feature_id: String, name: String, plane: String, entities: Vec<crate::cad::SketchEntity> },
+    ProposeCreateSketch { body_id: String, feature_id: String, name: String, plane: String, entities: Vec<crate::cad::SketchEntity> },\n    ProposeSketchSolidFeature { body_id: String, sketch_feature_id: String, operation: String, value: f64, symmetric: bool, axis: Option<crate::cad::AxisReference>, pocket_extent: Option<crate::cad::PocketExtent> },
     ValidateNativeDocument,
 }
 
@@ -59,7 +60,7 @@ pub enum NativeAgentToolResponse {
     FeatureBatchProposal(NativeFeatureEditBatch),
     SketchConstraintProposal(NativeSketchConstraintProposal),
     SketchGeometryProposal(NativeSketchGeometryProposal),
-    SketchCreationProposal(NativeSketchCreationProposal),
+    SketchCreationProposal(NativeSketchCreationProposal),\n    SketchSolidFeatureProposal(super::NativeSketchSolidProposal),
     ModelingPlanProposal { plan: super::FeaturePlan, graph: super::NativePlanGraph },
     Validation(NativeValidationReport),
 }
@@ -128,7 +129,7 @@ impl NativeAgentToolResponse {
                 "approved": proposal.is_approved(),
                 "applied": false
             }),
-            Self::SketchCreationProposal(proposal) => serde_json::json!({
+            Self::SketchSolidFeatureProposal(proposal) => serde_json::json!({\n                "kind": "native_sketch_solid_feature_proposal",\n                "document_id": proposal.document_id,\n                "expected_revision": proposal.expected_revision,\n                "body_id": proposal.body_id,\n                "sketch_feature_id": proposal.sketch_feature_id,\n                "operation": proposal.operation,\n                "value": proposal.distance_or_angle,\n                "requires_user_approval": true,\n                "approved": proposal.is_approved(),\n                "applied": false\n            }),\n            Self::SketchCreationProposal(proposal) => serde_json::json!({
                 "kind": "native_sketch_creation_proposal",
                 "document_id": proposal.document_id,
                 "expected_revision": proposal.expected_revision,
@@ -324,6 +325,53 @@ pub fn parse_native_agent_tool_call(
             };
             Ok(NativeAgentToolRequest::ProposeCreateSketch { body_id, feature_id, name, plane, entities })
         }
+        "propose_sketch_solid_feature" => {
+            let fields = ["body_id","sketch_feature_id","operation","value","symmetric","axis_origin","axis_direction","local_axis_origin","local_axis_direction","pocket_extent"];
+            if object.len() != fields.len() || fields.iter().any(|key| !object.contains_key(*key)) {
+                return Err("Sketch 实体特征工具字段不完整或包含未知字段。".into());
+            }
+            let string = |key: &str| object[key].as_str().filter(|v| !v.trim().is_empty())
+                .map(str::to_string).ok_or_else(|| format!("{key} 必须是非空字符串。"));
+            let body_id = string("body_id")?;
+            let sketch_feature_id = string("sketch_feature_id")?;
+            let operation = string("operation")?;
+            if !matches!(operation.as_str(), "extrude"|"revolve"|"pocket") { return Err("operation 仅支持 extrude/revolve/pocket。".into()); }
+            let value = object["value"].as_f64().filter(|v| v.is_finite() && *v > 0.0)
+                .ok_or_else(|| "value 必须是有限正数。".to_string())?;
+            let symmetric = object["symmetric"].as_bool().ok_or("symmetric 必须是布尔值。")?;
+            let vector = |key: &str, n: usize| -> Result<Option<Vec<f64>>, String> {
+                if object[key].is_null() { return Ok(None); }
+                let values = object[key].as_array().ok_or_else(|| format!("{key} 必须是数组或 null。"))?;
+                if values.len() != n { return Err(format!("{key} 必须包含 {n} 个数值。")); }
+                values.iter().map(|v| v.as_f64().filter(|x| x.is_finite()).ok_or_else(|| format!("{key} 包含无效数值。"))).collect::<Result<Vec<_>,_>>().map(Some)
+            };
+            let origin = vector("axis_origin",3)?;
+            let direction = vector("axis_direction",3)?;
+            let local_origin = vector("local_axis_origin",2)?;
+            let local_direction = vector("local_axis_direction",2)?;
+            let axis = match (origin,direction,local_origin,local_direction) {
+                (None,None,None,None) => None,
+                (Some(o),Some(d),Some(lo),Some(ld)) => Some(crate::cad::AxisReference {
+                    origin:[o[0],o[1],o[2]], direction:[d[0],d[1],d[2]],
+                    sketch_local:Some(crate::cad::SketchLocalAxis { origin:[lo[0],lo[1]], direction:[ld[0],ld[1]] })
+                }),
+                _ => return Err("Revolve 轴必须同时提供世界轴和草图局部轴；其他操作不得提供轴。".into()),
+            };
+            let pocket_extent = match object["pocket_extent"].as_str() {
+                None if object["pocket_extent"].is_null() => None,
+                Some("blind") => Some(crate::cad::PocketExtent::Blind),
+                Some("through_all") => Some(crate::cad::PocketExtent::ThroughAll),
+                _ => return Err("pocket_extent 仅支持 blind/through_all/null。".into()),
+            };
+            match operation.as_str() {
+                "revolve" if axis.is_none() => return Err("Revolve 必须提供轴。".into()),
+                "extrude"|"revolve" if pocket_extent.is_some() => return Err("Extrude/Revolve 不接受 pocket_extent。".into()),
+                "pocket" if axis.is_some() || pocket_extent.is_none() || symmetric => return Err("Pocket 不接受轴/symmetric，且必须提供 pocket_extent。".into()),
+                "extrude"|"revolve" if symmetric && operation == "revolve" => return Err("Revolve 不接受 symmetric。".into()),
+                _ => {}
+            }
+            Ok(NativeAgentToolRequest::ProposeSketchSolidFeature { body_id, sketch_feature_id, operation, value, symmetric, axis, pocket_extent })
+        }
         "propose_native_modeling_plan" => {
             if object.len() != 1 || !object.contains_key("request_text") {
                 return Err("原生建模计划工具只接受 request_text 字段。".into());
@@ -439,6 +487,10 @@ pub fn dispatch_native_agent_tool(
         NativeAgentToolRequest::ProposeSketchGeometry { feature_id, entities } => {
             let proposal = NativeSketchGeometryProposal::new(session, feature_id, entities)?;
             Ok(NativeAgentToolResponse::SketchGeometryProposal(proposal))
+        }
+        NativeAgentToolRequest::ProposeSketchSolidFeature { body_id, sketch_feature_id, operation, value, symmetric, axis, pocket_extent } => {
+            let proposal = super::NativeSketchSolidProposal::new(session, body_id, sketch_feature_id, operation, value, symmetric, axis, pocket_extent)?;
+            Ok(NativeAgentToolResponse::SketchSolidFeatureProposal(proposal))
         }
         NativeAgentToolRequest::ProposeNativeModelingPlan { request_text } => {
             let plan = super::plan_from_text_with_selection(&request_text, &[])
@@ -576,6 +628,7 @@ pub fn execute_native_agent_turn(
                 | NativeAgentToolResponse::SketchConstraintProposal(_)
                 | NativeAgentToolResponse::SketchGeometryProposal(_)
                 | NativeAgentToolResponse::SketchCreationProposal(_)
+                | NativeAgentToolResponse::SketchSolidFeatureProposal(_)
                 | NativeAgentToolResponse::ModelingPlanProposal { .. })
         );
         results.push(NativeAgentToolResult {
@@ -605,7 +658,7 @@ mod tests {
 
     #[test]
     fn tool_catalog_is_closed_and_schemas_reject_unknown_fields() {
-        assert_eq!(NATIVE_AGENT_TOOL_NAMES.len(), 7);
+        assert_eq!(NATIVE_AGENT_TOOL_NAMES.len(), 8);
         for name in NATIVE_AGENT_TOOL_NAMES {
             assert!(native_agent_tool_schema(name).is_some());
         }
