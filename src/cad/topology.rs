@@ -122,6 +122,59 @@ pub fn resolve_face_reference_through_history(
     Ok(face.clone())
 }
 
+/// Resolve a set of persistent face references atomically. Duplicate references,
+/// stale topology, or ambiguous geometric matches reject the entire selection.
+pub fn resolve_face_references(
+    source_feature: &FeatureId,
+    solid: &Solid,
+    references: &[TopologyReference],
+) -> Result<Vec<Face>, TopologyResolutionError> {
+    if references.is_empty() {
+        return Err(TopologyResolutionError::InvalidReference(
+            "at least one face reference is required".into(),
+        ));
+    }
+    let mut unique = std::collections::HashSet::with_capacity(references.len());
+    for reference in references {
+        if !unique.insert(reference.persistent_name.as_str()) {
+            return Err(TopologyResolutionError::InvalidReference(
+                "the face selection contains a duplicate persistent reference".into(),
+            ));
+        }
+    }
+    references.iter()
+        .map(|reference| resolve_face_reference(source_feature, solid, reference))
+        .collect()
+}
+
+/// Transfer a complete face selection through one OCCT builder operation.
+/// Any face without exactly one history descendant rejects the whole selection.
+pub fn resolve_face_references_through_history(
+    source_feature: &FeatureId,
+    source_solid: &Solid,
+    result_solid: &Solid,
+    references: &[TopologyReference],
+) -> Result<Vec<Face>, TopologyResolutionError> {
+    if references.is_empty() {
+        return Err(TopologyResolutionError::InvalidReference(
+            "at least one face reference is required".into(),
+        ));
+    }
+    let mut unique = std::collections::HashSet::with_capacity(references.len());
+    for reference in references {
+        if !unique.insert(reference.persistent_name.as_str()) {
+            return Err(TopologyResolutionError::InvalidReference(
+                "the face selection contains a duplicate persistent reference".into(),
+            ));
+        }
+    }
+    references.iter()
+        .map(|reference| resolve_face_reference_through_history(
+            source_feature, source_solid, result_solid, reference,
+        ))
+        .collect()
+}
+
 fn face_fingerprints_match(actual: &FaceFingerprint, expected: &FaceFingerprint) -> bool {
     actual.center.iter().zip(expected.center.iter())
         .all(|(a, b)| a.abs_diff(*b) <= MATCH_TOLERANCE_QUANTA as u64)
@@ -379,6 +432,53 @@ mod tests {
         let moved = Solid::cube(DVec3::new(100.0, 0.0, 0.0), DVec3::new(120.0, 30.0, 40.0));
         assert!(matches!(
             resolve_face_reference(&source, &moved, &reference),
+            Err(TopologyResolutionError::StaleReference(_))
+        ));
+    }
+
+    #[test]
+    fn face_reference_sets_resolve_atomically_and_reject_duplicates() {
+        let solid = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
+        let source = FeatureId::new("extrude-main");
+        let faces = solid.iter_face().take(2)
+            .map(|face| capture_face_reference(source.clone(), face).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(resolve_face_references(&source, &solid, &faces).unwrap().len(), 2);
+        assert!(matches!(
+            resolve_face_references(&source, &solid, &[faces[0].clone(), faces[0].clone()]),
+            Err(TopologyResolutionError::InvalidReference(_))
+        ));
+        let moved = Solid::cube(DVec3::new(100.0, 0.0, 0.0), DVec3::splat(120.0));
+        assert!(matches!(
+            resolve_face_references(&source, &moved, &faces),
+            Err(TopologyResolutionError::StaleReference(_))
+        ));
+    }
+
+    #[test]
+    fn face_history_selection_is_all_or_nothing() {
+        let source = Solid::cube(DVec3::ZERO, DVec3::splat(20.0));
+        let feature = FeatureId::new("extrude-main");
+        let result = source.fillet_edges(1.0, std::iter::once(source.iter_edge().next().unwrap())).unwrap();
+        let history = result.iter_history().collect::<Vec<_>>();
+        let preserved = source.iter_face()
+            .filter(|face| history.iter().any(|[_, source_id]| *source_id == face.id()))
+            .take(2)
+            .map(|face| capture_face_reference(feature.clone(), face).unwrap())
+            .collect::<Vec<_>>();
+        if preserved.len() == 2 {
+            assert_eq!(
+                resolve_face_references_through_history(&feature, &source, &result, &preserved).unwrap().len(),
+                2
+            );
+        }
+        let stale = capture_face_reference(feature.clone(),
+            source.iter_face().find(|face| !history.iter().any(|[_, source_id]| *source_id == face.id())).unwrap()
+        ).unwrap();
+        let mut selection = preserved;
+        selection.push(stale);
+        assert!(matches!(
+            resolve_face_references_through_history(&feature, &source, &result, &selection),
             Err(TopologyResolutionError::StaleReference(_))
         ));
     }
