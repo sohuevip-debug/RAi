@@ -3696,9 +3696,26 @@ impl NativeModelingSession {
         let predecessor_node = self.document.features.get(&predecessor)
             .ok_or_else(|| format!("找不到前序实体特征：{}", predecessor.0))?;
         if predecessor_node.suppressed
-            || matches!(predecessor_node.definition, FeatureDefinition::Sketch { .. })
+            || matches!(&predecessor_node.definition, FeatureDefinition::Sketch { .. })
         {
             return Err("前序依赖不是可用的实体特征，拒绝抑制。".into());
+        }
+        let mut affected = BTreeSet::from([feature_id.clone()]);
+        loop {
+            let previous = affected.len();
+            for (id, candidate) in &self.document.features {
+                if !affected.contains(id) && candidate.definition.dependencies().iter().any(|dependency| affected.contains(dependency)) {
+                    affected.insert(id.clone());
+                }
+            }
+            if previous == affected.len() { break; }
+        }
+        let chained_history_features: Vec<_> = affected.iter().filter(|id| {
+            self.document.topology_reference_bindings_for_source(id)
+                .iter().any(|(owner, _)| owner != *id)
+        }).filter(|id| *id != feature_id).map(|id| id.0.clone()).collect();
+        if !chained_history_features.is_empty() {
+            return Err(format!("抑制/恢复还会改变下游拓扑特征 {:?}；多级历史链尚未支持，拒绝提交。", chained_history_features));
         }
         let has_downstream_bindings = self.document.topology_reference_bindings_for_source(feature_id)
             .iter().any(|(owner, _)| owner != feature_id);
