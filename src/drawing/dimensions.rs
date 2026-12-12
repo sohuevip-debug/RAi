@@ -344,7 +344,7 @@ mod tests {
                 distance: ParameterValue::Scalar { value: 10.0, unit: ParameterUnit::Millimeter },
                 symmetric: false,
             },
-            suppressed: false, state: FeatureState::UpToDate, last_error: None,
+            suppressed: false, state: crate::cad::FeatureState::UpToDate, last_error: None,
         });
         let spec = DrawingSpec {
             schema_version: 1, id: "d".into(), model_document_id: "m".into(), model_revision: 2,
