@@ -4809,6 +4809,10 @@ impl eframe::App for RaiApp {
                         ui.group(|ui| {
                             ui.label(format!("会话：{} · 状态：{:?} · 需求修订：{}", session.id, session.status, session.requirements_revision));
                             ui.label(format!("设计目的：{}", session.requirements.purpose));
+                            ui.label(format!("验证证据：{} 条", session.validation_evidence.len()));
+                            for evidence in &session.validation_evidence {
+                                ui.label(format!("{} · {} · {}", evidence.validator, if evidence.passed { "通过" } else { "未通过" }, evidence.summary));
+                            }
                             ui.horizontal(|ui| {
                                 if ui.add_enabled(session.status == ai::DesignSessionStatus::Draft, egui::Button::new("提交工程评审")).clicked() {
                                     if let Err(errors) = session.submit_for_review() {
