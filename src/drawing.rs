@@ -5,13 +5,13 @@
 //! revision-bound result of geometric analysis and layout. Renderers must consume
 //! a plan rather than inventing dimensions or silently dropping annotations.
 //!
-//! The first slice establishes the document contract. Exact hidden-line projection,
-//! section generation, layout, and vector/PDF/DXF renderers are separate stages;
-//! they must use OCCT through cadrum and must not substitute tessellated meshes for
-//! production drawing geometry.
+//! The document contract, exact OCCT projection/section producers, and native DXF
+//! writer are separate stages. Geometric computation must use OCCT through cadrum;
+//! production drawing geometry must not substitute tessellated meshes.
 
 pub mod projection;
 pub mod occt;
+pub mod dxf;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
