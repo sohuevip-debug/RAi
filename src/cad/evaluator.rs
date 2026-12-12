@@ -1566,7 +1566,10 @@ mod tests {
             state: FeatureState::Dirty,
             last_error: None,
         };
-        let error = evaluate_hole(&feature, &inputs, &CadrumKernel).unwrap_err();
+        let error = match evaluate_hole(&feature, &inputs, &CadrumKernel) {
+            Err(error) => error,
+            Ok(_) => panic!("stale face attachment must be rejected"),
+        };
         assert!(error.contains("attachment face is stale"));
     }
 
