@@ -5006,8 +5006,50 @@ impl eframe::App for RaiApp {
             if parse_plan {
                 match ai::plan_from_text_with_selection(&self.ai_prompt, &self.native_selected_edge_references) {
                     Ok(plan) => {
+                        let purpose = plan.request.source_text.clone();
+                        let envelope = match &plan.request.intent {
+                            ai::ModelingIntent::RectangularExtrusion { width_mm, height_mm, depth_mm }
+                            | ai::ModelingIntent::RectangularExtrusionWithThroughAllPocket { width_mm, height_mm, depth_mm, .. }
+                            | ai::ModelingIntent::RectangularExtrusionWithCircularPocket { width_mm, height_mm, depth_mm, .. }
+                            | ai::ModelingIntent::RectangularExtrusionWithMultiplePockets { width_mm, height_mm, depth_mm, .. }
+                            | ai::ModelingIntent::RectangularExtrusionWithRectangularPocket { width_mm, height_mm, depth_mm, .. }
+                            | ai::ModelingIntent::RectangularExtrusionWithCounterborePocket { width_mm, height_mm, depth_mm, .. }
+                            | ai::ModelingIntent::RectangularExtrusionWithSlotPocket { width_mm, height_mm, depth_mm, .. }
+                            | ai::ModelingIntent::RectangularExtrusionWithBooleanTool { width_mm, height_mm, depth_mm, .. } =>
+                                Some(ai::Envelope { x: *width_mm, y: *height_mm, z: *depth_mm, unit: ai::RequirementUnit::Millimeter }),
+                            ai::ModelingIntent::CircularExtrusion { radius_mm, depth_mm } =>
+                                Some(ai::Envelope { x: radius_mm * 2.0, y: radius_mm * 2.0, z: *depth_mm, unit: ai::RequirementUnit::Millimeter }),
+                            ai::ModelingIntent::LoftedRectangularSections { sections, .. } if !sections.is_empty() => {
+                                let max_x = sections.iter().map(|v| v.width_mm).fold(0.0_f64, f64::max);
+                                let max_y = sections.iter().map(|v| v.height_mm).fold(0.0_f64, f64::max);
+                                let min_z = sections.iter().map(|v| v.z_mm).fold(f64::INFINITY, f64::min);
+                                let max_z = sections.iter().map(|v| v.z_mm).fold(f64::NEG_INFINITY, f64::max);
+                                Some(ai::Envelope { x: max_x, y: max_y, z: max_z - min_z, unit: ai::RequirementUnit::Millimeter })
+                            }
+                            _ => None,
+                        };
+                        let id = format!("design-{}", std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
+                        let requirements = ai::EngineeringRequirements {
+                            purpose,
+                            envelope,
+                            acceptance_criteria: vec![
+                                "OCCT B-Rep 必须有效且实体体积为正数".into(),
+                                "最终几何必须通过隔离预览并与用户确认的原生命令计划一致".into(),
+                            ],
+                            ..Default::default()
+                        };
+                        let mut session = ai::DesignSession::new(id, "AI 机械设计".into(), requirements);
+                        match session.submit_for_review() {
+                            Ok(()) => self.design_session_error = Some("已根据解析出的 CAD 计划建立工程会话并提交评审；请明确批准后再应用。".into()),
+                            Err(errors) => self.design_session_error = Some(errors.join("；")),
+                        }
+                        if let Err(error) = self.design_session_store.save_snapshot(&session) {
+                            self.design_session_error = Some(format!("设计会话已创建，但自动保存失败：{error}"));
+                        }
+                        self.design_session = Some(session);
                         self.ai_plan = Some(plan); self.ai_plan_error = None; self.ai_preview = None;
-                        self.log("AI 计划解析完成：生成待预览的原生 CadPlan。");
+                        self.log("AI 计划解析完成：已同步创建工程设计会话、包络要求和验收准则。");
                     }
                     Err(error) => { self.ai_plan = None; self.ai_plan_error = Some(error.to_string()); self.ai_preview = None; }
                 }
