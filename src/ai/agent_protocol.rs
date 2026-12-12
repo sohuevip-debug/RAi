@@ -33,7 +33,7 @@ pub fn native_agent_tool_schema(name: &str) -> Option<&'static str> {
         "propose_sketch_geometry" => Some(r#"{"type":"object","properties":{"feature_id":{"type":"string","minLength":1},"entities":{"type":"array","minItems":1,"maxItems":128,"items":{"type":"object","properties":{"id":{"type":"string","minLength":1},"kind":{"type":"string","enum":["point","line","circle","arc"]},"point":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"start":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"end":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"center":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"radius":{"type":["number","null"]},"start_angle":{"type":["number","null"]},"end_angle":{"type":["number","null"]}},"required":["id","kind","point","start","end","center","radius","start_angle","end_angle"],"additionalProperties":false}}},"required":["feature_id","entities"],"additionalProperties":false}"#),
         "propose_create_sketch" => Some(r#"{"type":"object","properties":{"body_id":{"type":"string","minLength":1},"feature_id":{"type":"string","minLength":1},"name":{"type":"string","minLength":1},"plane":{"type":"string","description":"global_xy/global_yz/global_zx or datum:<existing Datum Plane ID> returned by inspect_native_model","pattern":"^(global_xy|global_yz|global_zx|datum:[A-Za-z0-9_-]{1,128})$"},"entities":{"type":"array","minItems":1,"maxItems":128,"items":{"type":"object","properties":{"id":{"type":"string","minLength":1},"kind":{"type":"string","enum":["point","line","circle","arc"]},"point":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"start":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"end":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"center":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"radius":{"type":["number","null"]},"start_angle":{"type":["number","null"]},"end_angle":{"type":["number","null"]}},"required":["id","kind","point","start","end","center","radius","start_angle","end_angle"],"additionalProperties":false}}},"required":["body_id","feature_id","name","plane","entities"],"additionalProperties":false}"#),
         "propose_sketch_solid_feature" => Some(r#"{"type":"object","properties":{"body_id":{"type":"string","minLength":1},"sketch_feature_id":{"type":"string","minLength":1},"operation":{"type":"string","enum":["extrude","revolve","pocket"]},"value":{"type":"number"},"symmetric":{"type":"boolean"},"axis_origin":{"type":["array","null"],"items":{"type":"number"},"minItems":3,"maxItems":3},"axis_direction":{"type":["array","null"],"items":{"type":"number"},"minItems":3,"maxItems":3},"local_axis_origin":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"local_axis_direction":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"pocket_extent":{"type":["string","null"],"enum":["blind","through_all",null]}},"required":["body_id","sketch_feature_id","operation","value","symmetric","axis_origin","axis_direction","local_axis_origin","local_axis_direction","pocket_extent"],"additionalProperties":false}"#),
-        "propose_topology_modifier" => Some(r#"{"type":"object","properties":{"body_id":{"type":"string","minLength":1},"source_feature_id":{"type":"string","minLength":1},"operation":{"type":"string","enum":["fillet","chamfer","shell"]},"references":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"string","minLength":1}},"value_mm":{"type":"number","exclusiveMinimum":0,"maximum":1000000}},"required":["body_id","source_feature_id","operation","references","value_mm"],"additionalProperties":false}"#),
+        "propose_topology_modifier" => Some(r#"{"type":"object","properties":{"body_id":{"type":"string","minLength":1},"source_feature_id":{"type":"string","minLength":1},"operation":{"type":"string","enum":["fillet","chamfer","shell"]},"references":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"string","minLength":1,"maxLength":8192}},"value_mm":{"type":"number","exclusiveMinimum":0,"maximum":1000000}},"required":["body_id","source_feature_id","operation","references","value_mm"],"additionalProperties":false}"#),
         "propose_native_modeling_plan" => Some(r#"{"type":"object","properties":{"request_text":{"type":"string","minLength":1}},"required":["request_text"],"additionalProperties":false}"#),
         "validate_native_document" => Some(r#"{"type":"object","properties":{},"additionalProperties":false}"#),
         _ => None,
@@ -435,8 +435,8 @@ pub fn parse_native_agent_tool_call(
             let kind = if operation == "shell" { crate::cad::TopologyReferenceKind::Face } else { crate::cad::TopologyReferenceKind::Edge };
             let mut references = Vec::with_capacity(items.len());
             for (index, item) in items.iter().enumerate() {
-                let persistent_name = item.as_str().filter(|value| !value.trim().is_empty())
-                    .ok_or_else(|| format!("references[{index}] 必须是非空 Token。"))?;
+                let persistent_name = item.as_str().filter(|value| !value.trim().is_empty() && value.len() <= 8192)
+                    .ok_or_else(|| format!("references[{index}] 必须是 1 至 8192 字节的非空 Token。"))?;
                 references.push(crate::cad::TopologyReference {
                     source_feature: crate::cad::FeatureId::new(source_feature_id.clone()),
                     kind,
@@ -1146,6 +1146,36 @@ mod tests {
             }
             other => panic!("unexpected response: {other:?}"),
         }
+    }
+
+    #[test]
+    fn topology_modifier_parser_assigns_face_tokens_only_to_shell() {
+        let face = parse_native_agent_tool_call("propose_topology_modifier", &serde_json::json!({
+            "body_id": "body-1",
+            "source_feature_id": "tip-1",
+            "operation": "shell",
+            "references": ["face:v2:opaque"],
+            "value_mm": 1.5
+        }).to_string()).unwrap();
+        match face {
+            NativeAgentToolRequest::ProposeTopologyModifier { operation, references, .. } => {
+                assert_eq!(operation, "shell");
+                assert_eq!(references.len(), 1);
+                assert_eq!(references[0].kind, crate::cad::TopologyReferenceKind::Face);
+                assert_eq!(references[0].source_feature.0, "tip-1");
+            }
+            other => panic!("unexpected request: {other:?}"),
+        }
+        let edge = parse_native_agent_tool_call("propose_topology_modifier", &serde_json::json!({
+            "body_id": "body-1",
+            "source_feature_id": "tip-1",
+            "operation": "chamfer",
+            "references": ["edge:v2:opaque"],
+            "value_mm": 0.8
+        }).to_string()).unwrap();
+        assert!(matches!(edge,
+            NativeAgentToolRequest::ProposeTopologyModifier { references, .. }
+                if references[0].kind == crate::cad::TopologyReferenceKind::Edge));
     }
 
     #[test]
