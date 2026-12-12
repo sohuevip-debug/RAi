@@ -797,6 +797,34 @@ impl NativeSketchSolidProposal {
                     return Err("Pocket 要求目标 Body 已有实体 Tip。".into());
                 }
             }
+            "hole" => {
+                if axis.is_some() || symmetric {
+                    return Err("Hole 不接受 axis 或 symmetric。".into());
+                }
+                if !matches!(pocket_extent, Some(crate::cad::PocketExtent::Blind | crate::cad::PocketExtent::ThroughAll)) {
+                    return Err("Hole extent 必须是 blind 或 through_all。".into());
+                }
+                if session.document.bodies.get(&body).and_then(|item| item.tip.as_ref()).is_none() {
+                    return Err("Hole 要求目标 Body 已有实体 Tip。".into());
+                }
+                let FeatureDefinition::Sketch { sketch } = &node.definition else { unreachable!() };
+                if sketch.entities.len() != 1 {
+                    return Err("Hole 草图必须且只能包含一个圆。".into());
+                }
+                match &sketch.entities[0].geometry {
+                    crate::cad::SketchEntityGeometry::Circle {
+                        radius: crate::cad::ParameterValue::Scalar {
+                            value, unit: crate::cad::ParameterUnit::Millimeter
+                        }, ..
+                    } if value.is_finite() && *value > 0.0 => {}
+                    crate::cad::SketchEntityGeometry::Circle { .. } =>
+                        return Err("Hole 圆半径必须是正毫米数值。".into()),
+                    _ => return Err("Hole 输入草图必须是单圆轮廓。".into()),
+                }
+                if !value.is_finite() || value <= 0.0 {
+                    return Err("Hole 深度必须是正毫米数值。".into());
+                }
+            }
             "countersink" => {
                 if axis.is_some() || pocket_extent.is_some() || symmetric {
                     return Err("Countersink 不接受 axis、pocket_extent 或 symmetric。".into());
@@ -923,6 +951,28 @@ impl NativeSketchSolidProposal {
             "extrude" => { session.create_extrude_from_sketch_feature(&body, &sketch, self.distance_or_angle, self.symmetric)?; }
             "revolve" => { session.create_revolve_from_sketch_feature(&body, &sketch, self.axis.clone().ok_or("Revolve 轴缺失。")?, self.distance_or_angle)?; }
             "pocket" => { session.create_pocket_from_sketch_feature(&body, &sketch, self.distance_or_angle, self.pocket_extent.ok_or("Pocket extent 缺失。")?, None)?; }
+            "hole" => {
+                let (plane, center, diameter_mm) = {
+                    let node = session.document.features.get(&sketch)
+                        .ok_or("Hole 草图特征不存在。")?;
+                    let FeatureDefinition::Sketch { sketch: definition } = &node.definition else {
+                        return Err("Hole 输入必须是 Sketch 特征。".into());
+                    };
+                    let circle = definition.entities.first()
+                        .ok_or("Hole 草图缺少圆轮廓。")?;
+                    let crate::cad::SketchEntityGeometry::Circle { center, radius } = &circle.geometry else {
+                        return Err("Hole 输入必须是单圆轮廓。".into());
+                    };
+                    let crate::cad::ParameterValue::Scalar { value: radius_mm, unit: crate::cad::ParameterUnit::Millimeter } = radius else {
+                        return Err("Hole 圆半径必须是毫米数值。".into());
+                    };
+                    (definition.plane.clone(), *center, *radius_mm * 2.0)
+                };
+                session.create_hole_on_body_on_plane(
+                    &body, plane, center, diameter_mm, self.distance_or_angle,
+                    self.pocket_extent.ok_or("Hole extent 缺失。")?,
+                )?;
+            }
             "countersink" => {
                 let hole_id = session.document.bodies.get(&body)
                     .and_then(|item| item.tip.clone())
