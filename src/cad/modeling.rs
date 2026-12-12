@@ -5759,6 +5759,50 @@ mod tests {
     }
 
     #[test]
+    fn suppressing_and_restoring_upstream_fillet_rebinds_downstream_edges_transactionally() {
+        let mut session = NativeModelingSession::new();
+        let base = session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
+        let body_id = BodyId::new(BODY_ID);
+        let base_feature = session.document.bodies[&body_id].tip.clone().unwrap();
+        let first_edge = capture_edge_reference(base_feature.clone(), base.iter_edge().next().unwrap()).unwrap();
+        let first_result = session.create_fillet_on_body(&body_id, &[first_edge], 1.0).unwrap();
+        let first_fillet = session.document.bodies[&body_id].tip.clone().unwrap();
+
+        let first_history = first_result.iter_history().collect::<Vec<_>>();
+        let mut downstream_session = None;
+        for edge in first_result.iter_edge() {
+            let ancestors: std::collections::BTreeSet<_> = first_history.iter()
+                .filter_map(|[post, source]| (*post == edge.id()).then_some(*source)).collect();
+            if ancestors.len() != 1 { continue; }
+            let Ok(reference) = capture_edge_reference(first_fillet.clone(), edge) else { continue; };
+            let mut candidate = session.clone();
+            if candidate.create_fillet_on_body(&body_id, &[reference], 0.5).is_ok() {
+                downstream_session = Some(candidate);
+                break;
+            }
+        }
+        let mut session = downstream_session.expect("a remaining edge should accept a downstream Fillet");
+        let second_fillet = session.document.bodies[&body_id].tip.clone().unwrap();
+
+        session.set_feature_suppressed(&first_fillet, true).expect("downstream edge should migrate to predecessor while suppressing");
+        let FeatureDefinition::Fillet { edges, .. } = &session.document.features[&second_fillet].definition else {
+            panic!("downstream Fillet must remain in the Feature Tree");
+        };
+        assert_eq!(edges[0].source_feature, first_fillet);
+        assert!(session.validate_topology_reference_binding(&second_fillet, &edges[0]).is_ok(),
+            "suppressed feature output should pass through the exact predecessor edge");
+
+        session.set_feature_suppressed(&first_fillet, false).expect("downstream edge should migrate back through restored builder history");
+        let FeatureDefinition::Fillet { edges, .. } = &session.document.features[&second_fillet].definition else {
+            panic!("downstream Fillet must remain in the Feature Tree after restore");
+        };
+        assert_eq!(edges[0].source_feature, first_fillet);
+        assert!(session.validate_topology_reference_binding(&second_fillet, &edges[0]).is_ok(),
+            "restored feature output should resolve the migrated downstream edge");
+        assert_eq!(session.document.features[&second_fillet].state, FeatureState::UpToDate);
+    }
+
+    #[test]
     fn history_transfer_does_not_try_to_migrate_the_result_features_builder_edges() {
         let mut session = NativeModelingSession::new();
         let source_solid = session.create_rectangle_extrusion(RectExtrudeParameters::default()).unwrap();
