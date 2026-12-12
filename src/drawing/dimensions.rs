@@ -315,39 +315,43 @@ fn plan_projection_layout_with_lookup<'a>(
                     if intent.references.len() != 2 || intent.references.iter().any(|r| r.kind != TopologyReferenceKind::Edge) {
                         return Err("Angle dimension requires exactly two persistent OCCT Edge references.".into());
                     }
-                    let mut edges = Vec::with_capacity(2);
-                    for reference in &intent.references {
-                        let feature = document.features.get(&reference.source_feature)
-                            .ok_or_else(|| format!("source feature '{}' does not exist", reference.source_feature.0))?;
-                        if feature.suppressed || feature.state != FeatureState::UpToDate {
-                            return Err(format!("source feature '{}' is suppressed or stale", reference.source_feature.0));
-                        }
-                        let solid = get_solid(&reference.source_feature)
-                            .ok_or_else(|| format!("source feature '{}' has no current OCCT solid output", reference.source_feature.0))?;
-                        edges.push(resolve_edge_reference(&reference.source_feature, solid, reference)
-                            .map_err(|error| error.to_string())?);
+                    if intent.references[0].source_feature != intent.references[1].source_feature {
+                        return Err("Angle edges must belong to the same current OCCT feature output so their shared topological vertex can be verified.".into());
                     }
-                    let endpoints = [
-                        (edges[0].start_point(), edges[0].start_tangent()),
-                        (edges[0].end_point(), -edges[0].end_tangent()),
+                    let source_feature = &intent.references[0].source_feature;
+                    let feature = document.features.get(source_feature)
+                        .ok_or_else(|| format!("source feature '{}' does not exist", source_feature.0))?;
+                    if feature.suppressed || feature.state != FeatureState::UpToDate {
+                        return Err(format!("source feature '{}' is suppressed or stale", source_feature.0));
+                    }
+                    let solid = get_solid(source_feature)
+                        .ok_or_else(|| format!("source feature '{}' has no current OCCT solid output", source_feature.0))?;
+                    let edges = [
+                        resolve_edge_reference(source_feature, solid, &intent.references[0]).map_err(|error| error.to_string())?,
+                        resolve_edge_reference(source_feature, solid, &intent.references[1]).map_err(|error| error.to_string())?,
                     ];
-                    let other = [
-                        (edges[1].start_point(), edges[1].start_tangent()),
-                        (edges[1].end_point(), -edges[1].end_tangent()),
-                    ];
+                    // Do not infer a vertex from coincident coordinates: require
+                    // one actual OCCT TopoDS_Vertex incident to both resolved edges.
+                    let shared_vertices: Vec<_> = solid.iter_vertex()
+                        .filter(|vertex| vertex.parameter_on_edge(&edges[0]).is_some()
+                            && vertex.parameter_on_edge(&edges[1]).is_some())
+                        .collect();
+                    if shared_vertices.len() != 1 {
+                        return Err(format!("Angle edges must share exactly one unambiguous OCCT topological vertex; found {}.", shared_vertices.len()));
+                    }
+                    let center = shared_vertices[0].point();
                     let tolerance = projection.tolerance.max(1.0e-7);
-                    let mut shared = Vec::new();
-                    for (center, tangent_a) in endpoints {
-                        for (other_center, tangent_b) in other {
-                            if center.distance(other_center) <= tolerance {
-                                shared.push((center, tangent_a, tangent_b));
-                            }
+                    let endpoint_ray = |edge: &cadrum::Edge| -> Result<cadrum::DVec3, String> {
+                        if edge.start_point().distance(center) <= tolerance {
+                            Ok(edge.start_tangent())
+                        } else if edge.end_point().distance(center) <= tolerance {
+                            Ok(-edge.end_tangent())
+                        } else {
+                            Err("Shared OCCT vertex is not an endpoint of both selected edges.".into())
                         }
-                    }
-                    if shared.len() != 1 {
-                        return Err(format!("Angle edges must share exactly one unambiguous topological endpoint; found {}.", shared.len()));
-                    }
-                    let (center, tangent_a, tangent_b) = shared[0];
+                    };
+                    let tangent_a = endpoint_ray(&edges[0])?;
+                    let tangent_b = endpoint_ray(&edges[1])?;
                     let project_ray = |tangent: cadrum::DVec3| {
                         let in_plane = tangent - direction * tangent.dot(direction);
                         if !in_plane.is_finite() || in_plane.length_squared() <= 1.0e-16 {
