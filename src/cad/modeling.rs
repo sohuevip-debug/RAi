@@ -6857,6 +6857,38 @@ mod tests {
     }
 
     #[test]
+    fn placed_plane_hole_api_creates_native_side_bore_and_undoes() {
+        let mut session = NativeModelingSession::new();
+        let original = session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 20.0, depth: 20.0,
+        }).unwrap();
+        let original_volume = original.volume();
+        let body = BodyId::new(BODY_ID);
+        let result = session.create_hole_on_body_on_plane(
+            &body,
+            SketchPlane::Placed {
+                origin: [20.0, 0.0, 0.0],
+                u_axis: [0.0, 1.0, 0.0],
+                v_axis: [0.0, 0.0, 1.0],
+            },
+            [10.0, 10.0],
+            6.0,
+            5.0,
+            PocketExtent::Blind,
+        ).unwrap();
+        assert!(result.is_valid());
+        let expected_removed = std::f64::consts::PI * 3.0_f64.powi(2) * 5.0;
+        assert!((original_volume - result.volume() - expected_removed).abs() < 1.0e-3);
+        let tip = session.document.bodies[&body].tip.clone().unwrap();
+        assert!(matches!(
+            &session.document.features[&tip].definition,
+            FeatureDefinition::Hole { plane: SketchPlane::Placed { .. }, .. }
+        ));
+        assert!(session.undo_bodies().unwrap().is_some());
+        assert!((session.current_body_solid(&body).unwrap().volume() - original_volume).abs() < 1.0e-6);
+    }
+
+    #[test]
     fn body_scoped_modifier_keeps_other_body_geometry_and_history_independent() {
         let mut session = NativeModelingSession::new();
         let first = session.create_rectangle_extrusion(RectExtrudeParameters {
