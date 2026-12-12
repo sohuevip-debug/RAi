@@ -209,7 +209,7 @@ impl FeatureDefinition {
             Extrude { distance, .. } => vec![distance],
             Revolve { angle, .. } => vec![angle],
             Pocket { depth, .. } | CircularPocketPattern { depth, .. } => vec![depth],
-            Hole { diameter, depth, .. } => vec![diameter, depth],
+            Hole { diameter, depth, .. } | Counterbore { diameter, depth, .. } => vec![diameter, depth],
             LinearPocketPattern { depth, spacing, .. } => vec![depth, spacing],
             Fillet { radius, .. } => vec![radius],
             Chamfer { distance, .. } => vec![distance],
