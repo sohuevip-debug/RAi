@@ -163,3 +163,25 @@ Read-only inspection and OCCT validation calls can complete within the turn. Whe
 This creates a safe orchestration boundary for a future provider loop, but it is not itself an LLM client or autonomous engineering solver. Provider transport, conversation state, cancellation, token budgets, and UI review remain integration work.
 
 Tool responses and complete turn results can now be serialized into provider-neutral JSON envelopes. Context results expose compact engineering context and diagnostics; edit proposals expose exact changes and downstream impact with `requires_user_approval=true` and `applied=false`; validation results expose snapshot-bound evidence and per-Body metrics. The turn envelope includes tool-call IDs, document revision, approval-barrier status, and deferred calls, allowing an adapter to feed results back to a model without serializing internal OCCT objects.
+
+
+## OpenAI-compatible provider transport
+
+RAi now includes a provider transport for Chat Completions-compatible services.
+It reads `RAI_AI_API_KEY`, `RAI_AI_MODEL`, and optional `RAI_AI_BASE_URL`
+from the process environment (default base URL: `https://api.openai.com/v1`).
+The API key is held only in the in-memory client and is not written to project
+files, logs, or design-session snapshots. Remote endpoints require HTTPS; HTTP
+is permitted only for localhost development servers.
+
+The provider receives only the closed native tool catalog:
+`inspect_native_model`, `propose_feature_parameter_batch`, and
+`validate_native_document`. The adapter preserves the assistant tool-call
+message for the next tool-result round and converts calls into the existing
+strict native request parser. Tool schemas are not treated as a security
+boundary; runtime parsing remains authoritative. Network calls should run on a
+worker thread rather than the egui frame thread.
+
+This transport is a first real provider connection layer, not yet a complete
+autonomous agent loop or UI-managed provider settings screen. Model-generated
+edits remain proposals and cannot bypass explicit user approval.
