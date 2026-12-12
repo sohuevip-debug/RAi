@@ -16,7 +16,7 @@ pub mod layout;
 pub mod dimensions;
 
 pub use layout::plan_projection_layout;
-pub use dimensions::plan_projection_layout_with_cache;
+pub use dimensions::{plan_projection_layout_with_cache, plan_projection_layout_with_solids};
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
