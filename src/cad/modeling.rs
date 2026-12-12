@@ -3535,13 +3535,22 @@ impl NativeModelingSession {
         old_output: &Solid,
         new_output: &Solid,
     ) -> Result<bool, String> {
-        let references_by_name: std::collections::BTreeMap<_, _> = self.document
-            .topology_reference_bindings_for_source(feature_id)
-            .into_iter()
-            .filter(|(owner, _)| owner != feature_id)
-            .map(|(_, reference)| (reference.persistent_name.clone(), reference))
-            .collect();
-        if references_by_name.is_empty() { return Ok(false); }
+        let bindings: Vec<_> = self.document.topology_reference_bindings_for_source(feature_id)
+            .into_iter().filter(|(owner, _)| owner != feature_id).collect();
+        if bindings.is_empty() { return Ok(false); }
+        let owners: BTreeSet<_> = bindings.iter().map(|(owner, _)| owner.clone()).collect();
+        let chained_owners: Vec<_> = owners.iter().filter(|owner| {
+            self.document.topology_reference_bindings_for_source(owner)
+                .iter().any(|(downstream, _)| downstream != *owner)
+        }).map(|owner| owner.0.clone()).collect();
+        if !chained_owners.is_empty() {
+            return Err(format!(
+                "拓扑迁移涉及多级下游链 {:?}；当前事务只接受单层、直接 OCCT 历史，拒绝猜测级联映射。",
+                chained_owners
+            ));
+        }
+        let references_by_name: std::collections::BTreeMap<_, _> = bindings.into_iter()
+            .map(|(_, reference)| (reference.persistent_name.clone(), reference)).collect();
         let references: Vec<_> = references_by_name.into_values().collect();
         let replacements = super::topology::transfer_topology_references_between_outputs(
             feature_id, old_output, new_output, &references,
@@ -3560,14 +3569,22 @@ impl NativeModelingSession {
         source_solid: &Solid,
         result_solid: &Solid,
     ) -> Result<bool, String> {
-        let references: std::collections::BTreeMap<_, _> = self.document
-            .topology_reference_bindings_for_source(source_feature)
-            .into_iter()
-            .filter(|(owner, _)| owner != result_feature)
-            .map(|(_, reference)| (reference.persistent_name.clone(), reference))
-            .collect();
-        if references.is_empty() { return Ok(false); }
-        let references: Vec<_> = references.into_values().collect();
+        let bindings: Vec<_> = self.document.topology_reference_bindings_for_source(source_feature)
+            .into_iter().filter(|(owner, _)| owner != result_feature).collect();
+        if bindings.is_empty() { return Ok(false); }
+        let owners: BTreeSet<_> = bindings.iter().map(|(owner, _)| owner.clone()).collect();
+        let chained_owners: Vec<_> = owners.iter().filter(|owner| {
+            self.document.topology_reference_bindings_for_source(owner)
+                .iter().any(|(downstream, _)| downstream != *owner)
+        }).map(|owner| owner.0.clone()).collect();
+        if !chained_owners.is_empty() {
+            return Err(format!(
+                "拓扑迁移涉及多级下游链 {:?}；当前事务只接受单层、直接 OCCT 历史，拒绝猜测级联映射。",
+                chained_owners
+            ));
+        }
+        let references: std::collections::BTreeMap<_, _> = bindings.into_iter()
+            .map(|(_, reference)| (reference.persistent_name.clone(), reference)).collect();
         let replacements = super::topology::transfer_topology_references_through_history(
             source_feature, result_feature.clone(), source_solid, result_solid, &references,
         ).map_err(|error| format!("OCCT topology history transfer rejected: {error}"))?;
