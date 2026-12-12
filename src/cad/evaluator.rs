@@ -319,6 +319,7 @@ enum FeatureEvaluatorKind {
     Revolve,
     Pocket,
     Hole,
+    Counterbore,
     LinearPocketPattern,
     CircularPocketPattern,
     Fillet,
@@ -355,6 +356,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
         registry.register(FeatureEvaluatorKind::Revolve, evaluate_revolve);
         registry.register(FeatureEvaluatorKind::Pocket, evaluate_pocket);
         registry.register(FeatureEvaluatorKind::Hole, evaluate_hole);
+        registry.register(FeatureEvaluatorKind::Counterbore, evaluate_counterbore);
         registry.register(FeatureEvaluatorKind::LinearPocketPattern, evaluate_linear_pocket_pattern);
         registry.register(FeatureEvaluatorKind::CircularPocketPattern, evaluate_circular_pocket_pattern);
         registry.register(FeatureEvaluatorKind::Fillet, evaluate_fillet);
@@ -392,6 +394,7 @@ impl<'k> FeatureEvaluatorRegistry<'k> {
                 FeatureDefinition::Revolve { .. } => FeatureEvaluatorKind::Revolve,
                 FeatureDefinition::Pocket { .. } => FeatureEvaluatorKind::Pocket,
                 FeatureDefinition::Hole { .. } => FeatureEvaluatorKind::Hole,
+                FeatureDefinition::Counterbore { .. } => FeatureEvaluatorKind::Counterbore,
                 FeatureDefinition::LinearPocketPattern { .. } => FeatureEvaluatorKind::LinearPocketPattern,
                 FeatureDefinition::CircularPocketPattern { .. } => FeatureEvaluatorKind::CircularPocketPattern,
                 FeatureDefinition::Fillet { .. } => FeatureEvaluatorKind::Fillet,
@@ -774,6 +777,54 @@ fn evaluate_hole(
     };
     sketch.validate()?;
     Ok(FeatureOutput::Solid(kernel.pocket_sketch(target_solid, &sketch, effective_depth, effective_extent)?))
+}
+
+fn evaluate_counterbore(
+    feature: &FeatureNode,
+    inputs: &HashMap<FeatureId, FeatureOutput>,
+    kernel: &dyn CadKernel,
+) -> Result<FeatureOutput, String> {
+    let FeatureDefinition::Counterbore { target, plane, center, diameter, depth } = &feature.definition else {
+        return Err(format!("Feature '{}' is not a Counterbore.", feature.id.0));
+    };
+    if center.iter().any(|value| !value.is_finite()) {
+        return Err("Counterbore center coordinates must be finite.".into());
+    }
+    let diameter_mm = match diameter {
+        ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
+            if value.is_finite() && *value > 0.0 => *value,
+        _ => return Err("Counterbore diameter must be a positive millimeter value.".into()),
+    };
+    let depth_mm = match depth {
+        ParameterValue::Scalar { value, unit: ParameterUnit::Millimeter }
+            if value.is_finite() && *value > 0.0 => *value,
+        _ => return Err("Counterbore depth must be a positive millimeter value.".into()),
+    };
+    let target_solid = match inputs.get(target) {
+        Some(FeatureOutput::Solid(solid)) => solid,
+        Some(FeatureOutput::Sketch(_)) => return Err("Counterbore target must be a solid feature.".into()),
+        None => return Err(format!("Counterbore target '{}' has not been evaluated.", target.0)),
+    };
+    let sketch = SketchDefinition {
+        plane: plane.clone(),
+        entities: vec![SketchEntity {
+            id: "counterbore-profile".into(),
+            geometry: SketchEntityGeometry::Circle {
+                center: *center,
+                radius: ParameterValue::Scalar {
+                    value: diameter_mm * 0.5,
+                    unit: ParameterUnit::Millimeter,
+                },
+            },
+        }],
+        constraints: Vec::new(),
+    };
+    sketch.validate()?;
+    let solid = kernel.pocket_sketch(target_solid, &sketch, depth_mm, PocketExtent::Blind)?;
+    if !solid.is_valid() || !solid.volume().is_finite() || solid.volume() <= 0.0 {
+        return Err("OCCT Counterbore did not produce a valid positive-volume B-Rep.".into());
+    }
+    Ok(FeatureOutput::Solid(solid))
 }
 
 fn evaluate_pocket(
