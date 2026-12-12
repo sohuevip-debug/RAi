@@ -18,6 +18,7 @@ pub mod svg;
 pub mod svg_sheet;
 pub mod validation;
 pub mod pdf;
+pub mod release;
 
 pub use layout::plan_projection_layout;
 pub use dimensions::{plan_projection_layout_with_cache, plan_projection_layout_with_solids};
