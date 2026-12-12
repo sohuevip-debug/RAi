@@ -6284,7 +6284,14 @@ impl eframe::App for RaiApp {
                                     self.native_modeling.document.bodies.get(&feature.body)
                                         .and_then(|body| body.tip.as_ref()) == Some(predecessor)
                                 });
-                            let feature_can_toggle = (is_body_tip || is_restorable_tip) && is_terminal_modifier
+                            let can_toggle_terminal = matches!(
+                                &feature.definition,
+                                cad::FeatureDefinition::LinearPocketPattern { .. }
+                                    | cad::FeatureDefinition::CircularPocketPattern { .. }
+                                    | cad::FeatureDefinition::Fillet { .. }
+                                    | cad::FeatureDefinition::Chamfer { .. }
+                            );
+                            let feature_can_toggle = (is_body_tip || is_restorable_tip) && can_toggle_terminal
                                 && self.native_modeling.feature_tree_snapshot_for_body(&feature.body).ok().is_some_and(|snapshot| {
                                     snapshot.entries.iter().find(|entry| entry.id.0 == selected_id)
                                         .is_some_and(|entry| entry.downstream.is_empty())
