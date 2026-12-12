@@ -318,6 +318,9 @@ impl CadDocument {
                 | FeatureDefinition::Revolve { profile, .. } => {
                     (!is_sketch(profile)).then(|| format!("profile '{}' must reference a Sketch feature", profile.0))
                 }
+                FeatureDefinition::Hole { target, .. } => {
+                    (!is_solid(target)).then(|| format!("Hole target '{}' must reference a solid-producing feature", target.0))
+                }
                 FeatureDefinition::Pocket { target, profile, .. }
                 | FeatureDefinition::LinearPocketPattern { target, profile, .. }
                 | FeatureDefinition::CircularPocketPattern { target, profile, .. } => {
