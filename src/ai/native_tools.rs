@@ -44,7 +44,20 @@ pub struct NativeCadContextSnapshot {
     pub bodies: Vec<NativeBodyContext>,
     pub features: Vec<NativeFeatureContext>,
     pub sketches: Vec<NativeSketchContext>,
+    pub datum_planes: Vec<NativeDatumPlaneContext>,
     pub named_parameters: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativeDatumPlaneContext {
+    pub id: String,
+    pub name: String,
+    pub origin_mm: [f64; 3],
+    pub u_axis: [f64; 3],
+    pub v_axis: [f64; 3],
+    pub attachment_parent: Option<String>,
+    pub attachment_offset_mm: Option<f64>,
+    pub attachment_rotation_degrees: Option<f64>,
 }
 
 impl NativeCadContextSnapshot {
@@ -75,7 +88,17 @@ impl NativeCadContextSnapshot {
         }
         let sketches = document.features.iter().filter_map(|(id, node)| {
             let FeatureDefinition::Sketch { sketch } = &node.definition else { return None; };
-            let (solve_report, solve_error) = match crate::cad::solver::solve_sketch(sketch) {
+            let mut solve_input = sketch.clone();
+            if let crate::cad::SketchPlane::Datum(plane_id) = &sketch.plane {
+                match document.resolved_datum_plane(plane_id) {
+                    Ok(plane) => solve_input.plane = plane.sketch_plane(),
+                    Err(error) => return Some(NativeSketchContext {
+                        feature_id: id.0.clone(), sketch: sketch.clone(),
+                        solve_report: None, solve_error: Some(error),
+                    }),
+                }
+            }
+            let (solve_report, solve_error) = match crate::cad::solver::solve_sketch(&solve_input) {
                 Ok((_, report)) => (Some(report), None),
                 Err(error) => (None, Some(error)),
             };
@@ -86,6 +109,23 @@ impl NativeCadContextSnapshot {
                 solve_error,
             })
         }).collect();
+        let datum_planes = document.datum_planes.iter().filter_map(|(id, _)| {
+            let resolved = match document.resolved_datum_plane(id) {
+                Ok(plane) => plane,
+                Err(_) => return None,
+            };
+            let attachment = document.datum_plane_attachments.get(id);
+            Some(NativeDatumPlaneContext {
+                id: id.clone(),
+                name: resolved.name,
+                origin_mm: resolved.origin,
+                u_axis: resolved.u_axis,
+                v_axis: resolved.v_axis,
+                attachment_parent: attachment.map(|item| item.parent_id.clone()),
+                attachment_offset_mm: attachment.map(|item| item.offset_mm),
+                attachment_rotation_degrees: attachment.map(|item| item.rotation_degrees),
+            })
+        }).collect();
         Ok(Self {
             document_id: document.id.clone(),
             document_name: document.name.clone(),
@@ -94,6 +134,7 @@ impl NativeCadContextSnapshot {
             bodies,
             features,
             sketches,
+            datum_planes,
             named_parameters: document.parameters.iter().map(|(name, expression)| {
                 (name.clone(), expression.clone())
             }).collect(),
