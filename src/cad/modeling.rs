@@ -7726,6 +7726,37 @@ mod tests {
     }
 
     #[test]
+    fn editing_pilot_hole_expression_synchronizes_dependent_countersink() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 10.0, depth: 8.0,
+        }).unwrap();
+        let body_id = BodyId::new(BODY_ID);
+        session.create_hole_on_body(
+            &body_id, [10.0, 5.0], 4.0, 6.0, PocketExtent::Blind,
+        ).unwrap();
+        let hole_id = session.document.bodies[&body_id].tip.clone().unwrap();
+        session.create_countersink_for_hole(&body_id, &hole_id, 8.0, 90.0).unwrap();
+        let countersink_id = session.document.bodies[&body_id].tip.clone().unwrap();
+        session.set_parameter_expression("pilot_diameter", "5 mm").unwrap();
+        let solids = session.set_feature_parameter_expression_and_recompute(
+            &hole_id, "diameter", "pilot_diameter",
+        ).unwrap();
+        assert!(solids[&body_id].is_valid());
+        assert!(matches!(
+            &session.document.features[&hole_id].definition,
+            FeatureDefinition::Hole { diameter: ParameterValue::Expression(value), .. }
+                if value == "pilot_diameter"
+        ));
+        assert!(matches!(
+            &session.document.features[&countersink_id].definition,
+            FeatureDefinition::Countersink {
+                hole_diameter: ParameterValue::Expression(value), ..
+            } if value == "pilot_diameter"
+        ));
+    }
+
+    #[test]
     fn deleting_terminal_countersink_restores_the_pilot_hole_solid() {
         let mut session = NativeModelingSession::new();
         session.create_rectangle_extrusion(RectExtrudeParameters {
