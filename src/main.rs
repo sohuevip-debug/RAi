@@ -2,6 +2,7 @@
 
 pub mod ai;
 pub mod cad;
+pub mod drawing;
 use cad::modeling::{NativeModelingSession, RectExtrudeParameters};
 use cad::feature::TopologyReference;
 use cad::AxisReference;

@@ -15,6 +15,10 @@ RAi is the foundation for an AI-assisted CAD platform, derived from the native d
 
 RAi now has a first native modeling vertical slice under `src/cad/`: a global-XY rectangular sketch, parameterized extrusion depth, an OCCT `BRepPrimAPI_MakePrism` exact rectangular prism, viewport tessellation, dimension-edit/rebuild, undo/redo, versioned `.rai` save/open, and exact-B-Rep STEP export. The current profile/kernel path is intentionally limited to axis-aligned rectangles; general wire extrusion and sketch solving are not yet implemented. Imported cad-IR source models remain a separate domain. See [docs/NATIVE_MODELING_VERTICAL_SLICE.md](docs/NATIVE_MODELING_VERTICAL_SLICE.md).
 
+## Automatic engineering drawings
+
+RAi includes the first native drawing-intent contract in `src/drawing.rs`: revision-bound ISO/ASME drawing specs, view and section/detail intents, topology-referenced dimensions, notes, sheet policy, and a separate resolved-plan schema. This is the document foundation only; exact OCCT hidden-line/section projection, automatic layout, and PDF/DXF rendering remain explicit delivery stages. The design reference is [Draftwright](https://github.com/sohuevip-debug/draftwright), used for architecture and drawing scope only; its AGPL-3.0 source is not copied. See [docs/AUTOMATIC_DRAWING_ARCHITECTURE.md](docs/AUTOMATIC_DRAWING_ARCHITECTURE.md).
+
 ## AI mechanical design lifecycle
 
 RAi includes provider-neutral engineering requirement, design-session review/approval, model-version-bound validation evidence, and reusable design-lesson contracts. These lifecycle records complement the native CAD command/Feature Tree path; they do not introduce a second geometry kernel or a mandatory external database. See [docs/AI_DESIGN_SESSIONS.md](docs/AI_DESIGN_SESSIONS.md).

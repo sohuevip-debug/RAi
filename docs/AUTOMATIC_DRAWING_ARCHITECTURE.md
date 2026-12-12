@@ -1,0 +1,75 @@
+# Native automatic engineering drawings
+
+## Product boundary
+
+Automatic drawing is a first-class RAi capability. The target is a revision-bound drawing generated from the native parametric model, not a detached screenshot or a mesh-only illustration:
+
+1. Natural-language requirement and engineering constraints.
+2. Native Sketch / Feature Tree authored through RAi commands.
+3. OCCT recompute and B-Rep validation through the existing `cadrum` boundary.
+4. Drawing intent bound to the exact `CadDocument` ID and revision.
+5. Geometric analysis and exact orthographic / isometric / section / detail projections.
+6. Dimension and annotation planning from persistent topology references and model measurements.
+7. Sheet allocation, title block, notes, tolerances, and collision / clipping checks.
+8. Human review and approval.
+9. Vector and manufacturing deliverables (SVG/PDF first, DXF after the vector contract is stable).
+
+A drawing generated from revision N is stale as soon as the model advances to revision N+1. It must be re-analysed and re-planned; dimensions must never be silently carried over as copied numbers.
+
+## Architecture
+
+- `src/cad`: owns native model intent, Feature Tree, topology references, and the OCCT-backed evaluator.
+- `src/drawing`: owns serializable drawing intent and revision-bound plan contracts. It does not own OCCT handles and does not mutate the model.
+- OCCT / `cadrum`: remains the only exact geometry authority. Projection, section curves, silhouette classification, and edge visibility must be implemented through OCCT HLR / section algorithms behind the existing kernel boundary.
+- Drawing planner: consumes model revision + resolved OCCT geometry + authored drawing spec; emits a deterministic plan with stable item IDs, resolved measurements, page geometry, and explicit diagnostics.
+- Renderers: consume only a validated plan. They may not invent a value, omit an item, or silently downgrade exact geometry to tessellated mesh edges.
+
+## Draftwright reference review
+
+The user-specified [Draftwright repository](https://github.com/sohuevip-debug/draftwright) is a reference for engineering-drawing product scope and architecture. The useful ideas are:
+
+- Separate author intent (Spec) from derived analysis and layout plan.
+- Stable IDs for views, dimensions, notes, and tables; reject ambiguous selectors.
+- Keep page coordinates and measured values out of authored intent.
+- Render only resolved plan items and report every dropped or unresolved item.
+- Treat multi-sheet allocation as a real planning problem, with explicit sheet count, scale floors, keep-together constraints, and cross-sheet references.
+- Keep CLI / service adapters thin over a shared deterministic core.
+
+**Kernel boundary differs intentionally:** Draftwright's current ADR describes its own haecceity geometry kernel. RAi must not copy or adopt that kernel. RAi uses OCCT through cadrum for all geometry and exact projections.
+
+**Licensing boundary:** Draftwright is AGPL-3.0. This work uses it as an architectural reference only; no Draftwright source is copied into RAi. Any future code reuse requires a separate license decision.
+
+## Landed first slice
+
+`src/drawing.rs` introduces:
+
+- Versioned `DrawingSpec` bound to native document ID and revision.
+- ISO / ASME standards, mm / inch units, sheet policy, rational scales, title block.
+- Front / top / side / isometric, section, and detail view intents.
+- Dimension intent referencing RAi persistent topology references, never storing a measured value.
+- General / feature / manufacturing / inspection notes.
+- Revision/model binding checks, stable-ID uniqueness, view-parent checks, section-plane checks, dimension reference-count checks, and sheet-scale checks.
+- A separate `DrawingPlan` schema for resolved page coordinates and dimension values, plus a completeness gate.
+
+This is the document/contract foundation, not a claim that automatic projection or PDF/DXF output is already implemented.
+
+## Delivery sequence
+
+### D1 — OCCT projection adapter
+Add exact HLR and section output to cadrum using OCCT algorithms; expose typed 2D curves, visible/hidden classification, source topology lineage, and deterministic view transforms. Do not use mesh triangles as engineering edges.
+
+### D2 — Analysis and dimension resolution
+Extract projected bounds, hole/cylinder evidence, planar datum evidence, and stable source references. Resolve linear, diameter, radius, angle, coordinate, and hole-callout intents against OCCT geometry. Fail closed on ambiguous topology.
+
+### D3 — Layout and annotation planning
+Implement ISO/ASME projection conventions, standard paper sizes, scale selection, title blocks, dimension spacing, text extents, leader routing, section/detail placement, multi-sheet allocation, and hard diagnostics for clipping/collisions.
+
+### D4 — Vector renderers and validation
+Render SVG/PDF from the plan; add deterministic golden tests and geometry-backed dimension tests. Add DXF only after line/arc/spline mapping and unit semantics are specified. Include drawing revision and source model fingerprint in every deliverable.
+
+### D5 — Native UI and AI loop
+Add drawing workspace commands, editable spec/plan inspection, regeneration on model revision change, AI proposal of views/dimensions/notes, and explicit user approval before release.
+
+## Acceptance gate
+
+A production drawing slice is complete only when a native RAi part can be recomputed by OCCT, projected with exact visible/hidden edges, dimensioned from persistent references, laid out without clipping/collision, rendered to vector output, reopened with its source revision, and audited with no silently dropped required items.
