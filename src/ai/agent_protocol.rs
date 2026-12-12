@@ -7,7 +7,7 @@ use crate::cad::NativeModelingSession;
 
 use super::{
     NativeAgentBrief, NativeCadContextSnapshot, NativeFeatureEditBatch,
-    NativeSketchConstraintProposal, NativeSketchGeometryProposal, NativeValidationReport, validate_native_document,
+    NativeSketchConstraintProposal, NativeSketchGeometryProposal, NativeSketchCreationProposal, NativeValidationReport, validate_native_document,
 };
 
 /// Stable tool identifiers exposed to an LLM/provider adapter.
@@ -16,6 +16,7 @@ pub const NATIVE_AGENT_TOOL_NAMES: &[&str] = &[
     "propose_feature_parameter_batch",
     "propose_sketch_constraint",
     "propose_sketch_geometry",
+    "propose_create_sketch",
     "propose_native_modeling_plan",
     "validate_native_document",
 ];
@@ -28,6 +29,7 @@ pub fn native_agent_tool_schema(name: &str) -> Option<&'static str> {
         "propose_feature_parameter_batch" => Some(r#"{"type":"object","properties":{"changes":{"type":"array","minItems":1,"items":{"type":"object","properties":{"feature_id":{"type":"string","minLength":1},"field":{"type":"string","enum":["distance","angle","depth","spacing","radius","thickness"]},"expression":{"type":"string","minLength":1}},"required":["feature_id","field","expression"],"additionalProperties":false}}},"required":["changes"],"additionalProperties":false}"#),
         "propose_sketch_constraint" => Some(r#"{"type":"object","properties":{"feature_id":{"type":"string","minLength":1},"constraint_id":{"type":"string","minLength":1},"kind":{"type":"string","enum":["coincident","horizontal","vertical","distance","radius","diameter","angle","parallel","perpendicular","equal","tangent","concentric","fixed"]},"entities":{"type":"array","minItems":1,"maxItems":2,"items":{"type":"string","minLength":1}},"value":{"type":["number","null"]},"unit":{"type":["string","null"],"enum":["mm","cm","m","deg","rad",null]}},"required":["feature_id","constraint_id","kind","entities","value","unit"],"additionalProperties":false}"#),
         "propose_sketch_geometry" => Some(r#"{"type":"object","properties":{"feature_id":{"type":"string","minLength":1},"entities":{"type":"array","minItems":1,"maxItems":128,"items":{"type":"object","properties":{"id":{"type":"string","minLength":1},"kind":{"type":"string","enum":["point","line","circle","arc"]},"point":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"start":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"end":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"center":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"radius":{"type":["number","null"]},"start_angle":{"type":["number","null"]},"end_angle":{"type":["number","null"]}},"required":["id","kind","point","start","end","center","radius","start_angle","end_angle"],"additionalProperties":false}}},"required":["feature_id","entities"],"additionalProperties":false}"#),
+        "propose_create_sketch" => Some(r#"{"type":"object","properties":{"body_id":{"type":"string","minLength":1},"feature_id":{"type":"string","minLength":1},"name":{"type":"string","minLength":1},"plane":{"type":"string","enum":["global_xy","global_yz","global_zx"]},"entities":{"type":"array","minItems":1,"maxItems":128,"items":{"type":"object","properties":{"id":{"type":"string","minLength":1},"kind":{"type":"string","enum":["point","line","circle","arc"]},"point":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"start":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"end":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"center":{"type":["array","null"],"items":{"type":"number"},"minItems":2,"maxItems":2},"radius":{"type":["number","null"]},"start_angle":{"type":["number","null"]},"end_angle":{"type":["number","null"]}},"required":["id","kind","point","start","end","center","radius","start_angle","end_angle"],"additionalProperties":false}}},"required":["body_id","feature_id","name","plane","entities"],"additionalProperties":false}"#),
         "propose_native_modeling_plan" => Some(r#"{"type":"object","properties":{"request_text":{"type":"string","minLength":1}},"required":["request_text"],"additionalProperties":false}"#),
         "validate_native_document" => Some(r#"{"type":"object","properties":{},"additionalProperties":false}"#),
         _ => None,
@@ -42,6 +44,7 @@ pub enum NativeAgentToolRequest {
     ProposeNativeModelingPlan { request_text: String },
     ProposeSketchConstraint { feature_id: String, constraint_id: String, kind: String, entities: Vec<String>, value: Option<f64>, unit: Option<String> },
     ProposeSketchGeometry { feature_id: String, entities: Vec<crate::cad::SketchEntity> },
+    ProposeCreateSketch { body_id: String, feature_id: String, name: String, plane: String, entities: Vec<crate::cad::SketchEntity> },
     ValidateNativeDocument,
 }
 
@@ -56,6 +59,7 @@ pub enum NativeAgentToolResponse {
     FeatureBatchProposal(NativeFeatureEditBatch),
     SketchConstraintProposal(NativeSketchConstraintProposal),
     SketchGeometryProposal(NativeSketchGeometryProposal),
+    SketchCreationProposal(NativeSketchCreationProposal),
     ModelingPlanProposal { plan: super::FeaturePlan, graph: super::NativePlanGraph },
     Validation(NativeValidationReport),
 }
@@ -119,6 +123,20 @@ impl NativeAgentToolResponse {
                 "expected_revision": proposal.expected_revision,
                 "feature_id": proposal.feature_id,
                 "entities": proposal.entities,
+                "solver": format!("{:?}", proposal.solve_report),
+                "requires_user_approval": true,
+                "approved": proposal.is_approved(),
+                "applied": false
+            }),
+            Self::SketchCreationProposal(proposal) => serde_json::json!({
+                "kind": "native_sketch_creation_proposal",
+                "document_id": proposal.document_id,
+                "expected_revision": proposal.expected_revision,
+                "body_id": proposal.body_id,
+                "feature_id": proposal.feature_id,
+                "name": proposal.name,
+                "plane": format!("{:?}", proposal.sketch.plane),
+                "entities": proposal.sketch.entities,
                 "solver": format!("{:?}", proposal.solve_report),
                 "requires_user_approval": true,
                 "approved": proposal.is_approved(),
@@ -283,6 +301,29 @@ pub fn parse_native_agent_tool_call(
             }
             Ok(NativeAgentToolRequest::ProposeSketchGeometry { feature_id, entities })
         }
+        "propose_create_sketch" => {
+            if object.len() != 5 || !["body_id","feature_id","name","plane","entities"].iter().all(|key| object.contains_key(*key)) {
+                return Err("新建 Sketch 工具只接受 body_id、feature_id、name、plane、entities。".into());
+            }
+            let read = |key: &str| -> Result<String, String> {
+                object[key].as_str().filter(|v| !v.trim().is_empty())
+                    .map(str::to_string).ok_or_else(|| format!("{key} 必须是非空字符串。"))
+            };
+            let body_id=read("body_id")?; let feature_id=read("feature_id")?;
+            let name=read("name")?; let plane=read("plane")?;
+            if !matches!(plane.as_str(), "global_xy"|"global_yz"|"global_zx") {
+                return Err("新建 Sketch 只支持 global_xy/global_yz/global_zx 基准平面。".into());
+            }
+            let delegated = serde_json::json!({
+                "feature_id": feature_id,
+                "entities": object["entities"]
+            }).to_string();
+            let entities = match parse_native_agent_tool_call("propose_sketch_geometry", &delegated)? {
+                NativeAgentToolRequest::ProposeSketchGeometry { entities, .. } => entities,
+                _ => unreachable!("delegated sketch geometry parser returns its typed request"),
+            };
+            Ok(NativeAgentToolRequest::ProposeCreateSketch { body_id, feature_id, name, plane, entities })
+        }
         "propose_native_modeling_plan" => {
             if object.len() != 1 || !object.contains_key("request_text") {
                 return Err("原生建模计划工具只接受 request_text 字段。".into());
@@ -383,6 +424,17 @@ pub fn dispatch_native_agent_tool(
                 SketchConstraint { id: constraint_id, kind, entities, value },
             )?;
             Ok(NativeAgentToolResponse::SketchConstraintProposal(proposal))
+        }
+        NativeAgentToolRequest::ProposeCreateSketch { body_id, feature_id, name, plane, entities } => {
+            let plane = match plane.as_str() {
+                "global_xy" => crate::cad::SketchPlane::GlobalXy,
+                "global_yz" => crate::cad::SketchPlane::GlobalYz,
+                "global_zx" => crate::cad::SketchPlane::GlobalZx,
+                _ => return Err(format!("不支持的 Sketch 基准平面：{plane}")),
+            };
+            let sketch = crate::cad::SketchDefinition { plane, entities, constraints: Vec::new() };
+            let proposal = NativeSketchCreationProposal::new(session, body_id, feature_id, name, sketch)?;
+            Ok(NativeAgentToolResponse::SketchCreationProposal(proposal))
         }
         NativeAgentToolRequest::ProposeSketchGeometry { feature_id, entities } => {
             let proposal = NativeSketchGeometryProposal::new(session, feature_id, entities)?;
@@ -523,6 +575,7 @@ pub fn execute_native_agent_turn(
             Ok(NativeAgentToolResponse::FeatureBatchProposal(_)
                 | NativeAgentToolResponse::SketchConstraintProposal(_)
                 | NativeAgentToolResponse::SketchGeometryProposal(_)
+                | NativeAgentToolResponse::SketchCreationProposal(_)
                 | NativeAgentToolResponse::ModelingPlanProposal { .. })
         );
         results.push(NativeAgentToolResult {
@@ -552,7 +605,7 @@ mod tests {
 
     #[test]
     fn tool_catalog_is_closed_and_schemas_reject_unknown_fields() {
-        assert_eq!(NATIVE_AGENT_TOOL_NAMES.len(), 6);
+        assert_eq!(NATIVE_AGENT_TOOL_NAMES.len(), 7);
         for name in NATIVE_AGENT_TOOL_NAMES {
             assert!(native_agent_tool_schema(name).is_some());
         }
