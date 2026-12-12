@@ -461,6 +461,15 @@ impl CadDocument {
         for id in ordered {
             let feature = &self.features[&id];
             if feature.suppressed {
+                if feature.definition.suppressed_solid_predecessor().is_none() {
+                    return Err(CadDocumentError {
+                        code: "FEATURE_CANNOT_BE_SUPPRESSED",
+                        message: format!(
+                            "Feature '{}' has no prior solid input and cannot be evaluated as a suppressed pass-through.",
+                            id.0
+                        ),
+                    });
+                }
                 skipped_suppressed.push(id.clone());
             }
             // Suppressed solid operations remain in evaluation order as
