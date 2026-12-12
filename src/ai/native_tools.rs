@@ -38,22 +38,28 @@ impl NativeCadContextSnapshot {
     /// Read-only, stable projection for an AI planner. The native document remains authoritative.
     pub fn capture(session: &NativeModelingSession) -> Result<Self, String> {
         let document = &session.document;
-        let bodies = session.body_tree_entries().into_iter().map(|body| NativeBodyContext {
-            id: body.id.0,
-            name: body.name,
-            tip_feature_id: body.tip.map(|id| id.0),
-            feature_count: body.feature_count,
-            active: body.is_active,
-        }).collect();
-        let features = session.feature_dependency_graph()?.into_iter().map(|feature| NativeFeatureContext {
-            id: feature.id.0,
-            name: feature.name,
-            kind: feature.kind.to_string(),
-            dependencies: feature.dependencies.into_iter().map(|id| id.0).collect(),
-            downstream: feature.downstream.into_iter().map(|id| id.0).collect(),
-            is_body_tip: feature.is_body_tip,
-            suppressed: feature.is_suppressed,
-        }).collect();
+        let body_entries = session.body_tree_entries();
+        let mut bodies = Vec::with_capacity(body_entries.len());
+        let mut features = Vec::new();
+        for body in body_entries {
+            let snapshot = session.feature_tree_snapshot_for_body(&body.id)?;
+            bodies.push(NativeBodyContext {
+                id: body.id.0.clone(),
+                name: body.name,
+                tip_feature_id: body.tip.map(|id| id.0),
+                feature_count: body.feature_count,
+                active: body.is_active,
+            });
+            features.extend(snapshot.entries.into_iter().map(|feature| NativeFeatureContext {
+                id: feature.id.0,
+                name: feature.name,
+                kind: feature.kind.to_string(),
+                dependencies: feature.dependencies.into_iter().map(|id| id.0).collect(),
+                downstream: feature.downstream.into_iter().map(|id| id.0).collect(),
+                is_body_tip: feature.is_body_tip,
+                suppressed: feature.is_suppressed,
+            }));
+        }
         Ok(Self {
             document_id: document.id.clone(),
             document_name: document.name.clone(),
@@ -103,7 +109,7 @@ impl NativeEditProposal {
                 }
             }
             NativeEditTarget::FeatureParameter { feature_id, field } => {
-                if !context.features.iter().any(|feature| feature.id == *feature_id) {
+                if !context.features.iter().any(|feature| feature.id.as_str() == feature_id.as_str()) {
                     return Err(format!("Feature Tree 中不存在特征 '{}'。", feature_id));
                 }
                 if !matches!(field.as_str(), "distance" | "angle" | "depth" | "spacing" | "radius" | "thickness") {
