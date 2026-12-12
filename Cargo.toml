@@ -40,6 +40,7 @@ cad-ir-consumer = { path = "cad-ir-consumer" }
 mitcad-solver = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 
 [patch.crates-io]
 cadrum = { version = "0.9.3", git = "https://github.com/sohuevip-debug/cadrum", rev = "852e936482ebdb5f4833ff0d6b67dce9cec9818a" }
