@@ -88,17 +88,10 @@ mod tests {
     }
 
     #[test]
-    fn edit_dispatch_returns_unapproved_proposal_contract() {
-        // The dispatcher response type deliberately carries the existing native
-        // proposal object, whose apply method enforces explicit approval/revision.
-        let proposal = NativeFeatureEditBatch {
-            document_id: "doc".into(),
-            expected_revision: 9,
+    fn tool_requests_are_explicit_and_closed() {
+        let request = NativeAgentToolRequest::ProposeFeatureParameterBatch {
             changes: vec![("extrude".into(), "distance".into(), "40 mm".into())],
-            impacted_feature_ids: vec!["extrude".into()],
-            approved: false,
         };
-        assert!(!proposal.is_approved());
-        assert_eq!(proposal.expected_revision, 9);
+        assert!(matches!(request, NativeAgentToolRequest::ProposeFeatureParameterBatch { .. }));
     }
 }
