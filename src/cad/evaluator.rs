@@ -726,7 +726,7 @@ fn evaluate_hole(
     inputs: &HashMap<FeatureId, FeatureOutput>,
     kernel: &dyn CadKernel,
 ) -> Result<FeatureOutput, String> {
-    let FeatureDefinition::Hole { target, plane, center, diameter, depth, extent, .. } = &feature.definition else {
+    let FeatureDefinition::Hole { target, plane, center, diameter, depth, extent, termination_face } = &feature.definition else {
         return Err(format!("Feature '{}' is not a Hole.", feature.id.0));
     };
     if center.iter().any(|value| !value.is_finite()) {
@@ -742,13 +742,21 @@ fn evaluate_hole(
             if value.is_finite() && *value > 0.0 => *value,
         _ => return Err("Hole depth must be a positive millimeter value.".into()),
     };
-    if *extent == PocketExtent::UpToFace {
-        return Err("Hole supports Blind and ThroughAll extents; use Pocket Up To Face for face-terminated cuts.".into());
-    }
     let target_solid = match inputs.get(target) {
         Some(FeatureOutput::Solid(solid)) => solid,
         Some(FeatureOutput::Sketch(_)) => return Err("Hole target must be a solid feature.".into()),
         None => return Err(format!("Hole target '{}' has not been evaluated.", target.0)),
+    };
+    let (effective_extent, effective_depth) = match extent {
+        PocketExtent::UpToFace => {
+            let reference = termination_face.as_ref().ok_or("Up To Face Hole 缺少终止面引用。")?;
+            let face = resolve_face_reference(target, target_solid, reference)
+                .map_err(|error| format!("Up To Face Hole 终止面无法解析：{error}"))?;
+            (PocketExtent::Blind, pocket_distance_to_planar_face(target_solid, &SketchDefinition {
+                plane: plane.clone(), entities: Vec::new(), constraints: Vec::new(),
+            }, &face)?)
+        }
+        other => (*other, depth_mm),
     };
     let sketch = SketchDefinition {
         plane: plane.clone(),
@@ -765,7 +773,7 @@ fn evaluate_hole(
         constraints: Vec::new(),
     };
     sketch.validate()?;
-    Ok(FeatureOutput::Solid(kernel.pocket_sketch(target_solid, &sketch, depth_mm, *extent)?))
+    Ok(FeatureOutput::Solid(kernel.pocket_sketch(target_solid, &sketch, effective_depth, effective_extent)?))
 }
 
 fn evaluate_pocket(
@@ -1482,6 +1490,7 @@ mod tests {
                 diameter: ParameterValue::Scalar { value: 6.0, unit: ParameterUnit::Millimeter },
                 depth: ParameterValue::Scalar { value: 5.0, unit: ParameterUnit::Millimeter },
                 extent: PocketExtent::Blind,
+                termination_face: None,
             },
             suppressed: false,
             state: FeatureState::Dirty,
@@ -1546,6 +1555,7 @@ mod tests {
                 diameter: ParameterValue::Scalar { value: 6.0, unit: ParameterUnit::Millimeter },
                 depth: ParameterValue::Scalar { value: 1.0, unit: ParameterUnit::Millimeter },
                 extent: PocketExtent::ThroughAll,
+                termination_face: None,
             },
             suppressed: false,
             state: FeatureState::Dirty,
