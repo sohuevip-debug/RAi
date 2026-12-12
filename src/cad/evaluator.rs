@@ -1366,6 +1366,46 @@ mod tests {
 
 
     #[test]
+    fn target_only_recompute_updates_one_feature_and_retains_downstream_cache_entries() {
+        let body_id = BodyId::new("body-target-only");
+        let sketch_id = FeatureId::new("sketch-target-only");
+        let extrude_id = FeatureId::new("extrude-target-only");
+        let sketch = SketchDefinition {
+            plane: SketchPlane::GlobalXy,
+            entities: vec![
+                SketchEntity { id: "a".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 0.0], end: [10.0, 0.0] } },
+                SketchEntity { id: "b".into(), geometry: SketchEntityGeometry::Line { start: [10.0, 0.0], end: [10.0, 10.0] } },
+                SketchEntity { id: "c".into(), geometry: SketchEntityGeometry::Line { start: [10.0, 10.0], end: [0.0, 10.0] } },
+                SketchEntity { id: "d".into(), geometry: SketchEntityGeometry::Line { start: [0.0, 10.0], end: [0.0, 0.0] } },
+            ], constraints: Vec::new(),
+        };
+        let mut document = CadDocument::new("doc-target-only", "Target only", CadLengthUnit::Millimeter);
+        document.bodies.insert(body_id.clone(), Body { id: body_id.clone(), name: "Body".into(), tip: Some(extrude_id.clone()) });
+        document.features.insert(sketch_id.clone(), FeatureNode {
+            id: sketch_id.clone(), body: body_id.clone(), name: "Sketch".into(),
+            definition: FeatureDefinition::Sketch { sketch }, suppressed: false,
+            state: FeatureState::UpToDate, last_error: None,
+        });
+        document.features.insert(extrude_id.clone(), FeatureNode {
+            id: extrude_id.clone(), body: body_id, name: "Extrude".into(),
+            definition: FeatureDefinition::Extrude {
+                profile: sketch_id, distance: ParameterValue::Scalar { value: 5.0, unit: ParameterUnit::Millimeter }, symmetric: false,
+            }, suppressed: false, state: FeatureState::UpToDate, last_error: None,
+        });
+        let mut cache = FeatureOutputCache::default();
+        recompute_document_bodies_with_cache(&document, &mut cache).unwrap();
+        let old_volume = cache.get_solid(&extrude_id).unwrap().volume();
+        if let FeatureDefinition::Extrude { distance, .. } = &mut document.features.get_mut(&extrude_id).unwrap().definition {
+            *distance = ParameterValue::Scalar { value: 9.0, unit: ParameterUnit::Millimeter };
+        }
+        document.features.get_mut(&extrude_id).unwrap().state = FeatureState::Dirty;
+        let output = recompute_feature_output_with_cache(&document, &extrude_id, &mut cache).unwrap();
+        let FeatureOutput::Solid(new_solid) = output else { panic!("expected target solid output"); };
+        assert!(new_solid.volume() > old_volume);
+        assert_eq!(cache.get_solid(&extrude_id).map(Solid::volume), Some(new_solid.volume()));
+    }
+
+    #[test]
     fn feature_output_cache_exposes_solid_and_rejects_sketch_as_solid() {
         let feature_id = FeatureId::new("cached-solid");
         let sketch_id = FeatureId::new("cached-sketch");
