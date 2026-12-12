@@ -7,6 +7,14 @@ use std::fmt::Write as _;
 
 use super::projection::{Curve2, CurveRole, CurveVisibility, ProjectionResult};
 
+fn gdt_cell_ascii(value:&str)->String{
+    value.replace("S⌀","SDIA").replace("⌀","DIA")
+        .replace("⏤","STR").replace("⏥","FLAT").replace("○","CIRC")
+        .replace("⌭","CYL").replace("⌒","PROF-L").replace("⌓","PROF-S")
+        .replace("∥","PAR").replace("⟂","PERP").replace("∠","ANG")
+        .replace("⌖","POS").replace("◎","CONC").replace("≡","SYM")
+        .replace("↗↗","TRUN").replace("↗","RUN")
+}
 fn pair(out: &mut String, code: i32, value: impl std::fmt::Display) {
     let _ = writeln!(out, "{code}\n{value}");
 }
@@ -598,17 +606,12 @@ pub fn write_sheet_dxf_with_gdt(
                 point(&mut entities,10,20,30,a[0],a[1]);
                 point(&mut entities,11,21,31,b[0],b[1]);
             }
-            let label=match cell.as_str(){
-                "⏤"=>"STR","⏥"=>"FLAT","○"=>"CIRC","⌭"=>"CYL","⌒"=>"PROF-L",
-                "⌓"=>"PROF-S","∥"=>"PAR","⟂"=>"PERP","∠"=>"ANG","⌖"=>"POS",
-                "◎"=>"CONC","≡"=>"SYM","↗"=>"RUN","↗↗"=>"TRUN",
-                "⌀"=>"DIA","S⌀"=>"SDIA",other=>other,
-            };
+            let label=gdt_cell_ascii(cell);
             entity_header(&mut entities,"TEXT","GDT");
             pair(&mut entities,100,"AcDbText");
             point(&mut entities,10,20,30,x+1.0,frame.origin_mm[1]-0.9);
             pair(&mut entities,40,"2.2");
-            pair(&mut entities,1,label);
+            pair(&mut entities,1,&label);
             pair(&mut entities,50,"0.0");
             x=x1;
         }
