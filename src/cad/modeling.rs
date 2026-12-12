@@ -8014,4 +8014,36 @@ mod tests {
         assert_eq!(warm_redo_stats.misses, 0);
     }
 
+
+    #[test]
+    fn multi_body_undo_and_redo_retain_only_restored_document_outputs() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 10.0, depth: 8.0,
+        }).unwrap();
+        session.create_body_rectangle_extrusion(
+            "body-secondary",
+            "Secondary Body",
+            RectExtrudeParameters { width: 12.0, height: 8.0, depth: 6.0 },
+        ).unwrap();
+
+        let undone = session.undo_bodies().unwrap().unwrap();
+        assert_eq!(undone.len(), 1);
+        let undo_stats = session.recompute_cache_stats();
+        assert_eq!(undo_stats.retained_outputs, 2);
+        assert_eq!(undo_stats.misses, 2);
+
+        let redone = session.redo_bodies().unwrap().unwrap();
+        assert_eq!(redone.len(), 2);
+        let redo_stats = session.recompute_cache_stats();
+        assert_eq!(redo_stats.retained_outputs, 4);
+        assert_eq!(redo_stats.misses, 4);
+
+        session.current_body_solids().unwrap();
+        let warm_stats = session.recompute_cache_stats();
+        assert_eq!(warm_stats.hits, 4);
+        assert_eq!(warm_stats.misses, 0);
+        assert_eq!(warm_stats.retained_outputs, 4);
+    }
+
 }
