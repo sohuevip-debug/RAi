@@ -380,6 +380,9 @@ pub fn write_sheet_dxf(
         if dimension.kind == super::DimensionKind::Angle && dimension.angle_geometry.is_none() {
             return Err(format!("angle dimension '{}' has no resolved arc geometry", dimension.dimension_id));
         }
+        if (dimension.kind == super::DimensionKind::Angle) != dimension.angle_geometry.is_some() {
+            return Err(format!("dimension '{}' has inconsistent angular geometry", dimension.dimension_id));
+        }
         if !matches!(dimension.kind, super::DimensionKind::Linear | super::DimensionKind::Coordinate | super::DimensionKind::Radius | super::DimensionKind::Diameter | super::DimensionKind::HoleCallout | super::DimensionKind::Angle) {
             return Err(format!("dimension '{}' has no supported DXF dimension entity mapping", dimension.dimension_id));
         }
