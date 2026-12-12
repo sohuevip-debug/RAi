@@ -37,7 +37,7 @@ pub use feature::{
 };
 pub use profile::{parse_profile_text, profile_to_text};
 pub use evaluator::{
-    CadKernel, CadrumKernel, FeatureEvaluatorRegistry, FeatureOutputCache,
+    CadKernel, CadrumKernel, FeatureEvaluatorRegistry, FeatureOutput, FeatureOutputCache,
     FeatureOutputCacheStats, recompute_document, recompute_document_with_cache,
     recompute_document_bodies_with_cache, recompute_document_bodies_dirty_with_cache,
     recompute_document_bodies_from_changes_with_cache,
