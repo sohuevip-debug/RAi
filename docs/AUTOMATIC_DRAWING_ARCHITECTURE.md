@@ -135,3 +135,13 @@ cause an explicit conversion error; they are never silently approximated.
 The current adapter does not yet split the HLR visible/hidden buckets into
 sharp, smooth, seam, and isoparametric semantic roles. Those remain
 `unknown` until OCCT classification is wired through.
+
+
+## Standard-view batch producer
+
+`OcctHlrView::compute_standard_views` now produces front, top, right, left,
+bottom, and isometric projections from one native solid and a shared model
+revision/origin/tolerance. Each view runs OCCT HLR and passes through the same
+exact curve serializer. This is geometry production only: automatic sheet
+placement, scale selection, dimension extraction, and vector rendering remain
+separate stages.
