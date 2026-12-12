@@ -430,3 +430,68 @@ fn projection_curve_bounds(projection: &ProjectionResult) -> Option<[f64; 4]> {
         Some([min_x, min_y, max_x, max_y])
     } else { None }
 }
+
+
+#[cfg(test)]
+mod sheet_export_tests {
+    use super::*;
+    use crate::drawing::{
+        plan_projection_layout, DrawingSpec, DrawingStandard, DrawingUnits, SheetPolicy,
+        TitleBlock, ViewIntent, ViewKind,
+    };
+    use crate::drawing::projection::{Point2, Point3, ProjectedCurve, ProjectionFrame};
+
+    #[test]
+    fn exports_placed_view_geometry_and_title_block_in_one_sheet() {
+        let spec = DrawingSpec {
+            schema_version: 1,
+            id: "drawing-sheet-01".into(),
+            model_document_id: "part-01".into(),
+            model_revision: 12,
+            standard: DrawingStandard::Iso,
+            units: DrawingUnits::Millimeter,
+            sheet: SheetPolicy::default(),
+            title_block: TitleBlock {
+                drawing_number: "D-001".into(),
+                title: "Mounting bracket".into(),
+                revision: "B".into(),
+                material: "S355".into(),
+                ..TitleBlock::default()
+            },
+            views: vec![ViewIntent { id: "front".into(), kind: ViewKind::Front, scale: None }],
+            dimensions: Vec::new(),
+            notes: Vec::new(),
+        };
+        let projection = ProjectionResult {
+            schema_version: 1,
+            model_document_id: "part-01".into(),
+            model_revision: 12,
+            view_id: "front".into(),
+            frame: ProjectionFrame {
+                origin: Point3 { x: 0.0, y: 0.0, z: 0.0 },
+                right: Point3 { x: 1.0, y: 0.0, z: 0.0 },
+                up: Point3 { x: 0.0, y: 1.0, z: 0.0 },
+                direction: Point3 { x: 0.0, y: 0.0, z: 1.0 },
+            },
+            tolerance: 1.0e-6,
+            curves: vec![ProjectedCurve {
+                id: "edge-1".into(),
+                visibility: CurveVisibility::Visible,
+                role: CurveRole::SharpEdge,
+                geometry: Curve2::Line {
+                    start: Point2 { x: -20.0, y: -10.0 },
+                    end: Point2 { x: 20.0, y: 10.0 },
+                },
+                source_edges: Vec::new(),
+            }],
+        };
+        let plan = plan_projection_layout(&spec, &[projection.clone()]);
+        assert!(plan.is_complete(), "{:?}", plan.problems);
+        let dxf = write_sheet_dxf(&spec, &plan, &[projection], 1).unwrap();
+        assert!(dxf.contains("0\nLINE\n"));
+        assert!(dxf.contains("front  1:1"));
+        assert!(dxf.contains("DRAWING D-001"));
+        assert!(dxf.contains("Mounting bracket"));
+        assert!(dxf.ends_with("0\nEOF\n"));
+    }
+}
