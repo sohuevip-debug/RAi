@@ -147,6 +147,21 @@ mod tests {
     }
 
     #[test]
+    fn untrusted_tool_json_is_strictly_parsed() {
+        let request = parse_native_agent_tool_call(
+            "propose_feature_parameter_batch",
+            r#"{"changes":[{"feature_id":"extrude","field":"distance","expression":"40 mm"}]}"#,
+        ).unwrap();
+        assert!(matches!(request, NativeAgentToolRequest::ProposeFeatureParameterBatch { .. }));
+        assert!(parse_native_agent_tool_call("inspect_native_model", r#"{"unexpected":true}"#).is_err());
+        assert!(parse_native_agent_tool_call(
+            "propose_feature_parameter_batch",
+            r#"{"changes":[{"feature_id":"x","field":"delete","expression":"1"}]}"#,
+        ).is_err());
+        assert!(parse_native_agent_tool_call("execute_code", "{}").is_err());
+    }
+
+    #[test]
     fn tool_requests_are_explicit_and_closed() {
         let request = NativeAgentToolRequest::ProposeFeatureParameterBatch {
             changes: vec![("extrude".into(), "distance".into(), "40 mm".into())],
