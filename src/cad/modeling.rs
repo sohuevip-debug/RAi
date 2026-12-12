@@ -3375,6 +3375,7 @@ impl NativeModelingSession {
         }
 
         let before = self.document.clone();
+        let cache_before = self.output_cache.borrow().clone();
         let result = (|| {
             for (feature_id, definition) in &changes {
                 let node = self.document.features.get_mut(feature_id)
@@ -3384,7 +3385,8 @@ impl NativeModelingSession {
             for (feature_id, _) in &changes {
                 self.document.mark_dirty_from(feature_id).map_err(|error| error.to_string())?;
             }
-            self.document.revision = self.document.revision.saturating_add(1);
+            self.document.revision = self.document.revision.checked_add(1)
+                .ok_or_else(|| "文档 revision 溢出，拒绝编辑特征。".to_owned())?;
 
             self.validate_supported_document()?;
             let solid = self.rebuild_current_solid()?;
@@ -3413,6 +3415,7 @@ impl NativeModelingSession {
             }
             Err(error) => {
                 self.document = before;
+                *self.output_cache.borrow_mut() = cache_before;
                 Err(error)
             }
         }
@@ -6991,6 +6994,30 @@ mod tests {
         assert_eq!(session.undo.len(), 1);
         let undone = session.undo().unwrap().unwrap();
         assert!((undone.volume() - initial.volume()).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn generic_feature_edit_revision_overflow_rolls_back_document_and_cache() {
+        let mut session = NativeModelingSession::new();
+        session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 15.0, depth: 10.0,
+        }).unwrap();
+        session.document.revision = u64::MAX;
+        let before = session.document.clone();
+        let cache_before = session.recompute_cache_stats();
+        let feature_id = FeatureId::new(EXTRUDE_ID);
+        let mut definition = session.document.features[&feature_id].definition.clone();
+        let FeatureDefinition::Extrude { distance, .. } = &mut definition else {
+            panic!("base feature must be an extrusion");
+        };
+        *distance = ParameterValue::Scalar {
+            value: 25.0, unit: ParameterUnit::Millimeter,
+        };
+        let result = session.edit_feature_definition(&feature_id, definition);
+        assert!(result.unwrap_err().contains("revision 溢出"));
+        assert_eq!(session.document, before);
+        assert_eq!(session.recompute_cache_stats(), cache_before);
+        assert!(!session.can_undo());
     }
 
     #[test]
