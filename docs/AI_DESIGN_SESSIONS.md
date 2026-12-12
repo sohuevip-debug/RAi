@@ -136,3 +136,16 @@ are fully defined; solver diagnostics remain visible to the caller.
 `NativeAgentBrief` compacts a captured native context into deterministic, revision-stamped prompt material. It includes document identity/unit, active Bodies, Feature Tree dependencies and downstream links, sketch solver status, named parameters, and explicit context issues. It flags missing Bodies/active Body, solver failures, suppressed features, and dangling feature dependencies so an agent can request clarification rather than inventing targets.
 
 The brief is a read-only projection. It is not a CAD document, does not resolve expressions or generate geometry, and must be refreshed after every document revision. Blocking issues are surfaced to the caller; they do not silently mutate or repair the model.
+
+
+## Provider-neutral native agent tool dispatch
+
+The agent layer now exposes a closed tool catalog through `src/ai/agent_protocol.rs`:
+
+- `inspect_native_model`: captures the live native document and returns both the complete typed snapshot and the compact `NativeAgentBrief`.
+- `propose_feature_parameter_batch`: validates a set of Feature Tree parameter edits and returns an inert, revision-bound `NativeFeatureEditBatch`, including downstream impact.
+- `validate_native_document`: invokes the existing OCCT-backed native validator and returns per-Body geometry metrics and snapshot-bound evidence.
+
+Each tool has a strict JSON Schema with unknown properties rejected. The dispatcher accepts typed requests after provider-side JSON parsing/schema validation; it has no provider SDK dependency. The catalog is deliberately closed and does not expose shell, filesystem, arbitrary document mutation, raw B-Rep input, or a generic code-execution tool.
+
+**Safety boundary:** dispatching a batch only creates a proposal. The application must present the diff/impact and obtain explicit user approval before calling the proposal's native apply method. The proposal itself rechecks document ID and revision. Validation is read-only and establishes geometric integrity only, not engineering fitness or standards compliance. This protocol is an in-process integration seam; network transport, provider credentials, conversation orchestration, and UI approval wiring remain separate work.
