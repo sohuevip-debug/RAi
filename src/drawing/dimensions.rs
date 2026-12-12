@@ -333,8 +333,14 @@ mod tests {
         let feature_id = FeatureId::new("pad");
         let solid = cadrum::Solid::cube(cadrum::DVec3::ZERO, cadrum::DVec3::splat(10.0));
         let vertices: Vec<_> = solid.iter_vertex().collect();
-        let first = capture_vertex_reference(feature_id.clone(), &vertices[0]).unwrap();
-        let second = capture_vertex_reference(feature_id.clone(), &vertices[1]).unwrap();
+        let (first_vertex, second_vertex) = vertices.iter().enumerate().find_map(|(index, first)| {
+            vertices.iter().skip(index + 1).find(|second| {
+                (first.point().z - second.point().z).abs() <= 1.0e-9
+                    && first.point().distance(second.point()) > 1.0e-6
+            }).map(|second| (first, second))
+        }).expect("cube has an edge in the XY view plane");
+        let first = capture_vertex_reference(feature_id.clone(), first_vertex).unwrap();
+        let second = capture_vertex_reference(feature_id.clone(), second_vertex).unwrap();
         let mut document = CadDocument::new("m", "Model", CadLengthUnit::Millimeter);
         document.revision = 2;
         document.features.insert(feature_id.clone(), crate::cad::FeatureNode {
@@ -377,7 +383,7 @@ mod tests {
         let plan = plan_projection_layout_with_solids(&spec, &[projection], &document, &solids);
         assert!(plan.is_complete(), "{:?}", plan.problems);
         assert_eq!(plan.dimensions.len(), 1);
-        assert!((plan.dimensions[0].value_mm - vertices[0].point().distance(vertices[1].point())).abs() < 1.0e-9);
+        assert!((plan.dimensions[0].value_mm - first_vertex.point().distance(second_vertex.point())).abs() < 1.0e-9);
         assert_eq!(plan.dimensions[0].formatted_text.ends_with(" mm"), true);
         assert!(plan.dimensions[0].basis.contains("OCCT unique vertex references"));
     }
