@@ -1270,6 +1270,45 @@ impl NativeModelingSession {
         )
     }
 
+
+    /// Create a native parametric Hole feature on the current Body Tip.
+    /// The circle cutter is generated from persisted center/diameter parameters
+    /// and evaluated through the existing OCCT Pocket kernel path.
+    pub fn create_hole_on_body(
+        &mut self,
+        body_id: &BodyId,
+        center: [f64; 2],
+        diameter_mm: f64,
+        depth_mm: f64,
+        extent: PocketExtent,
+    ) -> Result<Solid, String> {
+        if center.iter().any(|value| !value.is_finite()) {
+            return Err("孔中心坐标必须是有限数值。".into());
+        }
+        validate_depth(diameter_mm)?;
+        if diameter_mm <= 0.0 {
+            return Err("孔径必须是正数。".into());
+        }
+        validate_depth(depth_mm)?;
+        if extent == PocketExtent::UpToFace {
+            return Err("Hole 当前支持盲孔和通孔；到面切除请使用 Pocket Up To Face。".into());
+        }
+        let target = self.document.bodies.get(body_id)
+            .and_then(|body| body.tip.clone())
+            .ok_or_else(|| format!("Body '{}' 没有实体 Tip。", body_id.0))?;
+        let id = self.next_modifier_feature_id(&format!("{}-hole", body_id.0));
+        self.append_feature_to_body(
+            body_id, id, format!("{} Hole Ø{:.3}", body_id.0, diameter_mm),
+            FeatureDefinition::Hole {
+                target,
+                center,
+                diameter: ParameterValue::Scalar { value: diameter_mm, unit: ParameterUnit::Millimeter },
+                depth: ParameterValue::Scalar { value: depth_mm, unit: ParameterUnit::Millimeter },
+                extent,
+            },
+        )
+    }
+
     pub fn create_fillet_on_body(
         &mut self, body_id: &BodyId, edges: &[TopologyReference], radius_mm: f64,
     ) -> Result<Solid, String> {
