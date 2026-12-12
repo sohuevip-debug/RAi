@@ -363,6 +363,35 @@ impl CadDocument {
                     "Feature '{}': {message}.", id.0
                 )));
             }
+            if let FeatureDefinition::Counterbore {
+                target, plane, center, diameter, depth,
+            } = &feature.definition {
+                let source = self.features.get(target).ok_or_else(|| fail(
+                    "COUNTERBORE_SOURCE_MISSING",
+                    format!("Counterbore '{}' references missing pilot Hole '{}'.", id.0, target.0),
+                ))?;
+                let FeatureDefinition::Hole {
+                    plane: source_plane, center: source_center,
+                    diameter: source_diameter, depth: source_depth, extent: PocketExtent::Blind, ..
+                } = &source.definition else {
+                    return Err(fail("COUNTERBORE_SOURCE_NOT_BLIND_HOLE",
+                        format!("Counterbore '{}' must reference a Blind Hole feature.", id.0)));
+                };
+                let dimensions_match = match (source_diameter, source_depth, diameter, depth) {
+                    (
+                        ParameterValue::Scalar { value: pilot, unit: ParameterUnit::Millimeter },
+                        ParameterValue::Scalar { value: pilot_depth, unit: ParameterUnit::Millimeter },
+                        ParameterValue::Scalar { value: seat, unit: ParameterUnit::Millimeter },
+                        ParameterValue::Scalar { value: seat_depth, unit: ParameterUnit::Millimeter },
+                    ) => seat.is_finite() && *seat > *pilot
+                        && seat_depth.is_finite() && *seat_depth > 0.0 && *seat_depth < *pilot_depth,
+                    _ => false,
+                };
+                if source.body != feature.body || plane != source_plane || center != source_center || !dimensions_match {
+                    return Err(fail("COUNTERBORE_SOURCE_PARAMETER_MISMATCH",
+                        format!("Counterbore '{}' must match its source Hole placement and use a larger, shallower seat.", id.0)));
+                }
+            }
             if let FeatureDefinition::Countersink {
                 target, plane, center, hole_diameter, hole_depth, ..
             } = &feature.definition {
