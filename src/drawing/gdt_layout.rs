@@ -122,7 +122,9 @@ pub fn plan_gdt_annotations(
     output.attachments = attachments.to_vec();
     output.attachments.sort_by(|a,b| a.item_id.cmp(&b.item_id));
     let mut required = BTreeSet::new();
-    for datum in &gdt.datums {
+    let mut ordered_datums = gdt.datums.iter().collect::<Vec<_>>();
+    ordered_datums.sort_by(|left, right| left.id.cmp(&right.id));
+    for datum in ordered_datums {
         required.insert(datum.id.as_str());
         let attachment = by_id.get(datum.id.as_str()).ok_or_else(|| format!("datum '{}' has no OCCT-projected attachment", datum.id))?;
         if attachment.view_id != datum.view_id || attachment.reference != datum.reference {
@@ -140,7 +142,9 @@ pub fn plan_gdt_annotations(
             bounds_mm: [center[0]-3.0, center[1]-3.0, center[0]+3.0, center[1]+3.0],
         });
     }
-    for frame in &gdt.frames {
+    let mut ordered_frames = gdt.frames.iter().collect::<Vec<_>>();
+    ordered_frames.sort_by(|left, right| left.id.cmp(&right.id));
+    for frame in ordered_frames {
         required.insert(frame.id.as_str());
         let attachment = by_id.get(frame.id.as_str()).ok_or_else(|| format!("feature control frame '{}' has no OCCT-projected attachment", frame.id))?;
         if attachment.view_id != frame.view_id || attachment.reference != frame.controlled_feature {
@@ -478,6 +482,17 @@ mod tests {
         assert!(svg.contains("class=\"gdt-datum\""));
         assert!(svg.contains("class=\"gdt-frame\""));
         assert!(svg.contains(">⌖</text>"));
+    }
+
+
+    #[test]
+    fn gdt_layout_is_deterministic_under_authored_item_reordering() {
+        let (spec,plan,mut gdt,attachments)=fixture();
+        let original=plan_gdt_annotations(&spec,&plan,&gdt,&attachments).unwrap();
+        gdt.datums.reverse();
+        gdt.frames.reverse();
+        let reordered=plan_gdt_annotations(&spec,&plan,&gdt,&attachments).unwrap();
+        assert_eq!(original,reordered);
     }
 
     #[test]
