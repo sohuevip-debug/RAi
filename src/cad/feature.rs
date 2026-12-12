@@ -285,7 +285,15 @@ impl FeatureDefinition {
 
 fn validate_face_references(source: &FeatureId, faces: &[TopologyReference]) -> Result<(), String> {
     if faces.is_empty() { return Err("Shell requires at least one persistent face reference.".into()); }
-    for face in faces { if face.kind != TopologyReferenceKind::Face || face.persistent_name.trim().is_empty() || &face.source_feature != source { return Err("Shell contains an invalid or foreign persistent face reference.".into()); } }
+    let mut unique = std::collections::HashSet::with_capacity(faces.len());
+    for face in faces {
+        if face.kind != TopologyReferenceKind::Face || face.persistent_name.trim().is_empty() || &face.source_feature != source {
+            return Err("Shell contains an invalid or foreign persistent face reference.".into());
+        }
+        if !unique.insert(face.persistent_name.as_str()) {
+            return Err("Shell contains a duplicate persistent face reference.".into());
+        }
+    }
     Ok(())
 }
 
@@ -293,12 +301,16 @@ fn validate_topology_references(source: &FeatureId, edges: &[TopologyReference])
     if edges.is_empty() {
         return Err("Fillet/chamfer requires at least one persistent edge reference.".into());
     }
+    let mut unique = std::collections::HashSet::with_capacity(edges.len());
     for edge in edges {
         if edge.kind != TopologyReferenceKind::Edge
             || edge.persistent_name.trim().is_empty()
             || &edge.source_feature != source
         {
             return Err("Fillet/chamfer contains an invalid or foreign persistent edge reference.".into());
+        }
+        if !unique.insert(edge.persistent_name.as_str()) {
+            return Err("Fillet/chamfer contains a duplicate persistent edge reference.".into());
         }
     }
     Ok(())
