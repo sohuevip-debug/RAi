@@ -207,6 +207,22 @@ mod tests{
         assert!(svg.contains("40.00 mm"));
         assert!(svg.contains(r#"class="extension""#));
     }
+    #[test]fn exports_all_sheets_in_deterministic_order(){
+        let (mut spec,_,mut projections)=fixture();
+        for index in 0..5{
+            let id=format!("extra-{index}");
+            spec.views.push(ViewIntent{id:id.clone(),kind:ViewKind::Front,scale:None});
+            let mut projection=projections[0].clone();
+            projection.view_id=id.clone();
+            projection.curves[0].id=format!("{id}-edge");
+            projections.push(projection);
+        }
+        let plan=plan_projection_layout(&spec,&projections);
+        assert!(plan.is_complete(),"{:?}",plan.problems);
+        let outputs=write_drawing_svg_sheets(&spec,&plan,&projections,super::super::svg::SvgExportOptions::default()).unwrap();
+        assert_eq!(outputs.iter().map(|(number,_)|*number).collect::<Vec<_>>(),vec![1,2]);
+        assert!(outputs.iter().all(|(_,svg)|svg.starts_with("<?xml")));
+    }
     #[test]fn rejects_stale_plan_and_missing_sheet(){
         let (spec,mut plan,projections)=fixture();
         plan.model_revision+=1;
