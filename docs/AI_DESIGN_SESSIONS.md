@@ -314,3 +314,10 @@ The native modeling layer now supports consuming a first-class Sketch Feature by
 
 Each operation verifies Sketch type and Body ownership, persists the real profile dependency in FeatureDefinition, performs a native document transaction, and recomputes through the existing evaluator/OCCT path with rollback on failure. Undo removes the solid feature while retaining the pre-existing Sketch. These are native modeling APIs; the closed AI provider tool catalog does not yet expose dedicated Extrude/Revolve/Pocket-from-Sketch calls, so this work does not claim that the LLM can invoke these operations directly yet.
 
+
+
+## AI tool: Sketch-driven solid feature proposal
+
+The closed provider catalog now includes propose_sketch_solid_feature for Extrude, Revolve, and Pocket from an existing native Sketch Feature. The request must identify a real Body and Sketch Feature returned by native inspection. Extrude and Pocket values are millimetres; Revolve values are degrees and require both a world-space axis and a sketch-local axis. Pocket extent is explicitly blind or through_all. The runtime parser rejects extra fields, partial axes, invalid units/values, and unsupported operation combinations.
+
+The dispatcher returns a NativeSketchSolidProposal bound to the current document ID and revision. It is inert until the user approves it in the AI workspace. Approval rechecks the document binding and delegates to the corresponding NativeModelingSession API; Feature Tree dependency creation, document transaction, rollback, and OCCT recompute remain in the native modeling layer. The provider never receives direct document mutation or B-Rep write access.
