@@ -4577,7 +4577,10 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
                     if target_node.body != primary_body.id {
                         return Err("Hole 必须引用同一主 Body 的前一步实体。".into());
                     }
-                    plane.validate()?;
+                    match plane {
+                        SketchPlane::Datum(id) => { self.document.resolved_datum_plane(id)?; }
+                        _ => plane.validate()?,
+                    }
                     if center.iter().any(|value| !value.is_finite()) {
                         return Err("Hole 中心坐标无效。".into());
                     }
@@ -4594,7 +4597,10 @@ fn validate_modifier_edge_references(&self, edges: &[TopologyReference]) -> Resu
                     if target_node.body != primary_body.id || center.iter().any(|value| !value.is_finite()) {
                         return Err("Counterbore 必须引用同一主 Body 的前一步实体，且中心坐标有效。".into());
                     }
-                    plane.validate()?;
+                    match plane {
+                        SketchPlane::Datum(id) => { self.document.resolved_datum_plane(id)?; }
+                        _ => plane.validate()?,
+                    }
                     match (diameter, depth) {
                         (
                             ParameterValue::Scalar { value: diameter, unit: ParameterUnit::Millimeter },
