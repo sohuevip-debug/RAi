@@ -7659,26 +7659,29 @@ mod tests {
     #[test]
     fn counterbore_is_a_native_feature_tree_operation_evaluated_by_occt() {
         let mut session = NativeModelingSession::new();
-        let base = session.create_rectangle_extrusion(RectExtrudeParameters {
-            width: 20.0, height: 10.0, depth: 5.0,
+        session.create_rectangle_extrusion(RectExtrudeParameters {
+            width: 20.0, height: 10.0, depth: 8.0,
         }).unwrap();
         let body_id = BodyId::new(BODY_ID);
-        let result = session.create_counterbore_on_body(
-            &body_id, SketchPlane::GlobalXy, [10.0, 5.0], 8.0, 2.0,
+        session.create_hole_on_body(
+            &body_id, [10.0, 5.0], 4.0, 6.0, PocketExtent::Blind,
         ).unwrap();
+        let hole_id = session.document.bodies[&body_id].tip.clone().unwrap();
+        let before = session.current_body_solid(&body_id).unwrap();
+        let result = session.create_counterbore_for_hole(&body_id, &hole_id, 8.0, 2.0).unwrap();
         assert!(result.is_valid());
         assert!(result.volume() > 0.0);
-        assert!(result.volume() < base.volume());
+        assert!(result.volume() < before.volume());
         let tip = session.document.bodies[&body_id].tip.clone().unwrap();
         assert!(matches!(
             &session.document.features[&tip].definition,
-            FeatureDefinition::Counterbore { diameter: ParameterValue::Scalar { value: 8.0, .. }, .. }
+            FeatureDefinition::Counterbore { target, diameter: ParameterValue::Scalar { value: 8.0, .. }, .. }
+                if target == &hole_id
         ));
-        assert_eq!(session.feature_tree_snapshot_for_body(&body_id).unwrap().entries.len(), 3);
+        assert_eq!(session.feature_tree_snapshot_for_body(&body_id).unwrap().entries.len(), 4);
         session.undo_bodies().unwrap();
         let restored = session.current_body_solid(&body_id).unwrap();
-        assert!((restored.volume() - base.volume()).abs() < 1.0e-6);
+        assert!((restored.volume() - before.volume()).abs() < 1.0e-6);
     }
-
 
 }
