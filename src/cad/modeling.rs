@@ -220,6 +220,7 @@ impl NativeModelingSession {
         &mut self, name: impl Into<String>, expression: impl Into<String>,
     ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
         let before = self.document.clone();
+        let redo_before = self.redo.clone();
         self.set_parameter_expression(name, expression)?;
         match self.rebuild_current_body_solids().and_then(|solids| {
             self.mark_recomputed_features()?;
@@ -229,6 +230,7 @@ impl NativeModelingSession {
             Err(error) => {
                 self.document = before;
                 self.undo.pop();
+                self.redo = redo_before;
                 self.output_cache.borrow_mut().clear();
                 Err(format!("参数修改重算失败，已回滚：{error}"))
             }
@@ -306,6 +308,7 @@ impl NativeModelingSession {
         &mut self, name: &str,
     ) -> Result<std::collections::BTreeMap<BodyId, Solid>, String> {
         let before = self.document.clone();
+        let redo_before = self.redo.clone();
         self.remove_parameter(name)?;
         match self.rebuild_current_body_solids().and_then(|solids| {
             self.mark_recomputed_features()?;
@@ -315,6 +318,7 @@ impl NativeModelingSession {
             Err(error) => {
                 self.document = before;
                 self.undo.pop();
+                self.redo = redo_before;
                 self.output_cache.borrow_mut().clear();
                 Err(format!("删除参数后的重算失败，已回滚：{error}"))
             }
