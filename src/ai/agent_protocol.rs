@@ -628,6 +628,42 @@ mod tests {
     }
 
     #[test]
+    fn sketch_geometry_tool_parses_point_line_circle_and_arc_batches() {
+        let request = parse_native_agent_tool_call(
+            "propose_sketch_geometry",
+            r#"{"feature_id":"sketch-1","entities":[
+                {"id":"p1","kind":"point","point":[0.0,0.0],"start":null,"end":null,"center":null,"radius":null,"start_angle":null,"end_angle":null},
+                {"id":"l1","kind":"line","point":null,"start":[0.0,0.0],"end":[40.0,0.0],"center":null,"radius":null,"start_angle":null,"end_angle":null},
+                {"id":"c1","kind":"circle","point":null,"start":null,"end":null,"center":[20.0,20.0],"radius":5.0,"start_angle":null,"end_angle":null},
+                {"id":"a1","kind":"arc","point":null,"start":null,"end":null,"center":[40.0,20.0],"radius":8.0,"start_angle":0.0,"end_angle":1.57}
+            ]}"#,
+        ).unwrap();
+        match request {
+            NativeAgentToolRequest::ProposeSketchGeometry { feature_id, entities } => {
+                assert_eq!(feature_id, "sketch-1");
+                assert_eq!(entities.len(), 4);
+            }
+            other => panic!("unexpected request: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sketch_geometry_tool_rejects_malformed_geometry_and_unknown_fields() {
+        assert!(parse_native_agent_tool_call(
+            "propose_sketch_geometry",
+            r#"{"feature_id":"s","entities":[{"id":"c","kind":"circle","point":null,"start":null,"end":null,"center":[0.0,0.0],"radius":-1.0,"start_angle":null,"end_angle":null}]}"#,
+        ).is_err());
+        assert!(parse_native_agent_tool_call(
+            "propose_sketch_geometry",
+            r#"{"feature_id":"s","entities":[{"id":"l","kind":"line","point":null,"start":[0.0,0.0],"end":[0.0,0.0],"center":null,"radius":null,"start_angle":null,"end_angle":null}]}"#,
+        ).is_ok());
+        assert!(parse_native_agent_tool_call(
+            "propose_sketch_geometry",
+            r#"{"feature_id":"s","entities":[{"id":"p","kind":"point","point":[0.0,0.0],"start":null,"end":null,"center":null,"radius":null,"start_angle":null,"end_angle":null,"code":"bad"}]}"#,
+        ).is_err());
+    }
+
+    #[test]
     fn parses_native_modeling_plan_request_text() {
         let request = parse_native_agent_tool_call(
             "propose_native_modeling_plan",
