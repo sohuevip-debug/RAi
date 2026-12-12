@@ -276,6 +276,7 @@ pub fn execute_native_agent_turn(
     let mut results = Vec::new();
     let mut deferred_calls = Vec::new();
     let mut status = NativeAgentRunStatus::Completed;
+    let mut seen_call_ids = std::collections::BTreeSet::new();
 
     let mut calls = calls.into_iter();
     while let Some(call) = calls.next() {
@@ -284,6 +285,14 @@ pub fn execute_native_agent_turn(
                 call_id: call.id,
                 tool_name: call.name,
                 response: Err("工具调用 ID 不能为空。".into()),
+            });
+            continue;
+        }
+        if !seen_call_ids.insert(call.id.clone()) {
+            results.push(NativeAgentToolResult {
+                call_id: call.id,
+                tool_name: call.name,
+                response: Err("同一模型回合内的工具调用 ID 必须唯一。".into()),
             });
             continue;
         }
