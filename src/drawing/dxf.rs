@@ -693,7 +693,7 @@ mod sheet_export_tests {
         plan.dimensions.push(PlannedDimension {
             dimension_id: "overall-width".into(), view_id: "front".into(), sheet_number: 1,
             value_mm: 40.0, formatted_text: "40.00 mm".into(), anchor_mm: [50.0, 30.0],
-            witness_points_mm: [[30.0,40.0],[70.0,40.0]], kind: DimensionKind::Linear,
+            witness_points_mm: [[30.0,40.0],[70.0,40.0]], angle_geometry: None, kind: DimensionKind::Linear,
             basis: "test exact vertex distance".into(),
         });
         let dxf = write_sheet_dxf(&spec, &plan, &[projection], 1).unwrap();
