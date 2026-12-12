@@ -487,12 +487,21 @@ mod tests {
 
     #[test]
     fn gdt_layout_is_deterministic_under_authored_item_reordering() {
-        let (spec,plan,mut gdt,attachments)=fixture();
+        let (spec,plan,mut gdt,mut attachments)=fixture();
+        gdt.datums.push(crate::drawing::gdt::DatumFeatureIntent {
+            id:"datum-B".into(),label:"B".into(),view_id:"front".into(),reference:reference("face-C"),
+        });
+        attachments.push(GdtAttachment {
+            item_id:"datum-B".into(),view_id:"front".into(),reference:reference("face-C"),anchor_mm:[145.0,120.0],
+        });
         let original=plan_gdt_annotations(&spec,&plan,&gdt,&attachments).unwrap();
         gdt.datums.reverse();
         gdt.frames.reverse();
+        attachments.reverse();
         let reordered=plan_gdt_annotations(&spec,&plan,&gdt,&attachments).unwrap();
         assert_eq!(original,reordered);
+        assert_eq!(reordered.datums[0].datum_id,"datum-A");
+        assert_eq!(reordered.datums[1].datum_id,"datum-B");
     }
 
     #[test]
