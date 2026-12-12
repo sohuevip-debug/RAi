@@ -211,6 +211,14 @@ pub enum FeatureDefinition {
 
 fn default_hole_plane() -> SketchPlane { SketchPlane::GlobalXy }
 
+fn validate_sketch_plane_reference(plane: &SketchPlane) -> Result<(), String> {
+    match plane {
+        SketchPlane::Datum(id) if !id.trim().is_empty() => Ok(()),
+        SketchPlane::Datum(_) => Err("Datum Plane reference ID must not be empty.".into()),
+        _ => plane.validate(),
+    }
+}
+
 impl FeatureDefinition {
     /// Parameter expressions persisted by this feature, for validation and dependency tracking.
     pub fn parameter_expressions(&self) -> Vec<&str> {
@@ -266,7 +274,7 @@ impl FeatureDefinition {
                 angle.validate_positive("revolve angle")
             }
             Self::Hole { target, plane, center, diameter, depth, extent, termination_face } => {
-                plane.validate()?;
+                validate_sketch_plane_reference(plane)?;
                 if center.iter().any(|value| !value.is_finite()) {
                     return Err("Hole center coordinates must be finite.".into());
                 }
@@ -283,7 +291,7 @@ impl FeatureDefinition {
                 }
             }
             Self::Counterbore { plane, center, diameter, depth, .. } => {
-                plane.validate()?;
+                validate_sketch_plane_reference(plane)?;
                 if center.iter().any(|value| !value.is_finite()) {
                     return Err("Counterbore center coordinates must be finite.".into());
                 }
@@ -291,7 +299,7 @@ impl FeatureDefinition {
                 depth.validate_positive("counterbore depth")
             }
             Self::Countersink { plane, center, hole_diameter, hole_depth, outer_diameter, included_angle, .. } => {
-                plane.validate()?;
+                validate_sketch_plane_reference(plane)?;
                 if center.iter().any(|value| !value.is_finite()) {
                     return Err("Countersink center coordinates must be finite.".into());
                 }
