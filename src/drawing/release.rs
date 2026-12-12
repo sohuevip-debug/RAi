@@ -9,7 +9,8 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{DrawingPlan, DrawingProblem, DrawingSpec, ProblemSeverity};
+use super::{DrawingPlan, DrawingSpec};
+use super::projection::ProjectionResult;
 
 const SCHEMA_VERSION: u32 = 1;
 
@@ -98,7 +99,7 @@ impl DrawingReleaseLedger {
         spec: &DrawingSpec,
         plan: &DrawingPlan,
         artifact: &[u8],
-        audit_findings: &[DrawingProblem],
+        projections: &[ProjectionResult],
         checker: &str,
         timestamp: &str,
     ) -> Result<Self, String> {
@@ -117,8 +118,9 @@ impl DrawingReleaseLedger {
         if !plan.is_complete() {
             return Err("cannot check an incomplete drawing plan".into());
         }
-        if audit_findings.iter().any(|finding| finding.severity == ProblemSeverity::Error) {
-            return Err("drawing audit contains error-severity findings".into());
+        let audit_findings = super::validation::audit_drawing_plan(spec, plan, projections);
+        if audit_findings.iter().any(|finding| finding.severity == super::ProblemSeverity::Error) {
+            return Err("drawing pre-release audit contains error-severity findings".into());
         }
 
         let spec_bytes = serde_json::to_vec(spec)
