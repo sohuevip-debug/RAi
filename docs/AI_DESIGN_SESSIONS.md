@@ -251,3 +251,21 @@ document ID/revision. The agent is instructed to inspect the updated Feature
 Tree and validation evidence rather than replaying the previous plan. A pending
 model-generated plan disables starting a competing provider turn; clearing the
 plan explicitly releases that local guard.
+
+
+## AI-assisted native sketch constraints
+
+The provider tool catalog includes `propose_sketch_constraint`. The model must
+first inspect the native model and use the exact existing Sketch feature ID and
+entity IDs returned by RAi. The tool accepts only a closed set of native
+constraint kinds and explicit units for dimensional constraints.
+
+RAi constructs a typed `SketchConstraint`, validates entity references and
+arity against a copy of the existing Sketch, and runs the configured native
+sketch solver. The resulting `NativeSketchConstraintProposal` is bound to the
+document ID/revision and remains inert until the user approves it in the AI
+workspace. Approval replaces the native Sketch definition through the existing
+transaction, then recomputes downstream features through the native evaluator
+and OCCT. Rejected, stale, invalid, or unsolved proposals do not mutate the
+document. This is a constraint proposal tool, not a free-form sketch editor;
+the model cannot invent entity IDs or directly alter geometry.
