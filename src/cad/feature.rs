@@ -147,6 +147,9 @@ pub enum FeatureDefinition {
         depth: ParameterValue,
         #[serde(default)]
         extent: PocketExtent,
+        /// Optional persistent planar face that terminates an UpToFace bore.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        termination_face: Option<TopologyReference>,
     },
     /// Removes material from the target solid along the inward normal of its
     /// sketch plane. GlobalXY preserves the legacy top-face (-Z) behavior.
@@ -241,17 +244,22 @@ impl FeatureDefinition {
                 if let Some(local) = &axis.sketch_local { local.validate()?; }
                 angle.validate_positive("revolve angle")
             }
-            Self::Hole { plane, center, diameter, depth, extent, .. } => {
+            Self::Hole { target, plane, center, diameter, depth, extent, termination_face } => {
                 plane.validate()?;
                 if center.iter().any(|value| !value.is_finite()) {
                     return Err("Hole center coordinates must be finite.".into());
                 }
                 diameter.validate_positive("hole diameter")?;
                 depth.validate_positive("hole depth")?;
-                if *extent == PocketExtent::UpToFace {
-                    return Err("Hole currently supports Blind and ThroughAll extents; use Pocket Up To Face for face-terminated cuts.".into());
+                match (extent, termination_face) {
+                    (PocketExtent::UpToFace, Some(face))
+                        if face.kind == TopologyReferenceKind::Face
+                            && &face.source_feature == target
+                            && !face.persistent_name.trim().is_empty() => Ok(()),
+                    (PocketExtent::UpToFace, _) => Err("Up To Face Hole requires a persistent Face reference on its target feature.".into()),
+                    (_, Some(_)) => Err("Only Up To Face Hole may store a termination face.".into()),
+                    (_, None) => Ok(()),
                 }
-                Ok(())
             }
             Self::Pocket { target, depth, extent, termination_face, .. } => {
                 depth.validate_positive("pocket depth")?;
@@ -408,6 +416,7 @@ mod tests {
             diameter: ParameterValue::Scalar { value: 6.0, unit: ParameterUnit::Millimeter },
             depth: ParameterValue::Scalar { value: 12.0, unit: ParameterUnit::Millimeter },
             extent: PocketExtent::Blind,
+            termination_face: None,
         };
         assert!(hole.validate().is_ok());
         let json = serde_json::to_string(&hole).unwrap();
@@ -432,6 +441,7 @@ mod tests {
             diameter: ParameterValue::Scalar { value: 6.0, unit: ParameterUnit::Millimeter },
             depth: ParameterValue::Scalar { value: 5.0, unit: ParameterUnit::Millimeter },
             extent: PocketExtent::Blind,
+            termination_face: None,
         };
         assert!(hole.validate().is_ok());
         let mut legacy = serde_json::to_value(&hole).unwrap();
