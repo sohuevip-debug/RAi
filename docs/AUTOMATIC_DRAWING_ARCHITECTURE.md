@@ -359,9 +359,7 @@ AcDbDiametricDimension subclasses with their radial/diametric definition
 points and leader length; the diameter symbol maps to its native %%c text
 control sequence. PDF's current base-font route uses the ASCII label DIA
 because embedded Unicode font support is still outstanding. Radius/diameter
-intent validation requires exactly one Face reference, not an edge or vertex. This does not
-implement angle dimensions, torus major/minor radius selection, or semantic
-hole callouts/depth extraction.
+intent validation requires exactly one Face reference, not an edge or vertex. This does not implement torus major/minor radius selection; native Hole callouts are documented in the following section.
 
 ## Independent serialized annotation-geometry audit (landed)
 
