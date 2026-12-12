@@ -66,6 +66,8 @@ pub struct DrawingReleaseLedger {
     artifact_sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     gdt_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    annotations_sha256: Option<String>,
     events: Vec<ReleaseEvent>,
 }
 
@@ -146,6 +148,7 @@ impl DrawingReleaseLedger {
             audit_sha256: audit_sha256.clone(),
             artifact_sha256,
             gdt_sha256: None,
+            annotations_sha256: None,
             events: Vec::new(),
         };
         ledger.append(ReleaseAction::Check, checker, timestamp, audit_sha256)?;
@@ -338,9 +341,98 @@ impl DrawingReleaseLedger {
         Ok(())
     }
 
+    /// Commit the complete cross-family annotation plan as release evidence.
+    /// This includes authored GD&T, its OCCT attachments, dimension placements,
+    /// and planned manufacturing/inspection notes.
+    pub fn create_checked_with_annotations(
+        spec: &DrawingSpec,
+        plan: &DrawingPlan,
+        artifact: &[u8],
+        projections: &[ProjectionResult],
+        gdt_intent: &super::gdt::GdtIntent,
+        annotations: &super::annotations::DrawingAnnotationPlan,
+        checker: &str,
+        timestamp: &str,
+    ) -> Result<Self, String> {
+        let mut ledger = Self::create_checked_with_gdt(
+            spec, plan, artifact, projections, gdt_intent, &annotations.gdt, checker, timestamp,
+        )?;
+        let annotation_findings = super::annotations::audit_drawing_annotations(
+            spec, plan, gdt_intent, annotations,
+        );
+        if annotation_findings.iter().any(|finding| finding.severity == super::ProblemSeverity::Error) {
+            return Err("unified annotation pre-release audit contains error-severity findings".into());
+        }
+        let drawing_findings = super::validation::audit_drawing_plan(spec, plan, projections);
+        let gdt_findings = super::gdt_layout::audit_gdt_annotations(spec, plan, gdt_intent, &annotations.gdt);
+        let annotation_bytes = serde_json::to_vec(annotations)
+            .map_err(|error| format!("cannot serialize unified annotation evidence: {error}"))?;
+        let annotations_sha256 = sha256(&annotation_bytes);
+        let gdt_sha256 = ledger.gdt_sha256.clone().ok_or_else(|| "GD&T evidence digest missing".to_owned())?;
+        let audit_bytes = serde_json::to_vec(&(
+            drawing_findings, gdt_findings, annotation_findings, &gdt_sha256, &annotations_sha256,
+        )).map_err(|error| format!("cannot serialize unified drawing audit evidence: {error}"))?;
+        ledger.audit_sha256 = sha256(&audit_bytes);
+        ledger.annotations_sha256 = Some(annotations_sha256);
+        let check = ledger.events.first_mut().ok_or_else(|| "checked ledger has no check event".to_owned())?;
+        check.evidence_sha256 = ledger.audit_sha256.clone();
+        check.event_sha256 = event_hash(
+            check.sequence, check.action, &check.actor, &check.timestamp,
+            &check.evidence_sha256, &check.previous_event_sha256,
+        )?;
+        Ok(ledger)
+    }
+
+    /// Verify a release whose digest includes the complete unified annotation plan.
+    pub fn verify_package_with_annotations(
+        &self,
+        spec: &DrawingSpec,
+        plan: &DrawingPlan,
+        artifact: &[u8],
+        projections: &[ProjectionResult],
+        gdt_intent: &super::gdt::GdtIntent,
+        annotations: &super::annotations::DrawingAnnotationPlan,
+    ) -> Result<(), String> {
+        self.verify_integrity()?;
+        if self.annotations_sha256.is_none() || self.gdt_sha256.is_none() {
+            return Err("release ledger does not contain unified annotation evidence".into());
+        }
+        if spec.id != self.drawing_id || spec.model_document_id != self.model_document_id
+            || spec.model_revision != self.model_revision || plan.drawing_id != self.drawing_id
+            || plan.model_document_id != self.model_document_id || plan.model_revision != self.model_revision {
+            return Err("release package identity or model revision does not match supplied inputs".into());
+        }
+        let drawing_findings = super::validation::audit_drawing_plan(spec, plan, projections);
+        let gdt_findings = super::gdt_layout::audit_gdt_annotations(spec, plan, gdt_intent, &annotations.gdt);
+        let annotation_findings = super::annotations::audit_drawing_annotations(spec, plan, gdt_intent, annotations);
+        if drawing_findings.iter().chain(gdt_findings.iter()).chain(annotation_findings.iter())
+            .any(|finding| finding.severity == super::ProblemSeverity::Error) {
+            return Err("current drawing/unified annotation audit contains error-severity findings".into());
+        }
+        let spec_bytes = serde_json::to_vec(spec).map_err(|error| error.to_string())?;
+        let plan_bytes = serde_json::to_vec(plan).map_err(|error| error.to_string())?;
+        let gdt_bytes = serde_json::to_vec(&(gdt_intent, &annotations.gdt)).map_err(|error| error.to_string())?;
+        let annotation_bytes = serde_json::to_vec(annotations).map_err(|error| error.to_string())?;
+        let gdt_sha256 = sha256(&gdt_bytes);
+        let annotations_sha256 = sha256(&annotation_bytes);
+        let audit_bytes = serde_json::to_vec(&(
+            drawing_findings, gdt_findings, annotation_findings, &gdt_sha256, &annotations_sha256,
+        )).map_err(|error| error.to_string())?;
+        if sha256(&spec_bytes) != self.spec_sha256 || sha256(&plan_bytes) != self.plan_sha256
+            || sha256(&audit_bytes) != self.audit_sha256 || Some(gdt_sha256) != self.gdt_sha256
+            || Some(annotations_sha256) != self.annotations_sha256
+            || sha256(artifact) != self.artifact_sha256 {
+            return Err("drawing/unified annotation release payload differs from committed SHA-256 evidence".into());
+        }
+        Ok(())
+    }
+
     /// Re-check event order, transition legality, evidence digests, and every
     /// hash link. This detects tampering but does not authenticate identities.
     pub fn verify_integrity(&self) -> Result<(), String> {
+        if self.annotations_sha256.is_some() && self.gdt_sha256.is_none() {
+            return Err("unified annotation evidence requires GD&T evidence".into());
+        }
         if self.gdt_sha256.is_some() && self.events.first().map(|event| event.action) != Some(ReleaseAction::Check) {
             return Err("GD&T release evidence requires a check event".into());
         }
@@ -352,6 +444,7 @@ impl DrawingReleaseLedger {
             || !valid_digest(&self.audit_sha256)
             || !valid_digest(&self.artifact_sha256)
             || self.gdt_sha256.as_deref().map_or(false, |digest| !valid_digest(digest))
+            || self.annotations_sha256.as_deref().map_or(false, |digest| !valid_digest(digest))
             || self.events.is_empty()
             || self.events.len() > 3
         {
