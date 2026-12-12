@@ -11,7 +11,7 @@ pub mod agent_protocol;
 pub mod provider;
 pub use provider::{OpenAiCompatibleClient, OpenAiCompatibleConfig, ProviderToolCall, ProviderTurn};
 pub use agent_context::{AgentContextIssue, AgentContextIssueKind, NativeAgentBrief};
-pub use native_tools::{NativeBodyContext, NativeCadContextSnapshot, NativeEditProposal, NativeEditTarget, NativeFeatureContext, NativeFeatureEditBatch, NativeSketchConstraintProposal, NativeSketchGeometryProposal, NativeSketchCreationProposal, NativeSketchContext};
+pub use native_tools::{NativeBodyContext, NativeCadContextSnapshot, NativeEditProposal, NativeEditTarget, NativeFeatureContext, NativeFeatureEditBatch, NativeSketchConstraintProposal, NativeSketchGeometryProposal, NativeSketchCreationProposal, NativeSketchSolidProposal, NativeSketchContext};
 pub use plan_graph::{NativePlanGraph, NativePlanNode, PlanGraphError};
 pub use native_validation::{BodyValidationMetrics, NativeValidationReport, validate_applied_design, validate_native_document};
 pub use session_store::DesignSessionStore;
