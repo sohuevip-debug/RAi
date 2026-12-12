@@ -5809,6 +5809,22 @@ mod tests {
         assert!(session.validate_topology_reference_binding(&second_fillet, &edges[0]).is_ok(),
             "suppressed feature output should pass through the exact predecessor edge");
 
+        session.undo().unwrap();
+        assert!(!session.document.features[&first_fillet].suppressed);
+        let FeatureDefinition::Fillet { edges, .. } = &session.document.features[&second_fillet].definition else {
+            panic!("undo must restore the active downstream Fillet");
+        };
+        assert!(session.validate_topology_reference_binding(&second_fillet, &edges[0]).is_ok(),
+            "undo should restore the original builder-history binding");
+
+        session.redo().unwrap();
+        assert!(session.document.features[&first_fillet].suppressed);
+        let FeatureDefinition::Fillet { edges, .. } = &session.document.features[&second_fillet].definition else {
+            panic!("redo must restore the suppressed downstream Fillet");
+        };
+        assert!(session.validate_topology_reference_binding(&second_fillet, &edges[0]).is_ok(),
+            "redo should restore the predecessor binding");
+
         session.set_feature_suppressed(&first_fillet, false).expect("downstream edge should migrate back through restored builder history");
         let FeatureDefinition::Fillet { edges, .. } = &session.document.features[&second_fillet].definition else {
             panic!("downstream Fillet must remain in the Feature Tree after restore");
