@@ -295,3 +295,19 @@ tolerance-controlled density for PDF path delivery (not a certified global
 Hausdorff bound); periodic NURBS are rejected. Exact analytic entities remain
 native vector paths. The same resolved plan is the source for SVG and PDF;
 neither renderer invents dimension values.
+
+
+## Collision-aware dimension placement (landed)
+
+The topology-backed dimension planner now evaluates a deterministic set of sheet-space
+label candidates instead of assigning every annotation a fixed eight-millimetre offset.
+It honors the authored automatic / outside-view / inside-view preference, keeps labels
+inside printable margins, and rejects positions that collide with previously planned
+dimension labels, the reserved title-block rectangle, or the note band. Candidate
+search expands the leader offset and tries bounded tangent shifts before reporting
+an explicit `AnnotationCollision` error. The placement pass never changes measured
+values or witness points; those remain resolved from the live OCCT topology.
+
+Text extents still use the same conservative scalar-width estimate as the audit.
+Renderer-specific font metrics, leader-line crossing detection, and global
+multi-view annotation optimization remain open work.
