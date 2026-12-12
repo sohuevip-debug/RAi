@@ -363,6 +363,26 @@ impl CadDocument {
                     "Feature '{}': {message}.", id.0
                 )));
             }
+            if let FeatureDefinition::Countersink {
+                target, plane, center, hole_diameter, hole_depth, ..
+            } = &feature.definition {
+                let source = self.features.get(target).ok_or_else(|| fail(
+                    "COUNTERSINK_SOURCE_MISSING",
+                    format!("Countersink '{}' references missing pilot Hole '{}'.", id.0, target.0),
+                ))?;
+                let FeatureDefinition::Hole {
+                    plane: source_plane, center: source_center,
+                    diameter: source_diameter, depth: source_depth, extent: PocketExtent::Blind, ..
+                } = &source.definition else {
+                    return Err(fail("COUNTERSINK_SOURCE_NOT_BLIND_HOLE",
+                        format!("Countersink '{}' must reference a Blind Hole feature.", id.0)));
+                };
+                if source.body != feature.body || plane != source_plane || center != source_center
+                    || hole_diameter != source_diameter || hole_depth != source_depth {
+                    return Err(fail("COUNTERSINK_SOURCE_PARAMETER_MISMATCH",
+                        format!("Countersink '{}' must preserve the source Hole's body, plane, center, diameter, and depth.", id.0)));
+                }
+            }
 
             for dependency in feature.definition.dependencies() {
                 let dependency_node = &self.features[&dependency];
