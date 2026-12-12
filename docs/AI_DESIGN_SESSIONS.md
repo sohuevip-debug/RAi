@@ -177,7 +177,7 @@ files, logs, or design-session snapshots. Remote endpoints require HTTPS; HTTP
 is permitted only for localhost development servers.
 
 The provider receives only the closed native tool catalog: `inspect_native_model`,
-`propose_feature_parameter_batch`, `propose_sketch_constraint`, `propose_sketch_geometry`,
+`propose_feature_parameter_batch`, `propose_sketch_constraint`, `propose_sketch_geometry`, `propose_create_sketch`,
 `propose_native_modeling_plan`, and `validate_native_document`. The adapter preserves the assistant tool-call
 message for the next tool-result round and converts calls into the existing
 strict native request parser. Tool schemas are not treated as a security
