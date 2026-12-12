@@ -114,3 +114,18 @@ Supported parsed modeling intents can create a design session and record only di
 - Structural/thermal/kinematic analysis, standards checking, manufacturing validation, and certified engineering sign-off are not implemented by the OCCT geometry validator.
 - Design lesson candidates do not yet have an approved persistent knowledge repository or retrieval/ranking pipeline.
 - Detailed per-Body validation metrics are returned in memory but are not yet stored as durable report artifacts.
+
+
+## Native sketch constraint proposals
+
+RAi exposes a solver-backed `NativeSketchConstraintProposal` for AI-assisted
+design intent. A proposal is created against an existing native Sketch and the
+current document revision, adds one typed constraint to a copy, validates the
+sketch, and runs RAi's configured solver (Zoo EZPZ with the existing MitCad
+fallback). The proposal records solver diagnostics and remains inert until
+explicitly approved. Applying it checks document identity/revision, replaces
+the existing Sketch feature definition through the native modeling transaction,
+and lets the native evaluator recompute downstream features through OCCT.
+A failed native recompute follows the existing rollback path. This does not
+introduce a second sketch/document model or claim that underconstrained sketches
+are fully defined; solver diagnostics remain visible to the caller.
