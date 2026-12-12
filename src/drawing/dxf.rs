@@ -704,4 +704,39 @@ mod sheet_export_tests {
         assert!(dxf.contains("14\n70.000000000000"));
     }
 
+    #[test]
+    fn exports_native_angular_dimension_entity() {
+        use crate::cad::{FeatureId,TopologyReference,TopologyReferenceKind};
+        use crate::drawing::{DimensionIntent,DimensionKind,PlacementPreference,PlannedAngleGeometry,PlannedDimension};
+        let mut spec=DrawingSpec{
+            schema_version:1,id:"drawing-angle".into(),model_document_id:"part-01".into(),model_revision:12,
+            standard:DrawingStandard::Iso,units:DrawingUnits::Millimeter,sheet:SheetPolicy::default(),
+            title_block:TitleBlock::default(),views:vec![ViewIntent{id:"front".into(),kind:ViewKind::Front,scale:None}],
+            dimensions:vec![DimensionIntent{id:"included-angle".into(),view_id:"front".into(),kind:DimensionKind::Angle,
+                references:vec![
+                    TopologyReference{source_feature:FeatureId::new("pad"),kind:TopologyReferenceKind::Edge,persistent_name:"edge-a".into()},
+                    TopologyReference{source_feature:FeatureId::new("pad"),kind:TopologyReferenceKind::Edge,persistent_name:"edge-b".into()},
+                ],placement:PlacementPreference::Automatic,prefix:None,suffix:None}],
+            notes:Vec::new(),
+        };
+        let projection=ProjectionResult{
+            schema_version:1,model_document_id:"part-01".into(),model_revision:12,view_id:"front".into(),
+            frame:ProjectionFrame{origin:Point3{x:0.0,y:0.0,z:0.0},right:Point3{x:1.0,y:0.0,z:0.0},up:Point3{x:0.0,y:1.0,z:0.0},direction:Point3{x:0.0,y:0.0,z:1.0}},
+            tolerance:1e-6,curves:vec![ProjectedCurve{id:"edge-1".into(),visibility:CurveVisibility::Visible,role:CurveRole::SharpEdge,
+                geometry:Curve2::Line{start:Point2{x:-20.0,y:-10.0},end:Point2{x:20.0,y:10.0}},source_edges:Vec::new()}],
+        };
+        let mut plan=plan_projection_layout(&spec,&[projection.clone()]);
+        plan.problems.clear();
+        plan.dimensions.push(PlannedDimension{
+            dimension_id:"included-angle".into(),view_id:"front".into(),sheet_number:1,value_mm:90.0,
+            formatted_text:"90.00°".into(),anchor_mm:[58.0,63.0],witness_points_mm:[[58.0,50.0],[50.0,58.0]],
+            angle_geometry:Some(PlannedAngleGeometry{center_mm:[50.0,50.0],start_angle_rad:0.0,sweep_rad:std::f64::consts::FRAC_PI_2,radius_mm:8.0}),
+            kind:DimensionKind::Angle,basis:"exact OCCT edge tangents".into(),
+        });
+        let dxf=write_sheet_dxf(&spec,&plan,&[projection],1).unwrap();
+        assert!(dxf.contains("AcDb2LineAngularDimension"));
+        assert!(dxf.contains("70\n34\n"));
+        assert!(dxf.contains("90.00%%d"));
+    }
+
 }
