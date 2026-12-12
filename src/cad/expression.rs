@@ -47,6 +47,7 @@ pub fn referenced_identifiers(source: &str) -> BTreeSet<String> {
             token.push(ch);
         } else {
             flush(&mut token, &mut previous_was_number, &mut names);
+            if !ch.is_whitespace() { previous_was_number = false; }
         }
     }
     flush(&mut token, &mut previous_was_number, &mut names);
@@ -126,6 +127,6 @@ fn multiply(a:ExpressionQuantity,b:ExpressionQuantity,divide:bool)->Result<Expre
  #[test]fn lengths_normalize(){let v=BTreeMap::new();assert_eq!(evaluate("2 cm + 5 mm",&v).unwrap(),25.0);assert_eq!(evaluate_quantity("2 cm + 5 mm",&BTreeMap::new()).unwrap().dimension,Dimension::Length);assert_eq!(evaluate_quantity("1 in + 1 ft",&BTreeMap::new()).unwrap().value,330.2);}
  #[test]fn angles_normalize(){assert!((evaluate_quantity("180 deg",&BTreeMap::new()).unwrap().value-std::f64::consts::PI).abs()<1e-12)}
  #[test]fn rejects_bad_units_names_and_division(){let v=BTreeMap::new();assert!(evaluate_quantity("2 mm + 3 deg",&v).is_err());assert!(evaluate_quantity("missing + 1",&v).is_err());assert!(evaluate_quantity("1 / 0",&v).is_err())}
- #[test]fn reference_extraction_ignores_numbers_and_units(){let refs=referenced_identifiers("depth = wall * 2 + 3 mm + turn / 2");assert_eq!(refs,BTreeSet::from(["depth".to_string(),"wall".to_string(),"turn".to_string()]));let unit_named_parameter=referenced_identifiers("m + 2 mm");assert_eq!(unit_named_parameter,BTreeSet::from(["m".to_string()]));}
+ #[test]fn reference_extraction_ignores_numbers_and_units(){let refs=referenced_identifiers("depth = wall * 2 + 3 mm + turn / 2");assert_eq!(refs,BTreeSet::from(["depth".to_string(),"wall".to_string(),"turn".to_string()]));let unit_named_parameter=referenced_identifiers("m + 2 mm");assert_eq!(unit_named_parameter,BTreeSet::from(["m".to_string()]));let multiplied=referenced_identifiers("2 * m");assert_eq!(multiplied,BTreeSet::from(["m".to_string()]));}
  #[test]fn rejects_trailing_and_overflow(){let v=BTreeMap::new();assert!(evaluate_quantity("2 mm garbage",&v).is_err());assert!(evaluate_quantity("1e999",&v).is_err())}
 }
