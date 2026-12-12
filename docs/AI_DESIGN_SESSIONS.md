@@ -144,6 +144,8 @@ The agent layer now exposes a closed tool catalog through `src/ai/agent_protocol
 
 - `inspect_native_model`: captures the live native document and returns both the complete typed snapshot and the compact `NativeAgentBrief`.
 - `propose_feature_parameter_batch`: validates a set of Feature Tree parameter edits and returns an inert, revision-bound `NativeFeatureEditBatch`, including downstream impact.
+- `propose_sketch_constraint`: validates an existing Sketch entity reference, runs the native solver against a copy, and returns an inert, revision-bound constraint proposal.
+- `propose_native_modeling_plan`: parses a strict RAi modeling request and validates its native Feature dependency graph without creating geometry.
 - `validate_native_document`: invokes the existing OCCT-backed native validator and returns per-Body geometry metrics and snapshot-bound evidence.
 
 Each tool has a strict JSON Schema with unknown properties rejected. The dispatcher accepts typed requests after provider-side JSON parsing/schema validation; it has no provider SDK dependency. The catalog is deliberately closed and does not expose shell, filesystem, arbitrary document mutation, raw B-Rep input, or a generic code-execution tool.
@@ -174,9 +176,9 @@ The API key is held only in the in-memory client and is not written to project
 files, logs, or design-session snapshots. Remote endpoints require HTTPS; HTTP
 is permitted only for localhost development servers.
 
-The provider receives only the closed native tool catalog:
-`inspect_native_model`, `propose_feature_parameter_batch`, and
-`validate_native_document`. The adapter preserves the assistant tool-call
+The provider receives only the closed native tool catalog: `inspect_native_model`,
+`propose_feature_parameter_batch`, `propose_sketch_constraint`,
+`propose_native_modeling_plan`, and `validate_native_document`. The adapter preserves the assistant tool-call
 message for the next tool-result round and converts calls into the existing
 strict native request parser. Tool schemas are not treated as a security
 boundary; runtime parsing remains authoritative. Network calls should run on a
