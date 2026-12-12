@@ -112,6 +112,11 @@ pub fn resolve_vertex_reference_through_history(
             "OCCT builder mapped this source vertex to multiple result vertices".into(),
         ));
     }
+    if result_solid.iter_history().any(|[post_id, src_id]| post_id == result_id && src_id != source_id) {
+        return Err(TopologyResolutionError::AmbiguousReference(
+            "OCCT builder reports multiple source ancestors for this result vertex".into(),
+        ));
+    }
     let mut vertices = result_solid.iter_vertex().filter(|vertex| vertex.id() == result_id);
     let Some(vertex) = vertices.next() else {
         return Err(TopologyResolutionError::StaleReference(
@@ -210,6 +215,11 @@ pub fn resolve_face_reference_through_history(
     if result_ids.next().is_some() {
         return Err(TopologyResolutionError::AmbiguousReference(
             "OCCT builder mapped this source face to multiple result faces".into(),
+        ));
+    }
+    if result_solid.iter_history().any(|[post_id, src_id]| post_id == result_id && src_id != source_id) {
+        return Err(TopologyResolutionError::AmbiguousReference(
+            "OCCT builder reports multiple source ancestors for this result face".into(),
         ));
     }
     let mut faces = result_solid.iter_face().filter(|face| face.id() == result_id);
@@ -565,6 +575,11 @@ pub fn resolve_edge_reference_through_history(
     if result_ids.next().is_some() {
         return Err(TopologyResolutionError::AmbiguousReference(
             "OCCT builder mapped this source edge to multiple result edges".into(),
+        ));
+    }
+    if result_solid.iter_history().any(|[post_id, src_id]| post_id == result_id && src_id != source_id) {
+        return Err(TopologyResolutionError::AmbiguousReference(
+            "OCCT builder reports multiple source ancestors for this result edge".into(),
         ));
     }
     let mut edges = result_solid.iter_edge().filter(|edge| edge.id() == result_id);
